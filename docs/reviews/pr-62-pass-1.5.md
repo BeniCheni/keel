@@ -215,7 +215,7 @@ Pass M and mutations stay N/A, and demo mode stays N/A under idea 50.
 
 Written by the PM on 2026-11-28 (America/New_York), after Pass 2.5 ([issuecomment-7245352470](https://github.com/BeniCheni/keel/pull/62#issuecomment-7245352470), posted at 15:31:48 EST) at `9634b69bdc6a6a32c489d58e9a55fad9c955bedf`. Where this section differs from the text above, it wins.
 
-Pass 2.5 ran in a fresh Claude Code session on `claude-fable-5-2` at effort `high`, both read from its own transcript over 128 of 128 replies. Its verdict is "mergeable after fixes", with no commit, and its shadow gate says "would escalate", because the PR touches a sensitive path. It gave Codex's `4734b326e6de338d5576090d29adc5c5aec932a8` and `13e8d4aba77297c9dca2b64c935a98e472d8d909` their cold read: of eighteen mutants of the guard on line 21, fourteen die, two survive as equivalent and two survive as findings. It found F1 to F10 fixed, re-derived F11, and found F12 to F15. GitHub lists no edit to the comment (`created_at` equals `updated_at`), and its seat record validates against `schema/seat-record-1.1.json`.
+Pass 2.5 ran in a fresh Claude Code session on `claude-fable-5-2` at effort `high`, which by its own report it read from its own transcript over 128 of 128 replies. *Corrected on 2026-11-28, after the fourth re-read's F16: this sentence had given the seat's count as the PM's fact.* Its verdict is "mergeable after fixes", with no commit, and its shadow gate says "would escalate", because the PR touches a sensitive path. It gave Codex's `4734b326e6de338d5576090d29adc5c5aec932a8` and `13e8d4aba77297c9dca2b64c935a98e472d8d909` their cold read: of eighteen mutants of the guard on line 21, fourteen die, two survive as equivalent and two survive as findings. It found F1 to F10 fixed, re-derived F11, and found F12 to F15. GitHub lists no edit to the comment (`created_at` equals `updated_at`), and its seat record validates against `schema/seat-record-1.1.json`.
 
 The PM reproduced F12, F13 and F15 and accepts all five open findings. F11 is fixed in one Claude commit, the one that adds this section (`git log -1 --format='%h %an' -- docs/reviews/pr-62-pass-1.5.md`).
 
@@ -243,7 +243,7 @@ The PM reproduced F12, F13 and F15 and accepts all five open findings. F11 is fi
 
 ### Process notes
 
-- **The guard off read-only commands.** Pass 2.5 ran step 3's guard in every invocation that ran repository code, and left it off about ten read-only ones (`cat`, `sed`, `grep`, `gh`, `jq`). Its prompt said every shell invocation. No repository code ran in them, so this is a note, not a finding.
+- **The guard off read-only commands.** By its own report, Pass 2.5 ran step 3's guard in every invocation that ran repository code, and left it off about ten read-only ones (`cat`, `sed`, `grep`, `gh`, `jq`). Its prompt said every shell invocation. No repository code ran in them, so this is a note, not a finding.
 - **F14 and the ideas note.** F14 and the seat's four "deliberately not done" items (refusing to run under `set -a`, zsh on the Ubuntu cells, the fast-track wording in `AGENTS.md`, and a timeout signal from `run`) go to the ideas note at the merge line.
 
 ### What the next round does
@@ -264,3 +264,36 @@ Pass M stays N/A, and demo mode stays N/A under idea 50.
 | 2 | The commit touches only this brief and the index | `git diff --name-only 9634b69 HEAD` prints `docs/README.md` and `docs/reviews/pr-62-pass-1.5.md` |
 | 3 | No file in the PR but this brief holds the retired wording | `git grep -n -i 'visible character' -- ':!docs/reviews/pr-62-pass-1.5.md'` exits 1 |
 | 4 | Codex's regression test passes all sixteen cases at the PM's head on both pinned Nodes | `pnpm test:tooling -- review-data-dir-guard.test.mjs` |
+
+## After Pass 2's fourth re-read, Pass 2.5's re-run and the merge
+
+Written by the PM on 2026-11-28 (America/New_York), for the records PR of this PR's merge line. Where this section differs from the text above, it wins.
+
+**Pass 2's fourth re-read** (Codex, [issuecomment-7246485978](https://github.com/BeniCheni/keel/pull/62#issuecomment-7246485978), posted at 17:05:14 EST) read `138afd1078302d222a343f932b1ea72d77ae336a`, gave it its cold read, and added `6070ea7bf0515d1a83532911a0ed536afdc969cc`, Codex's cases for F12 and F13. Its verdict was "mergeable after fixes": F11 to F13 and F15 fixed, F14 carried under R62.4, and two new Lows for the PM. Its model and effort were configured as GPT-6.2 Sol Extra High in a sub-agent and are not reported. Before editing, it stopped to ask who the two self-reported counts in "After Pass 2.5" belonged to; Beni's answer, from the PM, was that they are Pass 2.5's own statements in its comment, which became F16.
+
+**Pass 2.5's re-run** (the same Claude session, [issuecomment-7246996011](https://github.com/BeniCheni/keel/pull/62#issuecomment-7246996011), posted at 17:48:25 EST) read `6070ea7`, gave it its cold read, and found it "mergeable after fixes", with no High open and one new Medium, F18. Its seat record reports `claude-fable-5-2` at effort `high` over 69 of 69 replies since the re-run prompt; that count is the seat's own report. Both Pass 2.5 executive briefs are in `docs/reviews/pr-62-pass-2.5.md`, with the merge's checks in its records note.
+
+The PM reproduced F16, F17 and F18 and accepts all three.
+
+| # | Severity | PM disposition | Reason | Answer |
+| --- | --- | --- | --- | --- |
+| F14 | Low | accept | Carried by R62.4. | To the ideas rows. |
+| F16 | Low | accept | "After Pass 2.5" stated two of Pass 2.5's self-reported counts, the 128 of 128 replies and the ten unguarded read-only commands, as facts. | Carried by R62.7 to this commit. Both sentences now say they are the seat's report, under a dated correction note. |
+| F17 | Low | accept | Body v8's test row said "a missing `TMPDIR`" for the case whose `TMPDIR` names a missing folder. | Fixed in body v9. |
+| F18 | Medium | accept | Reproduced. With `${TMPDIR-/tmp}` for `${TMPDIR:-/tmp}` on line 21 the guard test passes 20 of 20; with `TMPDIR` set and empty, that guard asks `mktemp` for `/keel-data.XXXXXX` in bash and zsh, and the head's asks for `/tmp/keel-data.XXXXXX`. The mutant stops the setup rather than passing a wrong folder. | Carried by R62.8 to the ideas rows. |
+
+### Rulings from Beni
+
+- **R62.7, "Carry it (Recommended)"**, 2026-11-28, answered by 17:28:15 EST, to whether F16 is carried to the merge-line records PR, as R62.3 carried F11.
+- **R62.8, "No (Recommended)"**, 2026-11-28, answered by 18:09:06 EST, to whether F18 goes back to Codex before the merge.
+
+### Authorship record, extended
+
+| Commit | Authoring vendor | Cold read by |
+| --- | --- | --- |
+| `6070ea7`, F12's and F13's cases | Codex | Pass 2.5's re-run, the same seat |
+| The records PR's commit, with F16's fix | Claude | Codex, the records cold read |
+
+### To the ideas rows
+
+F14, F18, and Pass 2.5's four "deliberately not done" items (refusing to run step 3 under `set -a`, zsh on the Ubuntu cells, the fast-track wording in `AGENTS.md`, and a timeout signal from `run`) go to the ideas rows in a PR of their own.
