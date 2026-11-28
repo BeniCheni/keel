@@ -278,7 +278,7 @@ The PM reproduced F16, F17 and F18 and accepts all three.
 | # | Severity | PM disposition | Reason | Answer |
 | --- | --- | --- | --- | --- |
 | F14 | Low | accept | Carried by R62.4. | To the ideas rows. |
-| F16 | Low | accept | "After Pass 2.5" stated two of Pass 2.5's self-reported counts, the 128 of 128 replies and the ten unguarded read-only commands, as facts. | Carried by R62.7 to this commit. Both sentences now say they are the seat's report, under a dated correction note. |
+| F16 | Low | accept | "After Pass 2.5" stated two of Pass 2.5's self-reported counts, the 128 of 128 replies and about ten unguarded read-only commands, as facts. | Carried by R62.7 to this commit. Both sentences now say they are the seat's report, under a dated correction note. |
 | F17 | Low | accept | Body v8's test row said "a missing `TMPDIR`" for the case whose `TMPDIR` names a missing folder. | Fixed in body v9. |
 | F18 | Medium | accept | Reproduced. With `${TMPDIR-/tmp}` for `${TMPDIR:-/tmp}` on line 21 the guard test passes 20 of 20; with `TMPDIR` set and empty, that guard asks `mktemp` for `/keel-data.XXXXXX` in bash and zsh, and the head's asks for `/tmp/keel-data.XXXXXX`. The mutant stops the setup rather than passing a wrong folder. | Carried by R62.8 to the ideas rows. |
 
