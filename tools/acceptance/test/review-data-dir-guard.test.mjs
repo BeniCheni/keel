@@ -7,6 +7,14 @@ import { NESTED_RUN_TIMEOUT_MS, repoRoot, run } from "./helpers.mjs";
 const SHELL_TIMEOUT_MS = 10_000;
 const sentinel = "reached";
 const stubMktemp = 'mktemp() { printf "%s\n" "$TEST_MKTEMP_DIR"; return "$TEST_MKTEMP_STATUS"; }';
+const recordMktempTemplate = [
+  "mktemp() {",
+  '  test "${TMPDIR+x}" != x && test "$#" -eq 2 && test "$1" = -d || return 1',
+  '  printf "%s\\n" "$2" > "$TEST_MKTEMP_TEMPLATE" || return',
+  '  mkdir "$TEST_MKTEMP_DIR" || return',
+  '  printf "%s\\n" "$TEST_MKTEMP_DIR"',
+  "}",
+].join("\n");
 const observeLsEnvironment = [
   "export KEEL_DATA_DIR=synthetic",
   'ls() { command env > "$TEST_LS_ENV" || return; command ls "$@"; }',
@@ -21,8 +29,10 @@ const cases = [
     entryName: "\n",
     status: 1,
   },
+  { name: "rejects a directory containing only a dot file", stubStatus: "0", entryName: ".hidden", status: 1 },
   { name: "rejects a writable relative TMPDIR", parent: "relative", status: 1 },
   { name: "rejects a missing TMPDIR directory", parent: "missing", status: 1 },
+  { name: "uses the /tmp template when TMPDIR is unset", unsetTmpdir: true, stubDir: "fallback", status: 0 },
   { name: "exports an absolute, empty directory on success", status: 0 },
   { name: "keeps the new path unexported during the listing", checkExport: true, status: 0 },
 ];
@@ -56,7 +66,11 @@ for (const shell of ["bash", "zsh"]) {
         writeFileSync(join(full, scenario.entryName ?? "synthetic"), "");
         mkdirSync(join(root, "empty"));
         mkdirSync(join(root, "relative"));
-        const setup = scenario.stubStatus === undefined ? ":" : stubMktemp;
+        let setup = ":";
+        if (scenario.unsetTmpdir) setup = recordMktempTemplate;
+        else if (scenario.stubStatus !== undefined) setup = stubMktemp;
+        const mktempTemplate = join(root, "mktemp-template");
+        const tempParent = scenario.parent === "relative" ? "relative" : join(root, scenario.parent ?? "");
         const lsEnvironment = join(root, "ls-env");
         const script = [
           setup,
@@ -70,14 +84,18 @@ for (const shell of ["bash", "zsh"]) {
           cwd: root,
           env: {
             PATH: process.env.PATH,
-            TMPDIR: scenario.parent === "relative" ? "relative" : join(root, scenario.parent ?? ""),
+            ...(scenario.unsetTmpdir ? {} : { TMPDIR: tempParent }),
             TEST_MKTEMP_DIR: join(root, scenario.stubDir ?? "full"),
             TEST_MKTEMP_STATUS: scenario.stubStatus ?? "",
+            TEST_MKTEMP_TEMPLATE: mktempTemplate,
             TEST_LS_ENV: lsEnvironment,
           },
           timeout: SHELL_TIMEOUT_MS,
         });
         expect(result.status, result.stderr).toBe(scenario.status);
+        if (scenario.unsetTmpdir) {
+          expect(readFileSync(mktempTemplate, "utf8")).toBe("/tmp/keel-data.XXXXXX\n");
+        }
         if (scenario.checkExport) {
           const lsDataDir = /^KEEL_DATA_DIR=(.*)$/m.exec(readFileSync(lsEnvironment, "utf8"))?.[1];
           expect(isAbsolute(lsDataDir ?? "")).toBe(false);
