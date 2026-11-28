@@ -179,7 +179,7 @@ The PM reproduced F10 with the seat's own commands and accepts it. It is fixed i
 
 | # | Severity | PM disposition | Reason | Answer |
 | --- | --- | --- | --- | --- |
-| F10 | Medium | accept | Reproduced. For a folder holding only a file named by one space, `LC_ALL=C ls -Aq` prints bytes 32 and 10, a space and a newline, so the skill's "at least one visible character" was false. Command substitution keeps the space, `test -n` passes, and the guard exits 1 in bash and zsh, so the behavior was right and only the wording was wrong. | Step 3 now says that `ls -Aq` prints each non-printing character, a newline included, as `?`, so every entry leaves output that command substitution keeps. This brief's F3 row says the same. The guard on line 21 is unchanged, and `git grep -n -i 'visible character'` exits 1. |
+| F10 | Medium | accept | Reproduced. For a folder holding only a file named by one space, `LC_ALL=C ls -Aq` prints bytes 32 and 10, a space and a newline, so the skill's "at least one visible character" was false. Command substitution keeps the space, `test -n` passes, and the guard exits 1 in bash and zsh, so the behavior was right and only the wording was wrong. | Step 3 now says that `ls -Aq` prints each non-printing character, a newline included, as `?`, so every entry leaves output that command substitution keeps. This brief's F3 row says the same. The guard on line 21 is unchanged, and `git grep -n -i 'visible character' -- ':!docs/reviews/pr-62-pass-1.5.md'` exits 1. Corrected for F11, below: without the pathspec the grep finds this brief's own lines. |
 
 ### Authorship record, extended
 
@@ -207,6 +207,60 @@ Pass M and mutations stay N/A, and demo mode stays N/A under idea 50.
 | # | Claim (as the PM stated it) | Command the PM gave |
 | --- | --- | --- |
 | 1 | The guard on line 21 is the same at `99c3870` and at the head | `git diff -U0 99c3870 HEAD -- .claude/skills/keel-pr-review/SKILL.md` shows one hunk, `@@ -22 +22 @@` |
-| 2 | No file in the PR still claims a visible character | `git grep -n -i 'visible character'` exits 1 |
+| 2 | No file in the PR still claims a visible character | `git grep -n -i 'visible character'` exits 1. False as stated: see F11, below |
 | 3 | A folder holding only a space-named file stops the guard in both shells | F10's setup from the second re-read's record, with the guard read from line 21 |
 | 4 | Codex's regression test passes all sixteen cases at the head on both pinned Nodes | `pnpm test:tooling -- review-data-dir-guard.test.mjs` |
+
+## After Pass 2.5
+
+Written by the PM on 2026-11-28 (America/New_York), after Pass 2.5 ([issuecomment-7245352470](https://github.com/BeniCheni/keel/pull/62#issuecomment-7245352470), posted at 15:31:48 EST) at `9634b69bdc6a6a32c489d58e9a55fad9c955bedf`. Where this section differs from the text above, it wins.
+
+Pass 2.5 ran in a fresh Claude Code session on `claude-fable-5-2` at effort `high`, both read from its own transcript over 128 of 128 replies. Its verdict is "mergeable after fixes", with no commit, and its shadow gate says "would escalate", because the PR touches a sensitive path. It gave Codex's `4734b326e6de338d5576090d29adc5c5aec932a8` and `13e8d4aba77297c9dca2b64c935a98e472d8d909` their cold read: of eighteen mutants of the guard on line 21, fourteen die, two survive as equivalent and two survive as findings. It found F1 to F10 fixed, re-derived F11, and found F12 to F15. GitHub lists no edit to the comment (`created_at` equals `updated_at`), and its seat record validates against `schema/seat-record-1.1.json`.
+
+The PM reproduced F12, F13 and F15 and accepts all five open findings. F11 is fixed in one Claude commit, the one that adds this section (`git log -1 --format='%h %an' -- docs/reviews/pr-62-pass-1.5.md`).
+
+| # | Severity | PM disposition | Reason | Answer |
+| --- | --- | --- | --- | --- |
+| F11 | Medium | accept | Carried under R62.3. At `9634b69` the grep that line 182 and sealed claim 2 give exits 0 on those two lines of this brief. | Line 182 now gives the grep with the pathspec `':!docs/reviews/pr-62-pass-1.5.md'`, and it exits 1. Sealed claim 2 keeps its text, marked false, because a sealed appendix records what the PM claimed. |
+| F12 | Medium | accept | Reproduced. With `ls -q` for `ls -Aq` on line 21 the guard test passes 16 of 16; with `mktemp` stubbed to print a folder holding only `.hidden`, that guard reaches the next command in bash and zsh, and the head's guard exits 1. Beni kept it Medium (R62.5). | Codex adds a dot-entry case in each shell (R62.4). |
+| F13 | Medium | accept | Reproduced. With `"$TMPDIR"` for `"${TMPDIR:-/tmp}"` on line 21 the guard test passes 16 of 16, because every case sets `TMPDIR`. | Codex adds a case in each shell with `TMPDIR` unset (R62.4). |
+| F14 | Low | accept | Not re-run by the PM: the helper's `timeout` reaches `spawnSync`, and nothing checks it. | Not in this round, which R62.4 limits to F12 and F13; carried to the ideas note at the merge line. |
+| F15 | Low | accept | Reproduced from the log of job 141078835126 (Ubuntu, Node 24): the guard test file shows 16 tests with 8 skipped. | Body v8 says that the hosted Ubuntu cells skip the zsh cases, so Linux evidence is bash only. |
+
+### Rulings from Beni
+
+- **R62.3, "Carry it"**, 2026-11-28, asked at 14:12:45 EST and answered at 14:13:12 EST, to "Fix F11 now, or carry it into Pass 2.5?". This is its first tracked record.
+- **R62.4, "Yes (Recommended)"**, 2026-11-28, answered by 16:38:35 EST, to whether F12 and F13 go back to Codex before the merge, with the PM's commit fixing F11, two new test cases, Codex's re-read of the PM's commit, and the same Pass 2.5 seat's re-run at the new head.
+- **R62.5, "Yes (Recommended)"**, the same time, to whether Medium is the right severity for F12.
+- **R62.6, "Leave (Recommended)"**, the same time, to leaving the Pass 2.5 comment as posted. Its seat record's `session.log` is a transcript path whose project folder name holds the local account name, which is the owner's public handle in lower case. The PM's prompt asked for that path; later Claude seat prompts ask for the session id only.
+
+### Authorship record, extended
+
+| Commit | Authoring vendor | Cold read by |
+| --- | --- | --- |
+| The commit that adds this section, with F11's fix | Claude | Codex, at the next round's re-read |
+| Codex's commit with F12's and F13's cases | Codex | Pass 2.5's re-run, the same seat |
+
+### Process notes
+
+- **The guard off read-only commands.** Pass 2.5 ran step 3's guard in every invocation that ran repository code, and left it off about ten read-only ones (`cat`, `sed`, `grep`, `gh`, `jq`). Its prompt said every shell invocation. No repository code ran in them, so this is a note, not a finding.
+- **F14 and the ideas note.** F14 and the seat's four "deliberately not done" items (refusing to run under `set -a`, zsh on the Ubuntu cells, the fast-track wording in `AGENTS.md`, and a timeout signal from `run`) go to the ideas note at the merge line.
+
+### What the next round does
+
+Codex, on GPT-6.2 Sol Extra High, in a fresh clone:
+
+1. Give the PM's commit its cold read (`git diff 9634b69 HEAD`). Does it fix F11 and change nothing else?
+2. Add to `tools/acceptance/test/review-data-dir-guard.test.mjs` a case in each shell for a folder whose only entry is a dot entry (F12) and a case in each shell with `TMPDIR` unset (F13). Show that each new case fails against its mutant of line 21 and passes at the head, and that the other sixteen still pass.
+3. Commit as Codex. That commit gets Pass 2.5's re-run.
+
+Pass M stays N/A, and demo mode stays N/A under idea 50.
+
+### Sealed appendix for the next round
+
+| # | Claim (as the PM stated it) | Command the PM gave |
+| --- | --- | --- |
+| 1 | The skill is unchanged since `9634b69` | `git diff --exit-code 9634b69 HEAD -- .claude` exits 0 |
+| 2 | The commit touches only this brief and the index | `git diff --name-only 9634b69 HEAD` prints `docs/README.md` and `docs/reviews/pr-62-pass-1.5.md` |
+| 3 | No file in the PR but this brief holds the retired wording | `git grep -n -i 'visible character' -- ':!docs/reviews/pr-62-pass-1.5.md'` exits 1 |
+| 4 | Codex's regression test passes all sixteen cases at the PM's head on both pinned Nodes | `pnpm test:tooling -- review-data-dir-guard.test.mjs` |
