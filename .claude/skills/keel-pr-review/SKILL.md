@@ -85,7 +85,7 @@ List out-of-scope findings in the comment with a one-line reason and a rough siz
 
 ## 7. Comment and landing
 
-1. Wait for `verify` to go green on your last push.
+1. Wait for `verify` to go green on the head you reviewed (`gh pr checks <N>`).
 2. Post exactly one PR comment using `pr-comment.md`. Keep the prose to one or two lines per finding plus the as-run list; long evidence goes in the seat record's evidence fields.
 3. End the comment with one fenced `json` seat record, valid against `schema/seat-record-1.1.json` in `BeniCheni/elenchus`, with nothing after it. Validate it before posting. The record stays whole in the comment, since elenchus reads it there. A cold read of a records or fast-track PR, and a fast-track re-read, record as pass `"1"`. The PM posts its own Pass 0 and Pass 1.5 records.
 4. Passes 1 and 2 stop here.
