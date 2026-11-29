@@ -15,7 +15,7 @@ Claude builds slices by default. Codex builds a slice only on Beni's word for th
 | Seat | Who | Model pin | Fallback | Does | Never |
 | --- | --- | --- | --- | --- | --- |
 | Owner | Beni (human) | n/a | n/a | Rules on scope, numbering and forks; runs the merge and tag commands (Merge gate names the one exception); merges and tags every release; merges every sensitive-path PR | n/a |
-| Planner (PM) | Claude, in Claude Code or Cowork | Opus 5.5 High | Sonnet 5.5 High | Slice specs, build prompts, Executive Handoff Briefs for design, Pass 0 and 1.5 briefs, the Pass 2.5 seat's prompt, records; checks the Fable share before a Fable build | Writes code; reviews a PR it wrote any line of |
+| Planner (PM) | Claude, in Claude Code or Cowork | Opus 5.5 High | Sonnet 5.5 High | Slice specs, build prompts, Executive Handoff Briefs for design, Pass 0 and 1.5 briefs, the Pass 2.5 seat's prompt, records; before a Fable build, checks the Fable share and asks Beni whether a Fable cold review is waiting | Writes code; reviews a PR it wrote any line of |
 | Designer | Claude Design | n/a | n/a | Design briefs and prototypes against `packages/ui/tokens.css` | Commits prototypes (`design/` stays local) |
 | Builder | Claude Code, in a session that is not the PM's; Codex on Beni's word for that slice | Claude: Fable 5.2 High on sensitive-path slices, Opus 5.5 Extra High otherwise. Codex: GPT-6.2 Sol High | none | One slice per draft PR, every commit green, a claims list in the PR body; every fix and every rework that review sends back | Reviews its own work; merges a release |
 | Pre-read | Claude Code, a fresh session that is neither the builder's nor the PM's, on a sensitive-path slice Claude builds on Fable 5.2 | Opus 5.5 Extra High | none | Reads the build before the Pass 0 brief; its findings go only to the builder | Posts on the PR; writes a record; reaches a brief or a reviewer; counts as a cold read |
@@ -37,7 +37,7 @@ Independence rules:
 
 **Rounds.** A PR gets at most two rounds of rework after Pass 1. A round is one batch of fixes that the PM routes to the builder, with its cold read and the Pass 2.5 re-run at its head. Rework that Pass 2.5 sends back counts against the same two, and so does redesign rework: its fresh Pass 1 does not reset the count. A records or fast-track PR gets at most two re-reads. After the second, whatever is still open goes to Beni at Pass 3.
 
-**Usage limits and the Fable share.** A usage limit does not make a model unavailable. A seat that a usage limit stops pushes what is green, if it writes, waits for the reset and resumes on the same model and effort; a PR never changes builder or model partway. Fable 5.2 draws on a share of Claude's quota that Fable cold reviews in this repo, Kickoff and elenchus also use, and a Fable cold review outranks a Fable build. Before a Fable build starts, the PM checks that share in Claude Code's `/status`. If it is short, Beni may start the slice on Opus 5.5 Extra High instead: the PR keeps that model, skips the pre-read, which would share the builder's model, and takes Pass 2.5 on Fable 5.2 High.
+**Usage limits and the Fable share.** A usage limit does not make a model unavailable. A seat that a usage limit stops pushes what is green, if it writes, waits for the reset and resumes on the same model and effort; a PR never changes builder or model partway. Fable 5.2 draws on a share of Claude's quota that Fable cold reviews in this repo, Kickoff and elenchus also use, and a Fable cold review outranks a Fable build. Before a Fable build starts, the PM checks that share in Claude Code's `/status` and asks Beni in one word whether a Fable cold review is waiting in any of the three repos. If one is waiting, the build waits for it. If the share is short, Beni may start the slice on Opus 5.5 Extra High instead: the PR keeps that model, skips the pre-read, which would share the builder's model, and takes Pass 2.5 on Fable 5.2 High.
 
 Seat conduct:
 
@@ -45,7 +45,7 @@ Seat conduct:
 - A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing. The builder pushes its fix commits one at a time, so that each gets its own CI run.
 - Review seats save no memory notes. Memory is a channel between seats that the sealed appendix does not cover.
 
-Model pins are as of 2026-11-29, when Beni ruled on each. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
+Model pins are as of 2026-11-29, re-dated by Beni's rulings of that day; the Claude pins on a Codex build carried forward unchanged. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
 
 ## Hard rules
 
