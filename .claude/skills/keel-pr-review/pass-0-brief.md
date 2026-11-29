@@ -13,6 +13,7 @@ Written by the PM on <date, America/New_York>, from a fresh read of the PR at `<
 ## Scope
 
 - Spec: `docs/specs/<file>`; design brief: <file or none>
+- Builder: <vendor, model and effort>. On a sensitive-path slice built on Opus 5.5: Beni's word for the Opus start, quoted with its date, which removes the pre-read and sets Pass 2.5 to Fable 5.2 High
 - Sensitive paths touched: <list or none>
 - Release: <no | yes, version>
 - New dependencies: <none | list>
