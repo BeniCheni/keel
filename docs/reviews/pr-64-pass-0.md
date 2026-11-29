@@ -41,7 +41,9 @@ From `git log --format='%h %an' origin/main..HEAD`. A commit that adds or change
 | Commit | Authoring vendor | Cold read by |
 | --- | --- | --- |
 | The commit that adds ideas 98 to 104, this brief and its index row (`git log --diff-filter=A -1 --format='%h %an' -- docs/reviews/pr-64-pass-0.md`) | Claude | Codex |
-| The commit that answers the cold review (`git log -1 --format='%h %an' -- docs/reviews/pr-64-pass-0.md`) | Claude | Codex, at its re-read |
+| `478b462`, the commit that answers the cold review | Claude | Codex, at its re-read |
+| `e290939`, the commit that answers the re-read | Claude | Codex, at its second re-read |
+| The commit that answers the second re-read (`git log --reverse --format='%h %an' origin/main..HEAD -- docs/reviews/pr-64-pass-0.md \| sed -n 4p`) | Claude | Codex, at its third re-read |
 
 ## Fast-track
 
@@ -65,7 +67,7 @@ Corrected on 2026-11-29, after Codex's fast-track cold review ([issuecomment-725
 - **F2:** idea 99 now says the empty-`TMPDIR` mutant stops the setup only where `/` cannot be written; where it can, the guard's later checks pass the new empty folder under `/`. It had said no wrong folder gets through. `docs/reviews/pr-62-pass-1.5.md:283` and the re-run's comment say the same as the old wording; this PR leaves those records as written.
 - **F3:** the section above now says the re-run's executive brief records the Node patches (`docs/reviews/pr-62-pass-2.5.md:173`). It had said the records do not name them.
 - **F4:** fixed in body v2. The ID row's command now matches with `[|]` and sorts the extracted numbers.
-- **F5:** fixed in part in body v2, whose second paragraph cites the brief's line for idea 104, and in full in body v3, after the re-read (F6 below).
+- **F5:** fixed in part in body v2, whose opening paragraph cites the brief's line for idea 104, and in full in body v3, after the re-read (F6 below).
 
 ## After the re-read
 
@@ -73,3 +75,11 @@ Corrected on 2026-11-29, after Codex's fast-track re-read ([issuecomment-7257366
 
 - **F5:** body v2's file summary still said each new idea cites the record line that sends it here. Ideas 98 to 103 do; idea 104 cites no such line, only comment 7246996011 and `docs/reviews/pr-62-pass-2.5.md:173`. Body v3 says so.
 - **F6:** the section above said F5 was fixed in the PR body, while body v2 still held the overclaim. It now says F5 was fixed in part in body v2 and in full in body v3.
+
+## After the second re-read
+
+Corrected on 2026-11-29, after Codex's second fast-track re-read ([issuecomment-7257895477](https://github.com/BeniCheni/keel/pull/64#issuecomment-7257895477)) found F1 to F6 fixed and three new findings: F7 (Low), F8 and F9 (Medium). The PM reproduced all three and accepts them.
+
+- **F7:** body v3's review log said the cold review's F5 was fixed in body v2, against its next row. Body v4 says F5 was fixed in part in body v2 and in full in body v3.
+- **F8:** the section "After the cold review" said body v2's citation for idea 104 was in its second paragraph. It is in the opening paragraph, and the section now says so.
+- **F9:** the authorship table's row for the cold review's answer gave `git log -1`, which found the newest commit to this brief, `e290939`, and not `478b462`. The table now names `478b462` and `e290939`, which no later commit changes, and finds the commit that answers the second re-read by its place in the branch's history of this file.
