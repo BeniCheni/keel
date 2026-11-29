@@ -8,7 +8,7 @@ Written by the PM on <date, America/New_York> after reading the Pass 1 comment a
 | --- | --- | --- | --- | --- |
 | 1 | | | | no |
 
-Review seats commit no fixes, so every finding that needs a change goes back to the builder as rework. A patch goes in the builder's next fix round, and a finding that needs redesign gets its own short build prompt and a fresh Pass 1. The Pass 2 seat gives each rework commit its cold read. A PR gets at most two rounds of rework (`AGENTS.md`, Rounds).
+Review seats commit no fixes, so every finding that needs a change goes back to the builder as rework. A patch goes in the builder's next fix round, and a finding that needs redesign gets its own short build prompt and a fresh Pass 1, which does not reset the round count. Each rework commit gets its cold read where `AGENTS.md` (Authorship record) routes it: on a Claude-built PR, the Codex Pass 2 seat; on a Codex-built PR, the Pass 2 seat on a Codex build, or, for rework that Pass 2.5 sends back, the same Pass 2.5 seat. A PR gets at most two rounds of rework (`AGENTS.md`, Rounds).
 
 ## Authorship record
 

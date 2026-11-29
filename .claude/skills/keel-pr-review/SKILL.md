@@ -77,7 +77,7 @@ Review seats commit no fixes (`AGENTS.md`, Independence rules). Report each find
 - No new dependencies. Never weaken an assertion.
 - The builder commits as itself, per commit, and pushes with `git fetch && git push origin HEAD:<branch>`, one fix commit per push, so that each gets its own CI run. Never force-push.
 - A High that needs redesign rather than a patch gets its own short build prompt and a fresh Pass 1.
-- At most two rounds of rework, including rework that Pass 2.5 sends back; after the second, whatever is open goes to Beni (`AGENTS.md`, Rounds).
+- At most two rounds of rework, including rework that Pass 2.5 sends back and redesign rework, whose fresh Pass 1 does not reset the count; after the second, whatever is open goes to Beni at Pass 3 (`AGENTS.md`, Rounds).
 
 ## 6. Deliberately not done
 
