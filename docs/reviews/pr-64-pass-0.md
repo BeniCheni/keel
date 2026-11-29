@@ -64,4 +64,12 @@ Corrected on 2026-11-29, after Codex's fast-track cold review ([issuecomment-725
 - **F1:** idea 99 now says the re-run killed the `/tmp`-for-template mutant in part inside its sandbox (comment 7246996011, its mutation table) and did not run it outside. It had said the mutant was left unrun.
 - **F2:** idea 99 now says the empty-`TMPDIR` mutant stops the setup only where `/` cannot be written; where it can, the guard's later checks pass the new empty folder under `/`. It had said no wrong folder gets through. `docs/reviews/pr-62-pass-1.5.md:283` and the re-run's comment say the same as the old wording; this PR leaves those records as written.
 - **F3:** the section above now says the re-run's executive brief records the Node patches (`docs/reviews/pr-62-pass-2.5.md:173`). It had said the records do not name them.
-- **F4** and **F5:** fixed in the PR body. The ID row's command now matches with `[|]` and sorts the extracted numbers, and the second paragraph cites the brief's line for idea 104.
+- **F4:** fixed in body v2. The ID row's command now matches with `[|]` and sorts the extracted numbers.
+- **F5:** fixed in part in body v2, whose second paragraph cites the brief's line for idea 104, and in full in body v3, after the re-read (F6 below).
+
+## After the re-read
+
+Corrected on 2026-11-29, after Codex's fast-track re-read ([issuecomment-7257366387](https://github.com/BeniCheni/keel/pull/64#issuecomment-7257366387)) found F1 to F4 fixed, F5 partly fixed and one new Medium, F6. The PM reproduced both and accepts them.
+
+- **F5:** body v2's file summary still said each new idea cites the record line that sends it here. Ideas 98 to 103 do; idea 104 cites no such line, only comment 7246996011 and `docs/reviews/pr-62-pass-2.5.md:173`. Body v3 says so.
+- **F6:** the section above said F5 was fixed in the PR body, while body v2 still held the overclaim. It now says F5 was fixed in part in body v2 and in full in body v3.
