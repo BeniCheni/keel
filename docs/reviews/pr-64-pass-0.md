@@ -1,0 +1,57 @@
+# Pass 0 brief: PR #64 (docs after PR #62)
+
+Written by the PM on 2026-11-29 (America/New_York), from the branch `docs/after-pr-62` cut from `main` at `2de0eab`. The same Claude session wrote the PR and this brief, so the cold review is the only cold read. This brief steers that review and seals nothing.
+
+## Seat for the cold review
+
+Codex, GPT-6.2 Sol High. No seats row names a Codex records or fast-track cold read (idea 96), so this brief uses Codex's review pin on `main`, the Pass 2 adjudicator row (`AGENTS.md:20`), as PR #58's cold review did. The PR touches no sensitive path, so the High effort applies. `AGENTS.md` asks for one cold review by a vendor that did not write the PR, and a Claude session wrote every line.
+
+PR #62, which these ideas report on, has three Codex commits among its ten: `gh api repos/BeniCheni/keel/pulls/62/commits --jq '.[].commit.author.name' | sort | uniq -c` prints `7 Claude` and `3 Codex`. Ideas 98, 99 and 103 describe gaps in Codex's test and helper. That is idea 95's case: under Beni's ruling R24.4 the bar on such a cold read is Cursor's only, so Codex may give it. Cursor gives it instead only on Beni's word.
+
+## Scope
+
+- Spec: none amended. Design brief: none.
+- Sensitive paths touched: none. `git diff --name-only origin/main...HEAD -- packages tools schemas fixtures .github AGENTS.md CLAUDE.md .claude .agents docs/providers apps` prints nothing. Four of the seven ideas, 100, 101, 102 and 104, would touch a sensitive path when taken up, and each idea says whether it would.
+- Release: no. New dependencies: none.
+- Bootstrap path: no. `verify` applies. Mutations and Pass M are N/A: no code, test or fixture changes. Demo mode is N/A while the README has no demo step (`grep -c -i demo README.md` prints `0`), the known gap of idea 50.
+- Files: `docs/v0.1.0-ideas.md` (ideas 98 to 104), `docs/README.md` (this PR's row), and this brief.
+
+## Where each item comes from
+
+PR #62's records send six items here: F14 by R62.4, F18 by R62.8, and the Pass 2.5 seat's four "Deliberately not done" items (`docs/reviews/pr-62-pass-1.5.md:297-299`). The seat's re-run added two more to its own list (comment 7246996011), which the records do not name. The PM carries one as idea 104 and folds the other into idea 99.
+
+| Item | In this PR |
+| --- | --- |
+| F14, nothing checks `run`'s `timeout`, carried by R62.4 | Idea 98 |
+| F18, no empty-`TMPDIR` case, carried by R62.8 | Idea 99 |
+| Refusing to run step 3 under `set -a` | Idea 100 |
+| zsh on the Ubuntu cells | Idea 101 |
+| The fast-track wording in `AGENTS.md` | Idea 102 |
+| A timeout signal from `run` | Idea 103, beside idea 98 |
+| The hosted cells' Node patches, from the re-run's list only | Idea 104 |
+| The `/tmp`-for-template mutant left unrun, from the re-run's list only | The last sentence but one of idea 99 |
+| F16 | Not carried: fixed in PR #63 under R62.7 |
+
+The CHANGELOG is unchanged: PR #62 did not change `CHANGELOG.md` (`git show --stat --format= f9b5287 | grep -c CHANGELOG` prints `0`), and no idea is a release item.
+
+## Authorship record
+
+From `git log --format='%h %an' origin/main..HEAD`. A commit that adds or changes this brief cannot name itself, so its row gives the command that finds it.
+
+| Commit | Authoring vendor | Cold read by |
+| --- | --- | --- |
+| The commit that adds ideas 98 to 104, this brief and its index row (`git log --diff-filter=A -1 --format='%h %an' -- docs/reviews/pr-64-pass-0.md`) | Claude | Codex |
+
+## Fast-track
+
+Allowed: the diff is docs outside sensitive paths, and this is not a release or a numbering fork. One cold review by Codex replaces Passes 1 to 2.5. Fast-track changes review depth only: Beni still merges in shadow mode, and "fast-track" goes in the squash message.
+
+## What to check, beyond the skill's standing checks
+
+1. **The ideas.** Does each of ideas 98 to 104 state its item fairly, against the record line and the review comment it cites, with every file and line number right at the head? Do they continue the numbering from 97, and does each say whether a fix would touch a sensitive path? Is any already a row, or already taken up?
+2. **Coverage.** Does the table above match PR #62's records and both of the Pass 2.5 seat's "Deliberately not done" lists? Is anything those records send to the ideas rows missing, or anything added that they do not support?
+3. **Idea 104's numbers.** Did run 46194462902 use Node 24.22.3 and 26.13.1, and do the specs name 24.22.2 and 26.13.0?
+4. **The index row.** Is this PR's row in `docs/README.md` in the form PR #58's row had while it was in review?
+5. **Privacy.** This seat runs the owner's private-list check, counts only, over the diff, the commit messages, the PR title and body, every comment and its own proposed comment.
+
+Out of scope: any change to code, tests, fixtures, schemas, workflows, `AGENTS.md` or the skills. Findings there go in the comment for the PM to carry.
