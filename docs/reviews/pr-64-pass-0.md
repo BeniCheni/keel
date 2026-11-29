@@ -36,7 +36,7 @@ The CHANGELOG is unchanged: PR #62 did not change `CHANGELOG.md` (`git show --st
 
 ## Authorship record
 
-From `git log --format='%h %an' origin/main..HEAD`. A commit that adds or changes this brief cannot name itself, so its row gives the command that finds it.
+From `git log --format='%h %an' origin/main..HEAD`. A commit cannot name itself, so a row written in the commit it describes gives the command that finds that commit. A row written in a later commit gives the hash, which no later commit changes: `596ba15` wrote the rows for `478b462` and `e290939`.
 
 | Commit | Authoring vendor | Cold read by |
 | --- | --- | --- |
@@ -44,6 +44,7 @@ From `git log --format='%h %an' origin/main..HEAD`. A commit that adds or change
 | `478b462`, the commit that answers the cold review | Claude | Codex, at its re-read |
 | `e290939`, the commit that answers the re-read | Claude | Codex, at its second re-read |
 | The commit that answers the second re-read (`git log --reverse --format='%h %an' origin/main..HEAD -- docs/reviews/pr-64-pass-0.md \| sed -n 4p`) | Claude | Codex, at its third re-read |
+| The commit that answers the third re-read (`git log --reverse --format='%h %an' origin/main..HEAD -- docs/reviews/pr-64-pass-0.md \| sed -n 5p`) | Claude | Codex, at its fourth re-read |
 
 ## Fast-track
 
@@ -83,3 +84,9 @@ Corrected on 2026-11-29, after Codex's second fast-track re-read ([issuecomment-
 - **F7:** body v3's review log said the cold review's F5 was fixed in body v2, against its next row. Body v4 says F5 was fixed in part in body v2 and in full in body v3.
 - **F8:** the section "After the cold review" said body v2's citation for idea 104 was in its second paragraph. It is in the opening paragraph, and the section now says so.
 - **F9:** the authorship table's row for the cold review's answer gave `git log -1`, which found the newest commit to this brief, `e290939`, and not `478b462`. The table now names `478b462` and `e290939`, which no later commit changes, and finds the commit that answers the second re-read by its place in the branch's history of this file.
+
+## After the third re-read
+
+Corrected on 2026-11-29, after Codex's third fast-track re-read ([issuecomment-7258397945](https://github.com/BeniCheni/keel/pull/64#issuecomment-7258397945)) found F1 to F9 fixed and one new Medium, F10. The PM reproduced it and accepts it.
+
+- **F10:** the sentence above the authorship table said each row for a commit that adds or changes this brief gives a command, while the rows for `478b462` and `e290939` give hashes. It now says which rows give a command and which give a hash, and why. The table gains a row for the commit that answers this re-read.
