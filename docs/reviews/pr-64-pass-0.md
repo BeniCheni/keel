@@ -18,7 +18,7 @@ PR #62, which these ideas report on, has three Codex commits among its ten: `gh 
 
 ## Where each item comes from
 
-PR #62's records send six items here: F14 by R62.4, F18 by R62.8, and the Pass 2.5 seat's four "Deliberately not done" items (`docs/reviews/pr-62-pass-1.5.md:297-299`). The seat's re-run added two more to its own list (comment 7246996011), which the records do not name. The PM carries one as idea 104 and folds the other into idea 99.
+PR #62's records send six items here: F14 by R62.4, F18 by R62.8, and the Pass 2.5 seat's four "Deliberately not done" items (`docs/reviews/pr-62-pass-1.5.md:297-299`). The seat's re-run added two more to its own list (comment 7246996011), which that referral does not name. The re-run's executive brief also records the first, the hosted cells' Node patches, as a residual risk (`docs/reviews/pr-62-pass-2.5.md:173`). The PM carries it as idea 104 and folds the second into idea 99.
 
 | Item | In this PR |
 | --- | --- |
@@ -28,8 +28,8 @@ PR #62's records send six items here: F14 by R62.4, F18 by R62.8, and the Pass 2
 | zsh on the Ubuntu cells | Idea 101 |
 | The fast-track wording in `AGENTS.md` | Idea 102 |
 | A timeout signal from `run` | Idea 103, beside idea 98 |
-| The hosted cells' Node patches, from the re-run's list only | Idea 104 |
-| The `/tmp`-for-template mutant left unrun, from the re-run's list only | The last sentence but one of idea 99 |
+| The hosted cells' Node patches, from the re-run's list and its executive brief (`docs/reviews/pr-62-pass-2.5.md:173`) | Idea 104 |
+| The `/tmp`-for-template mutant, killed in part inside the sandbox and not run outside it, from the re-run's list only | The last sentence but one of idea 99 |
 | F16 | Not carried: fixed in PR #63 under R62.7 |
 
 The CHANGELOG is unchanged: PR #62 did not change `CHANGELOG.md` (`git show --stat --format= f9b5287 | grep -c CHANGELOG` prints `0`), and no idea is a release item.
@@ -41,6 +41,7 @@ From `git log --format='%h %an' origin/main..HEAD`. A commit that adds or change
 | Commit | Authoring vendor | Cold read by |
 | --- | --- | --- |
 | The commit that adds ideas 98 to 104, this brief and its index row (`git log --diff-filter=A -1 --format='%h %an' -- docs/reviews/pr-64-pass-0.md`) | Claude | Codex |
+| The commit that answers the cold review (`git log -1 --format='%h %an' -- docs/reviews/pr-64-pass-0.md`) | Claude | Codex, at its re-read |
 
 ## Fast-track
 
@@ -55,3 +56,12 @@ Allowed: the diff is docs outside sensitive paths, and this is not a release or 
 5. **Privacy.** This seat runs the owner's private-list check, counts only, over the diff, the commit messages, the PR title and body, every comment and its own proposed comment.
 
 Out of scope: any change to code, tests, fixtures, schemas, workflows, `AGENTS.md` or the skills. Findings there go in the comment for the PM to carry.
+
+## After the cold review
+
+Corrected on 2026-11-29, after Codex's fast-track cold review ([issuecomment-7256838897](https://github.com/BeniCheni/keel/pull/64#issuecomment-7256838897)) found three Mediums and two Lows. The PM reproduced all five and accepts them.
+
+- **F1:** idea 99 now says the re-run killed the `/tmp`-for-template mutant in part inside its sandbox (comment 7246996011, its mutation table) and did not run it outside. It had said the mutant was left unrun.
+- **F2:** idea 99 now says the empty-`TMPDIR` mutant stops the setup only where `/` cannot be written; where it can, the guard's later checks pass the new empty folder under `/`. It had said no wrong folder gets through. `docs/reviews/pr-62-pass-1.5.md:283` and the re-run's comment say the same as the old wording; this PR leaves those records as written.
+- **F3:** the section above now says the re-run's executive brief records the Node patches (`docs/reviews/pr-62-pass-2.5.md:173`). It had said the records do not name them.
+- **F4** and **F5:** fixed in the PR body. The ID row's command now matches with `[|]` and sorts the extracted numbers, and the second paragraph cites the brief's line for idea 104.
