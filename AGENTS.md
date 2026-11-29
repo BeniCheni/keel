@@ -1,6 +1,6 @@
 # AGENTS.md: keel
 
-This file owns the rules for every agent and every human working in this repo. It outranks any prompt on process: a prompt may narrow these rules, never loosen them. `CLAUDE.md` imports this file; Codex and Cursor read it directly. If this file and a prompt disagree, stop and report the conflict instead of choosing.
+This file owns the rules for every agent and every human working in this repo. It outranks any prompt on process: a prompt may narrow these rules, never loosen them. `CLAUDE.md` imports this file; Codex reads it directly. If this file and a prompt disagree, stop and report the conflict instead of choosing.
 
 ## What this repo is
 
@@ -10,36 +10,42 @@ The specs in `docs/specs/` are the build authority. The product research behind 
 
 ## Seats
 
+Claude builds slices by default. Codex builds a slice only on Beni's word for that slice. Cursor and Grok hold no seat; adding one needs Beni's ruling.
+
 | Seat | Who | Model pin | Fallback | Does | Never |
 | --- | --- | --- | --- | --- | --- |
-| Owner | Beni (human) | n/a | n/a | Rules on scope, numbering and forks; merges and tags every release; merges every sensitive-path PR | n/a |
-| Planner (PM) | Claude, in Claude Code or Cowork | Opus 5.5 High | Sonnet 5.5 High | Slice specs, build prompts, Executive Handoff Briefs for design, Pass 0 and 1.5 briefs, the Pass 2.5 seat's prompt, records | Writes code; reviews a PR it wrote any line of |
+| Owner | Beni (human) | n/a | n/a | Rules on scope, numbering and forks; runs the merge and tag commands (Merge gate names the one exception); merges and tags every release; merges every sensitive-path PR | n/a |
+| Planner (PM) | Claude, in Claude Code or Cowork | Opus 5.5 High | Sonnet 5.5 High | Slice specs, build prompts, Executive Handoff Briefs for design, Pass 0 and 1.5 briefs, the Pass 2.5 seat's prompt, records; checks the Fable share before a Fable build | Writes code; reviews a PR it wrote any line of |
 | Designer | Claude Design | n/a | n/a | Design briefs and prototypes against `packages/ui/tokens.css` | Commits prototypes (`design/` stays local) |
-| Builder | Codex | GPT-6.2 Sol High; Extra High for design-heavy or sensitive-path slices | Cursor on Grok 4.7 Medium, on Beni's word for that PR (Cursor seats, below) | One slice per draft PR, every commit green, a claims list in the PR body; the rework that review sends back | Reviews its own work; merges a release |
-| Pass 1 reviewer | Claude Code, fresh session, fresh clone | Fable 5.2 Extra on sensitive-path PRs; Opus 5.5 High otherwise | Opus 5.5 High | Cold review, fixes what it reproduces (findings only on a Codex-built PR), one PR comment | Reviews a PR any Claude session wrote (Codex takes Pass 1 then) |
-| Pass 2 adjudicator | Codex | GPT-6.2 Sol High; Extra High on sensitive-path PRs | none | Adjudicates Pass 1, adds its own read, runs Pass M, one PR comment, on every PR Codex did not build. Also Pass 1 on Claude-authored PRs, which includes the plan challenge on every spec | Gives the cold read of a commit it wrote; reviews a PR it built |
-| Pass 2 on a Codex build | Claude Code, a second fresh session and fresh clone, neither the PM's nor the Pass 1 session | Fable 5.2 Extra on sensitive-path PRs; Opus 5.5 High otherwise | Opus 5.5 High | The Pass 2 adjudicator's work on a PR Codex built, with findings only | Commits a fix on a Codex-built PR |
-| Cursor Pass 2 on a Codex build | Cursor, on Beni's word for that PR (Cursor seats, below) | Grok 4.7 Medium | The Claude Pass 2 seat on a Codex build | The same work, with findings only, where Cursor seats allows it | Commits a fix on a Codex-built PR |
-| Pass 2.5 synthesis | Claude, fresh session, not the PM | Fable 5.2 High on sensitive-path PRs; Opus 5.5 High otherwise | Opus 5.5 High | Re-runs every number at the head, gives the cold read of any Codex-authored commit, writes the executive brief, evaluates the merge gate; findings only on a Codex-built PR | Runs in a session that wrote the build or any fix |
-| Cursor records and fast-track cold read | Cursor, on Beni's word | Grok 4.7 Extra High | none | The one cold read of a records or fast-track PR it wrote none of, unless that PR records or reports on a PR with any Cursor-authored commit | Gives the cold read of a commit it wrote |
-| Merge logistics | Cursor, on Beni's word | Grok 4.7 Medium | none | Runs the merge and tag commands Beni approved | Merges or tags without Beni's word |
+| Builder | Claude Code, in a session that is not the PM's; Codex on Beni's word for that slice | Claude: Fable 5.2 High on sensitive-path slices, Opus 5.5 Extra High otherwise. Codex: GPT-6.2 Sol High | none | One slice per draft PR, every commit green, a claims list in the PR body; every fix and every rework that review sends back | Reviews its own work; merges a release |
+| Pre-read | Claude Code, a fresh session that is neither the builder's nor the PM's, on a sensitive-path slice Claude builds | Opus 5.5 Extra High | none | Reads the build before the Pass 0 brief; its findings go only to the builder | Posts on the PR; writes a record; reaches a brief or a reviewer; counts as a cold read |
+| Pass 1 reviewer | Codex, fresh session, on a Claude-built PR (every spec PR included); Claude Code, fresh session and fresh clone, on a Codex-built PR | Codex: GPT-6.2 Astra Extra High on sensitive-path PRs, GPT-6.2 Sol High otherwise. Claude: Fable 5.2 Extra High on sensitive-path PRs, Opus 5.5 High otherwise | Codex: none. Claude: Opus 5.5 High | Cold review with findings only, one PR comment; on a spec PR, the plan challenge | Commits a fix; reviews a PR its vendor built |
+| Pass 2 adjudicator | Codex, a fresh session, on a Claude-built PR | GPT-6.2 Sol High | none | Adjudicates Pass 1, adds its own read, runs Pass M, gives the cold read of every builder commit after Pass 1, with findings only, one PR comment | Gives the cold read of a commit it wrote; reviews a PR it built |
+| Pass 2 on a Codex build | Claude Code, a second fresh session and fresh clone, neither the PM's nor the Pass 1 session | Fable 5.2 Extra High on sensitive-path PRs; Opus 5.5 High otherwise | Opus 5.5 High | The Pass 2 adjudicator's work on a PR Codex built, with findings only | Commits a fix |
+| Pass 2.5 synthesis | Claude, fresh session, not the PM's, the builder's or the pre-read's | On a Codex build: Fable 5.2 High on sensitive-path PRs, Opus 5.5 High otherwise. On a Claude build, never the builder's model: Opus 5.5 Extra High after a Fable build, Fable 5.2 High after an Opus build | On a Codex build: Opus 5.5 High. On a Claude build: none | Re-runs every number at the head, gives the cold read of any Codex-authored commit, writes the executive brief, evaluates the merge gate; findings only | Runs in a session that wrote the build or any fix; commits a fix |
+| Records and fast-track cold read | Codex, fresh session; a fresh Claude session when Codex wrote any of the PR's commits | Codex: GPT-6.2 Sol High. Claude: Sonnet 5.5 High | none | The one cold read of a records or fast-track PR, one short PR comment | Gives the cold read of a commit its vendor wrote |
 
 Independence rules:
 
 - The builder reviews nothing it built. A reviewer builds nothing it will review. No vendor gives the only cold read of its own work.
-- **Authorship record.** The Pass 0 brief lists every commit with its authoring vendor (`git log --format='%h %an' <base>..<head>`), and the Pass 1.5 brief extends it with fix commits. Before the gate, every commit has a cold read from a vendor that did not author it. On a Claude-authored PR: Codex takes Pass 1; Codex's Pass 2 covers only the Claude-authored commits after Pass 1; any Codex-authored commit gets its cold read from the fresh Claude session at Pass 2.5. On a Codex-built PR: Claude takes Pass 1, and the Pass 2 seat on a Codex build takes Pass 2. Review seats commit no fixes there, Cursor at Pass 2 included; the PM routes their findings to Codex as rework, and a later Claude pass gives each rework commit its cold read. When a Pass 2.5 finding sends rework to Codex, the same Pass 2.5 seat, which wrote no fix, re-runs at the rework head and gives that rework its cold read, as on PR #52, until nothing goes back. If no pinned seat is eligible for a commit, stop and escalate.
-- The PM session and the Pass 1 session are different sessions. The sealed appendix in the Pass 0 brief is their only channel. On a Codex-built PR, the Pass 1, Pass 2 and Pass 2.5 seats are three different fresh Claude sessions, unless Cursor takes Pass 2.
-- Fable pins apply to the Claude seats only; Codex keeps its own pin on every PR. Fable seats work only on synthetic data in a fresh clone.
+- **Review seats commit no fixes.** They report each finding with the command that shows it. The PM routes each finding that needs a change to the builder as rework, and the builder commits every fix.
+- **Authorship record.** The Pass 0 brief lists every commit with its authoring vendor (`git log --format='%h %an' <base>..<head>`), and the Pass 1.5 brief extends it with fix commits. Before the gate, every commit has a cold read from a vendor that did not author it. On a Claude-built PR: Codex takes Pass 1, and Codex's Pass 2 gives the cold read of every Claude commit after Pass 1; when Pass 2.5 sends rework back, the Codex Pass 2 seat re-reads the rework commits and Pass 2.5 re-runs at the rework head. On a Codex-built PR: Claude takes Pass 1, the Pass 2 seat on a Codex build takes Pass 2 and gives the cold read of the rework commits before it, and when a Pass 2.5 finding sends rework to Codex, the same Pass 2.5 seat, which wrote no fix, re-runs at the rework head and gives that rework its cold read, as on PR #52. If no pinned seat is eligible for a commit, stop and escalate.
+- The PM session and the Pass 1 session are different sessions. The sealed appendix in the Pass 0 brief is their only channel. On a Codex-built PR, the Pass 1, Pass 2 and Pass 2.5 seats are three different fresh Claude sessions. On a Claude-built PR, the builder, the pre-read and the Pass 2.5 seat are three different Claude sessions, and Pass 2.5 never runs on the builder's model.
+- Fable seats, the builder's included, work only on synthetic data in a fresh clone.
 
-**Cursor seats.** Cursor on Grok 4.7 Medium takes the Builder seat, or Pass 2 on a Codex build, only on Beni's word for that PR. The PM proposes it in the build prompt or the Pass 0 brief with a one-line reason, and the brief records Beni's answer. Cursor takes Pass 2 on a Codex-built PR only when the PR touches no sensitive path and no engine code, so Pass M never falls to it, and only after one trial Pass 2, shadowed by a Claude Pass 2 on the same PR, has shown that it holds up. Beni rules on the trial, and on the trial PR the gate counts the Claude Pass 2. Otherwise the Claude seat takes Pass 2 on a Codex build. On a PR Cursor built, Codex takes Pass 2.
+**The pre-read.** On a sensitive-path slice that Claude builds, a fresh Claude Code session on Opus 5.5 Extra High reads the build before the PM writes the Pass 0 brief, and the builder fixes what it accepts. It is part of the build, not a pass: it posts nothing on the PR and writes no record, its findings reach only the builder, never a brief or a reviewer, and it does not count as a cold read.
+
+**Rounds.** A PR gets at most two rounds of rework after Pass 1. Each round includes its cold read and the Pass 2.5 re-run at its head. A records or fast-track PR gets at most two re-reads. After the second, whatever is still open goes to Beni, and he may order another round.
+
+**Usage limits and the Fable share.** A usage limit does not make a model unavailable. A seat that a usage limit stops pushes what is green, if it writes, waits for the reset and resumes on the same model and effort; a PR never changes builder or model partway. Fable 5.2 draws on a share of Claude's quota that Fable cold reviews in this repo, Kickoff and elenchus also use, and a Fable cold review outranks a Fable build. Before a Fable build starts, the PM checks that share in Claude Code's `/status`. If it is short, Beni may start the slice on Opus 5.5 Extra High instead: the PR keeps that model, skips the pre-read, which would share the builder's model, and takes Pass 2.5 on Fable 5.2 High.
 
 Seat conduct:
 
 - A seat opens nothing its prompt does not name, the host's own logs and settings included, without asking Beni first.
-- A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing unless its prompt allows fix commits. It pushes its fix commits one at a time, so that each gets its own CI run.
+- A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing. The builder pushes its fix commits one at a time, so that each gets its own CI run.
 - Review seats save no memory notes. Memory is a channel between seats that the sealed appendix does not cover.
 
-Model pins are as of 2026-10-29, except Cursor's cold-read effort, which is as of 2026-11-07, the Fable pins, which are as of 2026-11-11, and Codex's GPT-6.2 Sol pins, the Builder seat and both Pass 2 seats on a Codex build, which are as of 2026-11-22. If a pinned model is unavailable, use the fallback and say so in the PR comment; the Builder's fallback also needs Beni's word for that PR. A seat with no fallback stops and escalates.
+Model pins are as of 2026-11-29, when Beni ruled on each. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
 
 ## Hard rules
 
@@ -58,7 +64,7 @@ Model pins are as of 2026-10-29, except Cursor's cold-read effort, which is as o
 
 ## Sensitive paths
 
-A PR touching any of these is a sensitive-path PR: Fable pins apply, fast-track is barred, and Beni merges it.
+A PR touching any of these is a sensitive-path PR: each seat's sensitive-path pin applies, fast-track is barred, and Beni merges it.
 
 - `packages/core/**` (domain model, schedule, alert evaluation)
 - `packages/plugin-mln/**` (payoff engine)
@@ -85,19 +91,19 @@ A PR touching any of these is a sensitive-path PR: Fable pins apply, fast-track 
 
 1. **Plan.** The PM writes `docs/specs/sNN-<slug>.md` (a follow-up slice Beni numbers as `sNN.M`, such as S00.1, uses `sNN.M-<slug>.md`): story IDs, acceptance criteria with reproducing commands, non-goals, sensitive paths touched, and the design rung if any. The spec PR gets Codex as Pass 1, which is the plan challenge. Beni rules on scope and numbering.
 2. **Design** (only for slices the spec marks). The instrument page gets the full Design Review cycle: Round 1 cold review (Claude Code), Round 2 deep-dive rebuttal (Codex), Round 3 regroup, Beni approves the prototype, then an Executive Handoff Brief and declarative build instructions go to the builder. Terms and Evidence and the alerts inbox get Round 1 plus Beni's approval. Other screens reuse existing components and tokens.
-3. **Build.** The builder (Codex, or Cursor on Beni's word for that PR) opens a draft PR on branch `sNN/<slug>` (or `sNN.M/<slug>`) for exactly one slice, and pushes the next commit only after CI is green on the last. The PR body lists every claim with its reproducing command.
+3. **Build.** The builder (Claude Code, or Codex on Beni's word for that slice) opens a draft PR on branch `sNN/<slug>` (or `sNN.M/<slug>`) for exactly one slice, and pushes the next commit only after CI is green on the last. The PR body lists every claim with its reproducing command.
 4. **Review.** `/keel-pr-review <N>` runs the passes:
 
 | Pass | Seat | Output |
 | --- | --- | --- |
 | 0 | PM | `docs/reviews/pr-<N>-pass-0.md`: what to check, the sealed appendix of builder claims, whether fast-track is allowed |
-| 1 | Claude Code (Codex if a Claude session wrote the PR) | Fix commits for what it reproduces (findings only on a Codex-built PR); one PR comment; stops |
-| 1.5 | PM | `docs/reviews/pr-<N>-pass-1.5.md`: per finding accept, contest, or accept and dispute; structural Highs go back to the builder as rework, and on a Codex-built PR so does every finding that needs a change |
-| 2 | Codex (on a Codex-built PR, a second fresh Claude session, or Cursor under Cursor seats) | Independent read, reproduce or disprove each finding, Pass M on engine PRs, fix commits (findings only on a Codex-built PR), one PR comment. On a Claude-authored PR, the cold read of the Claude-authored commits after Pass 1 |
-| 2.5 | Claude, fresh session, not the PM | Re-run of every number at the head, cold read of any Codex-authored commit, executive brief, merge gate verdict |
-| 3 | Beni | Rulings on contested items; merges; tags releases |
+| 1 | Codex on a Claude-built PR, every spec PR included; Claude Code on a Codex-built PR | Findings only; one PR comment; stops |
+| 1.5 | PM | `docs/reviews/pr-<N>-pass-1.5.md`: per finding accept, contest, or accept and dispute; every finding that needs a change goes back to the builder as rework |
+| 2 | Codex on a Claude-built PR; a second fresh Claude session on a Codex-built PR | Independent read, reproduce or disprove each finding, Pass M on engine PRs, the cold read of every builder commit after Pass 1; findings only; one PR comment |
+| 2.5 | Claude, fresh session, not the PM's or the builder's, never on the builder's model | Re-run of every number at the head, cold read of any Codex-authored commit, executive brief, merge gate verdict; findings only |
+| 3 | Beni | Rulings on contested items and on whatever the second round leaves open; merges; tags releases |
 
-**Records PRs.** A PR that only adds or corrects files under `docs/reviews/**`, plus their rows in `docs/README.md`, is a records PR, except that `docs/reviews/gate-activation.md` is Beni's record and never lands this way. A PR that only fills a review record's row in `docs/README.md` with its merge line is a records PR too. A records PR gets one cold read by a vendor that authored none of its commits, posted as one short PR comment. That read writes no review records, and no Pass 0, 1.5 or 2.5 brief is written for the PR, so records never generate records. The cold read, the `verify` check green and Beni's merge complete it. Records may batch across slices. A records PR that touches any other file is an ordinary PR.
+**Records PRs.** A PR that only adds or corrects files under `docs/reviews/**`, plus their rows in `docs/README.md`, is a records PR, except that `docs/reviews/gate-activation.md` is Beni's record and never lands this way. A merge line for a review record's row in `docs/README.md` rides in the next records PR, never in a PR of its own. A records PR gets one cold read from the records and fast-track cold-read seat (Seats), posted as one short PR comment. That read writes no review records, and no Pass 0, 1.5 or 2.5 brief is written for the PR, so records never generate records. The cold read, the `verify` check green and Beni's merge complete it. Records may batch across slices. A records PR that touches any other file is an ordinary PR.
 
 **Bootstrap path.** Until S00 merges, a docs-only PR has no `package.json`, lockfile or workflow, so install, `verify`, mutations and Pass M cannot run. Such a PR gets static checks only. Every pass states each skipped check as N/A with its reason, and nothing reports a skipped check as green.
 
@@ -116,7 +122,7 @@ A PR touching any of these is a sensitive-path PR: Fable pins apply, fast-track 
 
 **`main` moves only by a PR merge.** Every change reaches `main` through `gh pr merge <N> --squash --match-head-commit <sha>` (or the same merge in the GitHub UI) on an open PR with the `verify` check green. Never through a direct push, an API ref or contents edit, or the web editor. The `main` ruleset requires a pull request, squash merges only, and the `verify` check.
 
-**Fast-track.** Allowed only when the Pass 0 brief names it and the diff is docs, UI copy or tokens outside sensitive paths. It is never allowed for a release or a numbering fork. Fast-track changes review depth only: one cold review by a vendor that did not write the PR replaces Passes 1 to 2.5. It does not change who merges. In shadow mode Beni merges, and after activation the gate above still applies in full: findings closed, applicable checks green, and the merge pinned with `--match-head-commit`. Record "fast-track" in the squash message.
+**Fast-track.** Allowed only when the Pass 0 brief names it and the diff is docs, UI copy or tokens outside sensitive paths. It is never allowed for a release or a numbering fork. Fast-track changes review depth only: one cold review by the records and fast-track cold-read seat (Seats) replaces Passes 1 to 2.5. It does not change who merges. In shadow mode Beni merges, and after activation the gate above still applies in full: findings closed, applicable checks green, and the merge pinned with `--match-head-commit`. Record "fast-track" in the squash message.
 
 ## Severity
 
