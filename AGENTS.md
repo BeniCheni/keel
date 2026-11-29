@@ -99,7 +99,7 @@ A PR touching any of these is a sensitive-path PR: each seat's sensitive-path pi
 | 0 | PM | `docs/reviews/pr-<N>-pass-0.md`: what to check, the sealed appendix of builder claims, whether fast-track is allowed |
 | 1 | Codex on a Claude-built PR, every spec PR included; Claude Code on a Codex-built PR | Findings only; one PR comment; stops |
 | 1.5 | PM | `docs/reviews/pr-<N>-pass-1.5.md`: per finding accept, contest, or accept and dispute; every finding that needs a change goes back to the builder as rework |
-| 2 | Codex on a Claude-built PR; a second fresh Claude session on a Codex-built PR | Independent read, reproduce or disprove each finding, Pass M on engine PRs, the cold read of every builder commit after Pass 1; findings only; one PR comment |
+| 2 | Codex on a Claude-built PR; a second fresh Claude session on a Codex-built PR | Independent read, reproduce or disprove each finding, Pass M on engine PRs, the cold read of the builder commits after Pass 1 that the authorship rule (Independence rules) gives it; findings only; one PR comment |
 | 2.5 | Claude, fresh session, not the PM's or the builder's, never on the builder's model | Re-run of every number at the head, cold read of any Codex-authored commit, executive brief, merge gate verdict; findings only |
 | 3 | Beni | Rulings on contested items and on whatever the second round leaves open; merges; tags releases |
 
