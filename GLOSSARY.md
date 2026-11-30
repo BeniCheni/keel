@@ -132,9 +132,11 @@ requests. The default configuration has none, and each connector has a provider 
 
 ## Building keel
 
-keel does not run elenchus. This section only translates keel's review words: each entry gives a
-word's meaning in keel, then the term the [elenchus glossary][elenchus] uses for it, or says that
-none fits. [`AGENTS.md`](AGENTS.md) owns what each seat and pass does.
+keel's review seats record each pass as an elenchus **seat record** at the end of their PR comment,
+but keel configures no elenchus gate: its **merge gate** is the one in [`AGENTS.md`](AGENTS.md).
+This section only translates keel's review words: each entry gives a word's meaning in keel, then
+the term the [elenchus glossary][elenchus] uses for it, or says that none fits.
+[`AGENTS.md`](AGENTS.md) owns what each seat and pass does.
 
 **Owner**:
 Beni, the human who rules on scope, numbering and forks, rules at **Pass 3**, and merges and tags.
@@ -201,8 +203,15 @@ Elenchus has no equivalent term.
 
 **Records PR**:
 A PR that only adds or corrects review records under `docs/reviews/**` and their rows in
-`docs/README.md`. It gets one **cold read** and writes no records of its own. Elenchus has no
-equivalent term; its [**seat records**][elenchus] are a different thing.
+`docs/README.md`. It gets one **cold read** and writes no review records of its own, though that
+cold read ends with a **seat record**. Elenchus has no equivalent term.
+
+**Seat record**:
+The fenced JSON block that ends each keel review comment, valid against
+`schema/seat-record-1.1.json` in BeniCheni/elenchus; the PM posts its own for Pass 0 and Pass 1.5. A
+cold read of a records or fast-track PR, and a fast-track re-read, record as pass `"1"`
+(`.claude/skills/keel-pr-review/SKILL.md`, section 7, step 3). Elenchus: [**seat
+record**][elenchus].
 
 **Verdict**:
 A review seat's conclusion on a PR: "mergeable", "mergeable after fixes" or "not mergeable".
