@@ -5,16 +5,90 @@
  * A declaration file loads nothing at run time.
  */
 
+declare module "node:sqlite" {
+  type SqlInput = null | number | bigint | string | Uint8Array;
+  type SqlOutput = null | number | bigint | string | Uint8Array;
+
+  export class StatementSync {
+    all(...params: SqlInput[]): Record<string, SqlOutput>[];
+    get(...params: SqlInput[]): Record<string, SqlOutput> | undefined;
+    run(...params: SqlInput[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+  }
+
+  export class DatabaseSync {
+    constructor(path: string);
+    exec(sql: string): void;
+    prepare(sql: string): StatementSync;
+    close(): void;
+  }
+}
+
 declare module "node:fs" {
+  export interface Stats {
+    mode: number;
+    nlink: number;
+    isFile(): boolean;
+    isDirectory(): boolean;
+    isSymbolicLink(): boolean;
+  }
+
   export function readFileSync(path: string | URL): Uint8Array;
   export function readdirSync(path: string | URL): string[];
+  export function writeFileSync(path: string, data: string | Uint8Array, options?: { mode?: number }): void;
+  export function lstatSync(path: string): Stats;
+  export function statSync(path: string): Stats;
+  export function existsSync(path: string): boolean;
+  export function realpathSync(path: string): string;
+  export function mkdirSync(path: string, options?: { mode?: number; recursive?: boolean }): string | undefined;
+  export function mkdtempSync(prefix: string): string;
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+  export function chmodSync(path: string, mode: number): void;
+  export function openSync(path: string, flags: string, mode?: number): number;
+  export function fchmodSync(descriptor: number, mode: number): void;
+  export function closeSync(descriptor: number): void;
+  export function symlinkSync(target: string, path: string): void;
+  export function linkSync(existing: string, path: string): void;
+  export function copyFileSync(source: string, destination: string): void;
 }
 
 declare module "node:path" {
+  export function dirname(path: string): string;
+  export function join(...paths: string[]): string;
+  export function resolve(...paths: string[]): string;
   export const win32: {
     isAbsolute(path: string): boolean;
   };
 }
+
+declare module "node:os" {
+  export function platform(): string;
+  export function tmpdir(): string;
+}
+
+declare module "node:crypto" {
+  interface Hash {
+    update(data: Uint8Array): Hash;
+    digest(encoding: "hex"): string;
+  }
+
+  export function createHash(algorithm: "sha256"): Hash;
+}
+
+declare module "node:child_process" {
+  export function spawnSync(
+    command: string,
+    args: readonly string[],
+    options: { env: Record<string, string | undefined>; encoding: "utf8" },
+  ): { status: number | null; stdout: string; stderr: string; error?: Error };
+}
+
+/** The members of `process` the tests read. */
+declare var process: {
+  readonly platform: string;
+  readonly execPath: string;
+  env: Record<string, string | undefined>;
+  umask(mask?: number): number;
+};
 
 /**
  * `TextDecoder` with the two options the store decodes with. TypeScript's default

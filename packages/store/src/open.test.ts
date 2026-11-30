@@ -1,0 +1,297 @@
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { openConnection } from "./sqlite.ts";
+import { closeStore, connectionOf, openStore } from "./store.ts";
+import { imported, importText, openIn, rows, scratch, snapshot } from "./test-support/store.test.ts";
+
+const POSIX = process.platform === "darwin" || process.platform === "linux";
+const DB = "keel.sqlite";
+const WAL = "keel.sqlite-wal";
+const SHM = "keel.sqlite-shm";
+/** A synthetic close that the snapshots below keep in the `-wal` file only. */
+const WAL_CLOSE = "123.456789";
+
+let umask = 0;
+beforeEach(() => {
+  umask = process.umask(0o022);
+});
+afterEach(() => {
+  process.umask(umask);
+});
+
+function mode(path: string): number {
+  return statSync(path).mode & 0o777;
+}
+
+function holds(path: string, text: string): boolean {
+  return new TextDecoder("latin1").decode(readFileSync(path)).includes(text);
+}
+
+function refused(file: string): unknown {
+  const result = openStore(file);
+  if (result.kind === "open") closeStore(result.store);
+  return result;
+}
+
+/**
+ * Copies a live store's database file and `-wal` (and `-shm` when asked) into a new
+ * directory while the store is still open, so the copied `-wal` holds a synthetic
+ * close that the copied database file does not.
+ */
+function walCopy(files: readonly string[]): string {
+  const source = scratch();
+  const store = openIn(source);
+  imported(importText(store, "ALFA", `Date,Close\n2026-03-02,${WAL_CLOSE}\n`));
+  const target = scratch();
+  for (const name of files) {
+    copyFileSync(join(source, name), join(target, name));
+    chmodSync(join(target, name), 0o600);
+  }
+  closeStore(store);
+  return target;
+}
+
+/** A closed store: a `0o600` database file and nothing beside it. */
+function closedStore(): string {
+  const directory = scratch();
+  const store = openIn(directory);
+  imported(importText(store, "ALFA", "Date,Close\n2026-03-02,100\n"));
+  closeStore(store);
+  expect(readdirSync(directory)).toEqual([DB]);
+  return directory;
+}
+
+test("a new file gets schema 1, and a second open changes nothing", () => {
+  const directory = scratch();
+  const store = openIn(directory);
+  const schema = rows(store, "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name");
+  expect(rows(store, "PRAGMA user_version")).toEqual([{ user_version: 1 }]);
+  expect(rows(store, "SELECT name, strict, wr FROM pragma_table_list WHERE schema = 'main' AND name NOT LIKE 'sqlite_%' ORDER BY name")).toEqual([
+    { name: "documents", strict: 1, wr: 0 },
+    { name: "observation_flags", strict: 1, wr: 1 },
+    { name: "observations", strict: 1, wr: 0 },
+    { name: "sources", strict: 1, wr: 1 },
+  ]);
+  const triggers = rows(store, "SELECT name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name").map((row) => row["name"]);
+  expect(triggers).toEqual(
+    ["documents", "observation_flags", "observations", "sources"].flatMap((table) =>
+      ["delete", "insert", "update"].map((kind) => `${table}_append_only_${kind}`),
+    ),
+  );
+  closeStore(store);
+  const again = openIn(directory);
+  expect(rows(again, "PRAGMA user_version")).toEqual([{ user_version: 1 }]);
+  expect(rows(again, "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name")).toEqual(schema);
+});
+
+test("the store runs in WAL mode with recursive_triggers, foreign keys and the busy timeout", () => {
+  const store = openIn();
+  expect(rows(store, "PRAGMA journal_mode")).toEqual([{ journal_mode: "wal" }]);
+  expect(rows(store, "PRAGMA recursive_triggers")).toEqual([{ recursive_triggers: 1 }]);
+  expect(rows(store, "PRAGMA foreign_keys")).toEqual([{ foreign_keys: 1 }]);
+  expect(rows(store, "PRAGMA busy_timeout")).toEqual([{ timeout: 5000 }]);
+  expect(rows(openIn(scratch(), { busyTimeoutMs: 50 }), "PRAGMA busy_timeout")).toEqual([{ timeout: 50 }]);
+});
+
+test("a store at user_version 2 is store-newer, and is left as it was", () => {
+  const directory = scratch();
+  closeStore(openIn(directory));
+  const raw = openConnection(join(directory, DB));
+  raw.exec("PRAGMA user_version = 2");
+  raw.close();
+  const before = snapshot(directory);
+  expect(openStore(join(directory, DB))).toEqual({ kind: "error", code: "store-newer" });
+  expect(snapshot(directory)).toEqual(before);
+});
+
+test("store-in-repository for a path under a directory holding .git, and nothing is created", () => {
+  for (const entry of ["directory", "file"]) {
+    const repository = scratch();
+    if (entry === "directory") mkdirSync(join(repository, ".git"));
+    else writeFileSync(join(repository, ".git"), "gitdir: elsewhere\n");
+    expect(openStore(join(repository, DB)), entry).toEqual({ kind: "error", code: "store-in-repository" });
+    expect(openStore(join(repository, "a", "b", DB)), entry).toEqual({ kind: "error", code: "store-in-repository" });
+    expect(readdirSync(repository), entry).toEqual([".git"]);
+  }
+});
+
+test("store-in-repository for a directory inside a repository that links out of it", () => {
+  const repository = scratch();
+  mkdirSync(join(repository, ".git"));
+  const outside = scratch();
+  symlinkSync(outside, join(repository, "out"));
+  // The real path leads out of the repository; only the walk up the path as given sees the .git.
+  expect(existsSync(join(outside, ".git"))).toBe(false);
+  expect(openStore(join(repository, "out", DB))).toEqual({ kind: "error", code: "store-in-repository" });
+  expect(openStore(join(repository, "out", "new", DB))).toEqual({ kind: "error", code: "store-in-repository" });
+  expect(readdirSync(outside)).toEqual([]);
+});
+
+test("store-in-repository for a linked directory that points to a subdirectory of one", () => {
+  const repository = scratch();
+  mkdirSync(join(repository, ".git"));
+  mkdirSync(join(repository, "sub"));
+  const link = join(scratch(), "link");
+  symlinkSync(join(repository, "sub"), link);
+  // The lexical walk from the link sees no .git; only the real path leads into the repository.
+  expect(existsSync(join(link, ".git"))).toBe(false);
+  expect(openStore(join(link, DB))).toEqual({ kind: "error", code: "store-in-repository" });
+  expect(openStore(join(link, "new", DB))).toEqual({ kind: "error", code: "store-in-repository" });
+  expect(readdirSync(join(repository, "sub"))).toEqual([]);
+});
+
+test("store-file-unsafe for a linked database file, and the target's bytes are unchanged", () => {
+  for (const kind of ["symbolic", "hard"]) {
+    const directory = scratch();
+    const target = join(scratch(), "target.sqlite");
+    writeFileSync(target, "synthetic target, not a database\n", { mode: 0o600 });
+    chmodSync(target, 0o600);
+    const before = snapshot(join(target, ".."));
+    if (kind === "symbolic") symlinkSync(target, join(directory, DB));
+    else linkSync(target, join(directory, DB));
+    expect(refused(join(directory, DB)), kind).toEqual({ kind: "error", code: "store-file-unsafe" });
+    expect(snapshot(join(target, "..")), kind).toEqual(before);
+    expect(readdirSync(directory), kind).toEqual([DB]);
+  }
+});
+
+test("store-file-unsafe for a -wal file that is a symbolic link and a -shm file that is a hard link", () => {
+  for (const [name, kind] of [
+    [WAL, "symbolic"],
+    [SHM, "hard"],
+  ] as const) {
+    const directory = closedStore();
+    const target = join(scratch(), "target");
+    writeFileSync(target, "synthetic target\n", { mode: 0o600 });
+    chmodSync(target, 0o600);
+    const targets = snapshot(join(target, ".."));
+    if (kind === "symbolic") symlinkSync(target, join(directory, name));
+    else linkSync(target, join(directory, name));
+    const before = snapshot(directory);
+    expect(refused(join(directory, DB)), name).toEqual({ kind: "error", code: "store-file-unsafe" });
+    expect(snapshot(directory), name).toEqual(before);
+    expect(snapshot(join(target, "..")), name).toEqual(targets);
+  }
+});
+
+test("store-file-unsafe for a directory where the database file or the -wal file would be", () => {
+  const empty = scratch();
+  mkdirSync(join(empty, DB));
+  expect(refused(join(empty, DB))).toEqual({ kind: "error", code: "store-file-unsafe" });
+  expect(readdirSync(empty)).toEqual([DB]);
+  expect(readdirSync(join(empty, DB))).toEqual([]);
+
+  const directory = closedStore();
+  mkdirSync(join(directory, WAL));
+  const before = snapshot(directory);
+  expect(refused(join(directory, DB))).toEqual({ kind: "error", code: "store-file-unsafe" });
+  expect(snapshot(directory)).toEqual(before);
+});
+
+test.runIf(POSIX)("under umask 0o022, a new directory is 0o700", () => {
+  const parent = scratch();
+  openIn(join(parent, "a", "b"));
+  expect(mode(join(parent, "a"))).toBe(0o700);
+  expect(mode(join(parent, "a", "b"))).toBe(0o700);
+  expect(mode(join(parent, "a", "b", DB))).toBe(0o600);
+});
+
+test.runIf(POSIX)("in an existing 0o755 directory, the database, -wal and -shm files are 0o600 after an import", () => {
+  const directory = scratch();
+  chmodSync(directory, 0o755);
+  const store = openIn(directory);
+  imported(importText(store, "ALFA", "Date,Close\n2026-03-02,100\n2026-03-03,101\n"));
+  expect(readdirSync(directory).sort()).toEqual([DB, SHM, WAL]);
+  for (const name of [DB, WAL, SHM]) expect(mode(join(directory, name)), name).toBe(0o600);
+  expect(mode(directory)).toBe(0o755);
+});
+
+/** Runs openStore on a directory set up by `prepare` and requires store-file-mode with every file as it was. */
+function refusedForMode(label: string, directory: string): void {
+  const before = snapshot(directory);
+  expect(refused(join(directory, DB)), label).toEqual({ kind: "error", code: "store-file-mode" });
+  expect(snapshot(directory), label).toEqual(before);
+}
+
+test.runIf(POSIX)("store-file-mode for a 0o644 database file", () => {
+  const directory = closedStore();
+  chmodSync(join(directory, DB), 0o644);
+  refusedForMode("database", directory);
+  expect(readdirSync(directory)).toEqual([DB]);
+});
+
+test.runIf(POSIX)("store-file-mode for a 0o644 -wal or -shm file beside a 0o600 database", () => {
+  const wal = walCopy([DB, WAL]);
+  chmodSync(join(wal, WAL), 0o644);
+  refusedForMode("-wal", wal);
+  expect(existsSync(join(wal, SHM))).toBe(false);
+
+  const shm = walCopy([DB, WAL, SHM]);
+  chmodSync(join(shm, SHM), 0o644);
+  refusedForMode("-shm", shm);
+});
+
+test.runIf(POSIX)("store-file-mode for 0o644 files held open by a second connection", () => {
+  const directory = scratch();
+  const store = openIn(directory);
+  imported(importText(store, "ALFA", "Date,Close\n2026-03-02,100\n"));
+  const second = openConnection(join(directory, DB));
+  expect(second.get("SELECT count(*) AS n FROM observations")).toEqual({ n: 1 });
+  closeStore(store);
+  try {
+    expect(readdirSync(directory).sort()).toEqual([DB, SHM, WAL]);
+    for (const name of [DB, WAL, SHM]) chmodSync(join(directory, name), 0o644);
+    refusedForMode("held open", directory);
+  } finally {
+    second.close();
+  }
+});
+
+test.runIf(POSIX)("store-file-mode for a 0o644 database whose 0o600 -wal holds a close not yet in it", () => {
+  const directory = walCopy([DB, WAL]);
+  chmodSync(join(directory, DB), 0o644);
+  expect(holds(join(directory, WAL), WAL_CLOSE)).toBe(true);
+  expect(holds(join(directory, DB), WAL_CLOSE)).toBe(false);
+  refusedForMode("wal snapshot", directory);
+  expect(readdirSync(directory).sort()).toEqual([DB, WAL]);
+  expect(holds(join(directory, DB), WAL_CLOSE)).toBe(false);
+});
+
+test.runIf(POSIX)("store-file-mode for a 0o644 -wal with no database file, and no database file is created", () => {
+  const directory = walCopy([WAL]);
+  chmodSync(join(directory, WAL), 0o644);
+  refusedForMode("no database", directory);
+  expect(readdirSync(directory)).toEqual([WAL]);
+});
+
+test.runIf(POSIX)("store-file-mode for each single bit of 0o077 on the database file and on the -wal", () => {
+  for (const bit of [0o040, 0o020, 0o010, 0o004, 0o002, 0o001]) {
+    const database = closedStore();
+    chmodSync(join(database, DB), 0o600 | bit);
+    refusedForMode(`database 0o${(0o600 | bit).toString(8)}`, database);
+
+    const wal = walCopy([DB, WAL]);
+    chmodSync(join(wal, WAL), 0o600 | bit);
+    refusedForMode(`-wal 0o${(0o600 | bit).toString(8)}`, wal);
+    expect(existsSync(join(wal, SHM))).toBe(false);
+  }
+});
+
+test("connectionOf refuses a closed store", () => {
+  const store = openIn();
+  closeStore(store);
+  closeStore(store);
+  expect(() => connectionOf(store)).toThrow(/closed/);
+});

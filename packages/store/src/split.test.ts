@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { parseClosesCsv } from "./csv.ts";
 import { sameValue, splitFlags } from "./split.ts";
+import type { Store } from "./store.ts";
 import { payloadText } from "./test-support/fixtures.test.ts";
+import { imported, importFixture, importText, openIn, rows } from "./test-support/store.test.ts";
 
 /**
  * S04's split table: earlier, later, the reduced ratio, and whether the later close is
@@ -64,4 +66,75 @@ test("closes are compared as exact fractions", () => {
   expect(sameValue("95.1", "95.10")).toBe(true);
   expect(sameValue("95.1", "95.100001")).toBe(false);
   expect(sameValue("100", "100.000000")).toBe(true);
+});
+
+/** The stored detail of the flag on `ticker`'s close dated `date`, parsed. */
+function storedDetail(store: Store, ticker: string, date: string): unknown[] {
+  return rows(
+    store,
+    "SELECT f.detail AS detail FROM observation_flags f JOIN observations o ON o.id = f.observation_id WHERE o.series_key = ? AND o.as_of_date = ?",
+    `close:${ticker}`,
+    date,
+  ).map((row) => JSON.parse(String(row["detail"])));
+}
+
+test("split-boundary.csv after walk-alfa.csv flags its first close against the walk's last close, at 3/2", () => {
+  const walk = parseClosesCsv(payloadText("walk-alfa.csv"));
+  if (walk.kind !== "parsed") throw new Error("walk-alfa.csv did not parse");
+  const last = walk.rows[walk.rows.length - 1];
+  if (last === undefined) throw new Error("walk-alfa.csv has no rows");
+  const store = openIn();
+  imported(importFixture(store, "ALFA", "walk-alfa.csv"));
+  const result = imported(importFixture(store, "ALFA", "split-boundary.csv"));
+  const flag = { date: "2028-01-03", from: last.date, fromValue: last.value, ratio: "3/2" };
+  expect(last.date).toBe("2027-12-31");
+  expect(result.previous).toEqual({ date: last.date, value: last.value });
+  expect(result.flags).toEqual([flag]);
+  expect(storedDetail(store, "ALFA", "2028-01-03")).toEqual([{ from: flag.from, fromValue: flag.fromValue, ratio: flag.ratio }]);
+  expect(storedDetail(store, "ALFA", "2028-01-04")).toEqual([]);
+});
+
+test("split-half.csv and split-double.csv store the flag their result lists", () => {
+  const store = openIn();
+  for (const [name, ticker, fromValue, ratio] of [
+    ["split-half.csv", "BRVO", "100.00", "1/2"],
+    ["split-double.csv", "CHRL", "50", "2/1"],
+  ] as const) {
+    const result = imported(importFixture(store, ticker, name));
+    const flag = { date: "2026-03-03", from: "2026-03-02", fromValue, ratio };
+    expect(result.previous, name).toEqual({ reason: "no-earlier-close" });
+    expect(result.flags, name).toEqual([flag]);
+    expect(storedDetail(store, ticker, "2026-03-03"), name).toEqual([{ from: flag.from, fromValue, ratio }]);
+  }
+});
+
+test("previous is no-earlier-close on an empty series and earlier-close-conflict when the earlier date holds two values", () => {
+  const store = openIn();
+  expect(imported(importText(store, "ALFA", "Date,Close\n2026-03-03,100\n")).previous).toEqual({ reason: "no-earlier-close" });
+  imported(importText(store, "BRVO", "Date,Close\n2026-03-02,100\n"));
+  imported(importText(store, "BRVO", "Date,Close\n2026-03-02,101\n"));
+  const result = imported(importText(store, "BRVO", "Date,Close\n2026-03-03,300\n"));
+  expect(result.previous).toEqual({ reason: "earlier-close-conflict" });
+  expect(result.flags).toEqual([]);
+});
+
+test("equal fractions written differently give one previous: the text of the row stored first", () => {
+  for (const [first, second] of [
+    ["95.1", "95.10"],
+    ["95.10", "95.1"],
+  ]) {
+    const store = openIn();
+    imported(importText(store, "ALFA", `Date,Close\n2026-03-02,${first}\n`));
+    imported(importText(store, "ALFA", `Date,Close\n2026-03-02,${second}\n`));
+    expect(imported(importText(store, "ALFA", "Date,Close\n2026-03-03,96\n")).previous).toEqual({ date: "2026-03-02", value: first });
+  }
+});
+
+test("previous comes from before the earliest accepted row, not from before a line skipped as close-null", () => {
+  const store = openIn();
+  imported(importText(store, "ALFA", "Date,Close\n2026-03-02,100\n2026-03-04,200\n"));
+  const result = imported(importText(store, "ALFA", "Date,Close\n2026-03-03,null\n2026-03-05,210\n"));
+  expect(result.skipped).toEqual([{ line: 2, code: "close-null" }]);
+  expect(result.previous).toEqual({ date: "2026-03-04", value: "200" });
+  expect(result.flags).toEqual([]);
 });
