@@ -1,0 +1,226 @@
+# keel glossary
+
+The words keel uses for the note it tracks, the data it reads, and the way it is built. Each entry
+says what a word means in this repository and adds no rule of its own. [`AGENTS.md`](AGENTS.md) owns
+the rules and the specs in [`docs/specs/`](docs/specs/) are the build authority, so where this file
+disagrees with either, they win and this file is wrong.
+
+## The note and its data
+
+**Note**:
+A market-linked note: an investment whose payout its terms define from the **closes** of its
+**underlyings**, with no exchange price. Milestone 1 tracks one structure, a worst-of autocall
+(`autocall-snowball-worst-of`), and `mln` stays as its id in code, schema and package names.
+_Avoid_: MLN, product, instrument
+
+**Underlying**:
+One of the names, listed in the **terms file** by ticker, whose daily **closes** decide a **note**'s
+payout.
+
+**Terms file**:
+The YAML file that states one **note**'s terms in the `mln-terms` schema, with a **term status** on
+every term. A user's terms files, and the source documents they cite, stay in the **data folder**.
+
+**Term status**:
+The provenance every term carries: `primary` (the pricing supplement or final terms), `document` (a
+confirmation or statement), `advisor` (an adviser's screenshot or email), `user` (typed, with no
+source), `estimate` (an **estimate**), `assumed` (an explicit default), `unknown`, or `conflict`. A
+conflict keeps two or more candidates side by side, and nothing picks a winner.
+
+**Estimate**:
+The **term status** of a term that a named rule generated, so that no source has confirmed it yet;
+the term carries that rule. An estimate is never **verified**, and it is not **model output**.
+
+**Verified**:
+Said of a payoff term whose **term status** is `primary`. No other status verifies a term, and a
+conflict stays unverified even between two `primary` candidates; keel shows how many of a **note**'s
+payoff terms are verified, and the payoff engine calls a result provisional when a payoff term it
+reads is unverified.
+
+**Initial level**:
+An **underlying**'s starting level in the terms, which each of its **closes** is divided by to give
+its **ratio**. It carries a **term status** like any other term.
+
+**Close**:
+One **underlying**'s closing value on one date, with its source. keel reads the Close column of a
+CSV file, never Adj Close, and uses only a close dated exactly on the date it needs, never one
+carried forward or back.
+
+**Ratio**:
+An **underlying**'s **close** divided by its **initial level**, rounded by the terms'
+performance-rounding rule. keel keeps every ratio as an exact fraction, never as a floating-point
+number.
+
+**Worst-of**:
+The lowest rounded **ratio** among a **note**'s **underlyings** on one date, and the name that has
+it; a tie goes to the first tied name in the terms' order. The **call** and **barrier** tests read
+the worst-of.
+
+**Observation date**:
+A **note**'s scheduled check: a date on which its terms test the **worst-of**, against the call
+level on a call observation date, and against the call level and then the **barrier** on the final
+valuation date. The terms list the dates, or keel estimates them by stepping from the first call
+observation at the call frequency up to maturity; an estimated date is never **verified**.
+
+**Call**:
+The early end of a **note**: on a call observation date, a **worst-of** at or above the call level
+ends it, and it pays its principal plus its **premium**. The terms set the call level, the non-call
+months before the first call observation, and how often the call is observed after that.
+
+**Barrier**:
+The **ratio** that decides what a **note** repays on the final valuation date when it is not called:
+at or above the barrier, its principal; below it, its principal times the **worst-of** ratio. The
+schema's other below-barrier choice, physical delivery, is unsupported.
+
+**Barrier observation**:
+How the terms observe the **barrier**: `final` (on the final valuation date only), `daily-close` or
+`continuous`. The payoff engine supports `final` only, and returns `unsupported` with the reason for
+the other two.
+
+**Premium**:
+What a **note** pays on top of its principal on a **call**, or on the final valuation date when the
+**worst-of** is at or above the call level: the yearly rate for each month the terms count to that
+date, accrued simply. It snowballs, so a later call pays more months; compound accrual is
+unsupported.
+_Avoid_: coupon
+
+**Outcome**:
+What the payoff engine finds on one **observation date**: `called` or `not-called` on a call
+observation date; `final-above-call`, `final-at-or-above-barrier` or `final-below-barrier` on the
+final valuation date; or `unknown` when a **close** or **initial level** it needs is missing or in
+conflict.
+
+**Mark**:
+A dated, sourced value of the **note** itself: a purchase price, a statement price, a dealer bid, a
+trade print, or an estimated value a document states. A dollar value appears only when a mark
+exists; without one, the value slot reads "No verified mark".
+
+**Model output**:
+The result of keel's Monte Carlo simulation, which nothing outside its own package,
+`packages/montecarlo`, and the Scenario screen may import. It is always labelled ESTIMATE with its
+assumptions, is never a **mark**, and never reaches the value slot, a status or an **alert**.
+
+**Alert**:
+One of the twelve alert rules, A1 to A12, in Section 4 of
+[`docs/proposals/0001-product-research.md`](docs/proposals/0001-product-research.md), such as
+barrier proximity (A1) or stale data (A8). An alert describes state and dates, never advice, and its
+footer carries the disclaimer. Its level, Info, Notice, High or Critical, picks its channel and is
+not a review **High**.
+
+**End-of-day check**:
+keel's evaluation of a **note** and its **alerts** once a day on end-of-day data, so it misses
+intraday moves by design. A headless `check` command, run by an operating-system scheduler, runs the
+same alert code as the UI and gives the same output for the same data.
+
+**Closes store**:
+The SQLite file, specified in [`docs/specs/s04-closes-store.md`](docs/specs/s04-closes-store.md),
+that keeps every **close** keel accepts from a CSV file, with its source and import time, in the
+**data folder**. It never overwrites or deletes a close, keeps conflicting values side by side, and
+flags a move of more than 40% between consecutive closes as a possible split without changing any
+value. Its code keeps its table names, such as `observations`.
+_Avoid_: observation store
+
+**Data folder**:
+The user's own folder, in the operating system's app-data location and never under the repository,
+that holds their **terms files**, source documents and **closes store**. No agent opens it, and
+nothing from it enters the repository.
+
+**Connector**:
+An opt-in source of data, such as daily **closes**, that uses the user's own key and makes network
+requests. The default configuration has none, and each connector has a provider terms file,
+`docs/providers/<id>.md`, reviewed within the last 12 months.
+
+## Building keel
+
+keel does not run elenchus. This section only translates keel's review words: each entry gives a
+word's meaning in keel, then the term the [elenchus glossary][elenchus] uses for it, or says that
+none fits. [`AGENTS.md`](AGENTS.md) owns what each seat and pass does.
+
+**Owner**:
+Beni, the human who rules on scope, numbering and forks, rules at **Pass 3**, and merges and tags.
+In elenchus terms Beni is the [**maintainer**][elenchus], and the [**operator**][elenchus] where
+Beni runs the merge and tag commands.
+
+**Planner (PM)**:
+The Claude seat that writes slice specs, build prompts, the **Pass 0 brief** and the **Pass 1.5
+brief**, and the records, and writes no code. Elenchus: [**lead**][elenchus]. keel splits that seat:
+the PM writes the briefs, and the **Pass 2.5 synthesis** seat gives the synthesis.
+
+**Builder**:
+The seat that builds one slice per draft PR and commits every fix that review sends back: Claude
+Code by default, Codex on Beni's word for a slice. Elenchus: [**builder**][elenchus]. keel has no
+[**rebuttal**][elenchus] pass; the **Pass 1.5 brief** answers the findings, and the builder commits
+the fixes.
+
+**Pass 1 reviewer**:
+A fresh session from the vendor that did not build the PR, giving the first **cold read**, with
+findings only, in one PR comment; on a spec PR it is the plan challenge. Elenchus:
+[**reviewer**][elenchus], whose pass is the [**opener**][elenchus].
+
+**Cold read**:
+A read of a PR or of commits by a seat whose vendor wrote none of them; before the **merge gate**,
+every commit has one. Elenchus: [**cold review**][elenchus], which also leaves out earlier
+conclusions, while keel's cold read of commits after Pass 1 may see them.
+
+**Pass 2 adjudicator**:
+A second fresh session from the vendor that did not build the PR. It reproduces or disproves each
+Pass 1 finding, adds its own read, runs Pass M (the reference implementation in `tools/reference`)
+on engine PRs, and gives the **cold read** of every builder commit after Pass 1, with findings only.
+Elenchus: a [**carrying pass**][elenchus], since it carries Pass 1's findings forward; not the
+[**ruling**][elenchus], which is the maintainer's pass and in keel is **Pass 3**.
+
+**Pass 2.5 synthesis**:
+A fresh Claude session, never the PM's or the builder's and never on the builder's model, that
+re-runs every number at the head, gives the **cold read** of any Codex commit, writes the executive
+brief and evaluates the **merge gate**. Elenchus: [**synthesis**][elenchus].
+
+**Pass 0 brief**:
+The PM's record, `docs/reviews/pr-<N>-pass-0.md`, of what to check, the sealed appendix of the
+builder's claims, and whether **fast-track** is allowed. Elenchus: [**brief**][elenchus].
+
+**Pass 1.5 brief**:
+The PM's answer to Pass 1, `docs/reviews/pr-<N>-pass-1.5.md`: accept, contest, or accept and
+dispute, for each finding, with every finding that needs a change sent to the **builder** as rework.
+Elenchus: a [**brief**][elenchus] holding [**dispositions**][elenchus], which in elenchus the
+builder gives in the [**rebuttal**][elenchus].
+
+**Pass 3**:
+The **owner**'s rulings on contested items and on what the second round of rework leaves open, then
+the merge. Elenchus: [**ruling**][elenchus].
+
+**Merge gate**:
+The conditions under which the **Pass 2.5 synthesis** seat may merge a PR itself, once Beni
+activates it; until `v0.1.0` ships it runs in shadow mode, and Beni merges every PR. Elenchus:
+[**gate**][elenchus].
+
+**Fast-track**:
+A lighter review for a diff of docs, UI copy or tokens outside sensitive paths, allowed only when
+the **Pass 0 brief** names it and never for a release or a numbering fork. One **cold read** by the
+records and fast-track cold-read seat replaces Passes 1 to 2.5, and who merges does not change.
+Elenchus has no equivalent term.
+
+**Records PR**:
+A PR that only adds or corrects review records under `docs/reviews/**` and their rows in
+`docs/README.md`. It gets one **cold read** and writes no records of its own. Elenchus has no
+equivalent term; its [**seat records**][elenchus] are a different thing.
+
+**Verdict**:
+A review seat's conclusion on a PR: "mergeable", "mergeable after fixes" or "not mergeable".
+Elenchus: [**verdict**][elenchus].
+
+**High**:
+The top severity of a keel finding, such as a confident falsehood to the reader, a personal-data
+leak, a weakened honesty test or a red build. Elenchus: [**blocking**][elenchus], because only an
+open High makes the **verdict** "not mergeable", and the **merge gate** needs every High closed. It
+is not an **alert**'s High level.
+
+**Medium**:
+The middle severity, such as a wrong or stale claim in docs or UI copy, a missed edge case or a
+layout defect. Elenchus: [**should-fix**][elenchus]; an open Medium does not by itself make the
+**verdict** "not mergeable".
+
+**Low**:
+The lowest severity: tidiness, or a comment that overclaims. Elenchus: [**note**][elenchus], a
+severity there, not the **note** keel tracks.
+
+[elenchus]: https://github.com/BeniCheni/elenchus/blob/fcf7e74/GLOSSARY.md
