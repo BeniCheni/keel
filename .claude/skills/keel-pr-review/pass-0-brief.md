@@ -4,15 +4,16 @@ Written by the PM on <date, America/New_York>, from a fresh read of the PR at `<
 
 ## Seat for Pass 1
 
-<Claude Code | Codex (a Claude session wrote part of this PR)>, model <pin>, fallback <pin>.
+<Codex (Claude built this PR) | Claude Code (Codex built this PR)>, model <pin>, fallback <pin or none>.
 
 ## Seat for Pass 2
 
-<Codex (Claude or Cursor built this PR) | on a Codex-built PR, a second fresh Claude session, or Cursor on Beni's word for this PR, only where "Cursor seats" in AGENTS.md allows it: the PM's one-line reason, and Beni's answer verbatim with its time>, model <pin>, fallback <pin>.
+<Codex, a fresh session (Claude built this PR) | a second fresh Claude session, neither the PM's nor the Pass 1 session (Codex built this PR)>, model <pin>, fallback <pin or none>.
 
 ## Scope
 
 - Spec: `docs/specs/<file>`; design brief: <file or none>
+- Builder: <vendor, model and effort>. On a sensitive-path slice built on Opus 5.5: Beni's word for the Opus start, quoted with its date, which removes the pre-read and sets Pass 2.5 to Fable 5.2 High
 - Sensitive paths touched: <list or none>
 - Release: <no | yes, version>
 - New dependencies: <none | list>
