@@ -9,8 +9,8 @@ test("fixtures:trees prints the registered trees", () => {
   expect(treesOf([])).toEqual(["fixtures"]);
   const result = run("pnpm", ["-s", "fixtures:trees"]);
   expect(result.status).toBe(0);
-  expect(result.stdout).toBe("fixtures/synthetic/terms\nfixtures/golden\n");
-  expect(splitTrees(result.stdout)).toEqual(["fixtures/synthetic/terms", "fixtures/golden"]);
+  expect(result.stdout).toBe("fixtures/synthetic/terms\nfixtures/golden\nfixtures/synthetic/closes\n");
+  expect(splitTrees(result.stdout)).toEqual(["fixtures/synthetic/terms", "fixtures/golden", "fixtures/synthetic/closes"]);
   expect(splitTrees("\n")).toEqual([""]);
 }, NESTED_RUN_TIMEOUT_MS);
 
