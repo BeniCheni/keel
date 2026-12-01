@@ -24,4 +24,4 @@ The Pass 0 record, extended with every fix commit since. Every commit needs a co
 
 ## Sealed appendix for Pass 2
 
-Pass 1's findings and fixes are suspicions to re-derive, not conclusions. The Pass 2 seat reproduces or disproves each one independently and adds its own read.
+Pass 1's findings and the builder's fixes are suspicions to re-derive, not conclusions. The Pass 2 seat reproduces or disproves each one independently and adds its own read.
