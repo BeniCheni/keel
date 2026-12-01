@@ -13,7 +13,7 @@ Keep the prose short: one or two lines per finding plus the as-run list. Long ev
 
 ## Findings
 
-Two groups, the spec group first. Neither group is ranked against the other: severity stays per finding. One numbered sequence runs through both groups, so the split changes no finding's number and nothing in the seat record. "The spec" is the PR's slice spec in `docs/specs/`, or, for a PR without one, its build prompt or the Pass 0 brief's Scope. A spec PR counts as a PR without one, since its spec is what is under review. A finding that rests on a line of the spec goes under "Against the spec": it names its kind (missing or partial, scope creep, or built wrong) and quotes that line. Every other finding goes under "Against the standards", which are `AGENTS.md` and the skill's checks. Write "none" under a group with no findings.
+Two groups, the spec group first. Neither group is ranked against the other: severity stays per finding. One numbered sequence runs through both groups, so each number names one finding in the Pass 1.5 brief and in the seat record, which records no group. "The spec" is the PR's slice spec in `docs/specs/`, or, for a PR without one, its build prompt or the Pass 0 brief's scope: what that brief says the PR is to do, Beni's rulings as it quotes them included. A spec PR counts as a PR without one, since its spec is what is under review. A finding that rests on a line of the spec goes under "Against the spec": it names its kind (missing or partial, scope creep, or built wrong) and quotes that line; for scope creep, that is the scope line or non-goal the change goes beyond. Every other finding goes under "Against the standards", which are `AGENTS.md` and the skill's checks; on a PR with no spec, build prompt or Pass 0 brief, as on a records PR, that is every finding. Write "none" under a group with no findings.
 
 ### Against the spec
 
@@ -76,10 +76,10 @@ Matched values are never printed.
 
 ## Retro
 
-Mark each lesson in these two lines *check* or *standard*. A mechanical lesson becomes a check: a test, a lint rule or a workflow step. A judgement lesson becomes a standard: written text. When in doubt, it becomes a check.
+Mark each lesson in these two lines *check* or *standard*. A mechanical lesson becomes a check: a test, a lint rule or a workflow step. A judgement lesson becomes a standard: written text. When in doubt, it becomes a check. The mark says what the lesson becomes when it is taken up; it does not take it up.
 
-- Caught: <one line>
-- Missed or wasted: <one line>
+- Caught: <one line> (*check* | *standard*)
+- Missed or wasted: <one line> (*check* | *standard*)
 
 ## Seat record
 
