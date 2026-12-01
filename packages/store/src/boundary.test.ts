@@ -5,7 +5,10 @@ import { expect, test } from "vitest";
 /**
  * AC10's checker. It reads source text as tokens, so comments and the contents of
  * string, template and regular-expression literals are never mistaken for code; the
- * expressions inside a template's `${…}` are code and are read as such.
+ * expressions inside a template's `${…}` are code and are read as such. A name is read
+ * as the language reads it: Unicode letters, and each `\uXXXX` or `\u{…}` escape read as
+ * its character, so an escaped name is compared by what it spells. A `/` after the `)`
+ * that closes the condition of `if`, `while`, `for` or `with` starts a regular expression.
  *
  * In every file, a load whose specifier the checker cannot read as plain text fails:
  * one computed at run time, a template, or a string holding any backslash escape.
@@ -21,7 +24,10 @@ type Kind = "name" | "string" | "template" | "regex" | "number" | "punct";
 
 interface Token {
   kind: Kind;
+  /** For a name, the name it spells, with its escapes read. */
   text: string;
+  /** On a `)`: it closes the condition of `if`, `while`, `for` or `with`. */
+  condition?: boolean;
 }
 
 interface Load {
@@ -43,19 +49,70 @@ const RUNS_CODE = new Set(["module", "vm", "worker_threads", "child_process", "p
 /** After these words a `/` starts a regular expression, not a division. */
 const BEFORE_REGEX = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
 const SIMPLE_ESCAPES: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "0": "\0" };
+/** The words whose condition in `(…)` a statement follows, so a `/` after its `)` starts a regular expression. */
+const CONDITION_HEADS = new Set(["if", "while", "for", "with"]);
+/** An escape in a name: `\uXXXX` or `\u{…}`. */
+const NAME_ESCAPE = /\\u(?:\{([0-9A-Fa-f]+)\}|([0-9A-Fa-f]{4}))/y;
 
 function isNameStart(char: string): boolean {
-  return /[A-Za-z_$]/.test(char);
+  return /^[\p{ID_Start}_$]$/u.test(char);
 }
 
 function isNamePart(char: string): boolean {
-  return /[A-Za-z0-9_$]/.test(char);
+  // U+200C and U+200D, the two joiners, may also continue a name.
+  return /^[\p{ID_Continue}_$]$/u.test(char) || char.codePointAt(0) === 0x200c || char.codePointAt(0) === 0x200d;
+}
+
+/** The whole character at `index`, an astral one included. */
+function charAt(source: string, index: number): string {
+  const point = source.codePointAt(index);
+  return point === undefined ? "" : String.fromCodePoint(point);
+}
+
+/** The escape `\uXXXX` or `\u{…}` at `index`, read: its character and the index after it; null when there is none. */
+function nameEscape(source: string, index: number): { char: string; end: number } | null {
+  NAME_ESCAPE.lastIndex = index;
+  const match = NAME_ESCAPE.exec(source);
+  if (match === null) return null;
+  const point = Number.parseInt(match[1] ?? match[2] ?? "", 16);
+  if (!(point <= 0x10ffff)) return null;
+  return { char: String.fromCodePoint(point), end: NAME_ESCAPE.lastIndex };
+}
+
+/** The name from `start`, with each escape read as its character: the name the language sees. */
+function readName(source: string, start: number): { text: string; end: number } {
+  let text = "";
+  let index = start;
+  while (index < source.length) {
+    const escape = nameEscape(source, index);
+    if (escape !== null) {
+      text += escape.char;
+      index = escape.end;
+      continue;
+    }
+    const char = charAt(source, index);
+    if (!(text === "" ? isNameStart(char) : isNamePart(char))) break;
+    text += char;
+    index += char.length;
+  }
+  return { text, end: index };
+}
+
+/** Whether a `(` after `list` opens the condition of `if`, `while`, `for` (`for await` too) or `with`. */
+function opensCondition(list: readonly Token[]): boolean {
+  const last = list.length - 1;
+  const forAwait = list[last]?.kind === "name" && list[last]?.text === "await" && list[last - 1]?.kind === "name" && list[last - 1]?.text === "for";
+  const head = list[forAwait ? last - 1 : last];
+  const before = list[forAwait ? last - 2 : last - 1];
+  // A property or private name spelled like the word (`a.if(…)`, `this.#for(…)`) heads no condition.
+  const property = before?.kind === "punct" && (before.text === "." || before.text === "#");
+  return head?.kind === "name" && CONDITION_HEADS.has(head.text) && !property;
 }
 
 function regexAllowed(previous: Token | undefined): boolean {
   if (previous === undefined) return true;
   if (previous.kind === "name") return BEFORE_REGEX.has(previous.text);
-  if (previous.kind === "punct") return ![")", "]", "}"].includes(previous.text);
+  if (previous.kind === "punct") return previous.condition === true || ![")", "]", "}"].includes(previous.text);
   return false;
 }
 
@@ -63,6 +120,8 @@ function regexAllowed(previous: Token | undefined): boolean {
 function lex(source: string, start: number, untilBrace: boolean, out: Token[]): number {
   let index = start;
   let depth = 0;
+  /** One entry per open `(`: whether it opens a condition. */
+  const conditions: boolean[] = [];
   while (index < source.length) {
     const char = source[index] ?? "";
     const next = source[index + 1] ?? "";
@@ -104,11 +163,10 @@ function lex(source: string, start: number, untilBrace: boolean, out: Token[]): 
       while (end < source.length && /[a-z]/.test(source[end] ?? "")) end += 1;
       out.push({ kind: "regex", text: source.slice(index, end) });
       index = end;
-    } else if (isNameStart(char)) {
-      let end = index + 1;
-      while (end < source.length && isNamePart(source[end] ?? "")) end += 1;
-      out.push({ kind: "name", text: source.slice(index, end) });
-      index = end;
+    } else if (isNameStart(charAt(source, index)) || nameEscape(source, index) !== null) {
+      const name = readName(source, index);
+      out.push({ kind: "name", text: name.text });
+      index = name.end;
     } else if (/[0-9]/.test(char)) {
       let end = index + 1;
       while (end < source.length && /[0-9A-Za-z_.]/.test(source[end] ?? "")) end += 1;
@@ -120,7 +178,9 @@ function lex(source: string, start: number, untilBrace: boolean, out: Token[]): 
         if (untilBrace && depth === 0) return index + 1;
         depth -= 1;
       }
-      out.push({ kind: "punct", text: char });
+      if (char === "(") conditions.push(opensCondition(out));
+      if (char === ")") out.push({ kind: "punct", text: char, condition: conditions.pop() === true });
+      else out.push({ kind: "punct", text: char });
       index += 1;
     }
   }
@@ -379,4 +439,44 @@ test("controls: escapes are read as the language reads them", () => {
   expect(decoded("node:\\\nsqlite")).toBe("node:sqlite");
   expect(decoded("node:\\\r\nsqlite")).toBe("node:sqlite");
   expect(decoded("a\\tb\\\\c\\'d")).toBe("a\tb\\c'd");
+});
+
+test("controls: a name is read as the language reads it, its escapes and Unicode letters included", () => {
+  expect(violations("csv.ts", "void D\\u0061te;")).toEqual(["uses Date"]);
+  expect(violations("csv.ts", "void \\u{44}ate;")).toEqual(["uses Date"]);
+  for (const [file, text, found] of [
+    ["split.ts", "const env = \\u0070rocess.env;", "uses process"],
+    ["location.ts", "const r = M\\u{61}th.random();", "uses Math"],
+    ["location.ts", "const g = glob\\u{000061}l\\u0054his;", "uses globalThis"],
+    ["store.ts", 'const sqlite = requir\\u0065("node:sqlite");', "loads node:sqlite"],
+    ["index.ts", "const make = \\u{46}unction;", "uses Function"],
+  ] as const) {
+    expect(violations(file, text), `${file}: ${text}`).toContain(found);
+  }
+  for (const text of ["const D\\u0061ta = 1;", "const xD\\u0061te = 1;", "const Dateé = 1;", "const ünï = Dated;"]) {
+    expect(violations("csv.ts", text), text).toEqual([]);
+  }
+});
+
+test("controls: after the ) of an if, while, for or with condition a / starts a regular expression; after any other ) it divides", () => {
+  for (const text of [
+    'if (false) /Date/.test("synthetic");',
+    'while (false) /Date/.test("synthetic");',
+    'for (;;) /Date/.test("synthetic");',
+    "for await (const line of lines) /Date/.test(line);",
+    'with (scope) /Date/.test("synthetic");',
+    'if (f(a)) /Date/.test("synthetic");',
+    'if (a) b(); else if (c) /Math/.test("synthetic");',
+  ]) {
+    expect(violations("csv.ts", text), text).toEqual([]);
+  }
+  for (const text of [
+    "const x = f(a) / Date.now() / 2;",
+    "const x = a.if(b) / Date.now() / 2;",
+    "const x = a?.for(b) / Math.random() / 2;",
+    "const x = this.#while(b) / Date.now() / 2;",
+    "if (a) x = f(b) / Date.now() / 2;",
+  ]) {
+    expect(violations("csv.ts", text), text).not.toEqual([]);
+  }
 });
