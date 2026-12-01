@@ -251,9 +251,10 @@ function createSchema(connection: Connection): void {
  * repository check, lexically and on the real path; the link check on the database,
  * `-wal` and `-shm` files; on darwin and linux, the mode check; then `store-file-orphan`
  * when the database file is missing and a `-wal` or `-shm` file is present. Only then
- * the folder and an empty database file at 0o700 and 0o600, then the pragmas and the
- * schema version: `store-newer` above 1, `store-version-invalid` below 0, each after
- * the connection is closed. A failure of the operating system outside these refusals,
+ * the folder and an empty database file at 0o700 and 0o600. Then the schema version,
+ * read before any pragma: `store-newer` above 1, `store-version-invalid` below 0, each
+ * after the connection is closed, so a refused file is left as it was. Then the pragmas,
+ * and schema 1 at version 0. A failure of the operating system outside these refusals,
  * such as a parent path that is a regular file or a folder that cannot be searched,
  * is thrown as the system error, with its code (`EEXIST`, `EACCES` and the like).
  */
@@ -285,17 +286,18 @@ export function openStore(file: string, options: OpenOptions = {}): OpenResult {
 
   const connection = openConnection(path);
   try {
+    // Before any pragma: `journal_mode = WAL` rewrites the header of a file in another mode.
+    const version = userVersion(connection);
+    if (version !== 0 && version !== 1) {
+      connection.close();
+      return { kind: "error", code: version < 0 ? "store-version-invalid" : "store-newer" };
+    }
     connection.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
     const mode = connection.get("PRAGMA journal_mode = WAL")?.["journal_mode"];
     if (mode !== "wal") throw new Error(`journal_mode is ${String(mode)}, not wal`);
     connection.exec("PRAGMA foreign_keys = ON");
     connection.exec("PRAGMA recursive_triggers = ON");
-    const version = userVersion(connection);
     if (version === 0) createSchema(connection);
-    else if (version !== 1) {
-      connection.close();
-      return { kind: "error", code: version < 0 ? "store-version-invalid" : "store-newer" };
-    }
   } catch (error) {
     connection.close();
     throw error;

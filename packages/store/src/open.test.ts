@@ -11,8 +11,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
-import { openConnection } from "./sqlite.ts";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type Connection, openConnection } from "./sqlite.ts";
 import { closeStore, connectionOf, openStore } from "./store.ts";
 import { imported, importText, openIn, rows, scratch, snapshot } from "./test-support/store.test.ts";
 
@@ -22,6 +22,37 @@ const WAL = "keel.sqlite-wal";
 const SHM = "keel.sqlite-shm";
 /** A synthetic close that the snapshots below keep in the `-wal` file only. */
 const WAL_CLOSE = "123.456789";
+
+/** Every statement sent to a connection, in order. A recorder, not a stand-in: each call goes on to the real connection. */
+const sent = vi.hoisted((): string[] => []);
+vi.mock("./sqlite.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./sqlite.ts")>();
+  return {
+    ...actual,
+    openConnection: (file: string): Connection => {
+      const connection = actual.openConnection(file);
+      return {
+        exec: (sql) => {
+          sent.push(sql);
+          connection.exec(sql);
+        },
+        all: (sql, ...params) => {
+          sent.push(sql);
+          return connection.all(sql, ...params);
+        },
+        get: (sql, ...params) => {
+          sent.push(sql);
+          return connection.get(sql, ...params);
+        },
+        run: (sql, ...params) => {
+          sent.push(sql);
+          return connection.run(sql, ...params);
+        },
+        close: () => connection.close(),
+      };
+    },
+  };
+});
 
 let umask = 0;
 beforeEach(() => {
@@ -124,6 +155,61 @@ test("a store at user_version 2 is store-newer and one below 0 is store-version-
     expect(openStore(join(directory, DB)), label).toEqual({ kind: "error", code });
     // An open connection keeps -wal and -shm beside the database; only the last close removes them.
     expect(snapshot(directory), label).toEqual(before);
+  }
+});
+
+test("a 0o600 database in DELETE journal mode at user_version -1 or 2 is refused before any pragma: same bytes, still delete, no side file", () => {
+  for (const [version, code] of [
+    [-1, "store-version-invalid"],
+    [2, "store-newer"],
+  ] as const) {
+    const label = `user_version ${version}`;
+    const directory = scratch();
+    const file = join(directory, DB);
+    const raw = openConnection(file);
+    expect(raw.get("PRAGMA journal_mode = DELETE"), label).toEqual({ journal_mode: "delete" });
+    raw.exec("CREATE TABLE synthetic (close TEXT NOT NULL)");
+    raw.run("INSERT INTO synthetic (close) VALUES (?)", WAL_CLOSE);
+    raw.exec(`PRAGMA user_version = ${version}`);
+    raw.close();
+    chmodSync(file, 0o600);
+    const before = snapshot(directory);
+    expect(readdirSync(directory), label).toEqual([DB]);
+    expect(openStore(file), label).toEqual({ kind: "error", code });
+    // `journal_mode = WAL` before the refusal would rewrite the header and leave the bytes changed.
+    expect(snapshot(directory), label).toEqual(before);
+    expect(readdirSync(directory), label).toEqual([DB]);
+    const check = openConnection(file);
+    try {
+      expect(check.get("PRAGMA journal_mode"), label).toEqual({ journal_mode: "delete" });
+      expect(check.get("PRAGMA user_version"), label).toEqual({ user_version: version });
+      expect(check.all("SELECT close FROM synthetic"), label).toEqual([{ close: WAL_CLOSE }]);
+    } finally {
+      check.close();
+    }
+  }
+});
+
+test("openStore reads user_version before any pragma, and for a refused version it is the only statement sent", () => {
+  const directory = scratch();
+  const file = join(directory, DB);
+  sent.length = 0;
+  closeStore(openIn(directory));
+  expect(sent[0]).toBe("PRAGMA user_version");
+  for (const pragma of ["PRAGMA busy_timeout = 5000", "PRAGMA journal_mode = WAL", "PRAGMA foreign_keys = ON", "PRAGMA recursive_triggers = ON"]) {
+    expect(sent.indexOf(pragma), pragma).toBeGreaterThan(0);
+  }
+  for (const [version, code] of [
+    [-1, "store-version-invalid"],
+    [2, "store-newer"],
+  ] as const) {
+    const label = `user_version ${version}`;
+    const raw = openConnection(file);
+    raw.exec(`PRAGMA user_version = ${version}`);
+    raw.close();
+    sent.length = 0;
+    expect(openStore(file), label).toEqual({ kind: "error", code });
+    expect(sent, label).toEqual(["PRAGMA user_version"]);
   }
 });
 
