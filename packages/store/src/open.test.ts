@@ -3,6 +3,7 @@ import {
   copyFileSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -176,7 +177,13 @@ test("a store at user_version 2 is store-newer and one below 0 is store-version-
     // database keeps its bytes and mode, a -shm may remain, and a new -wal is empty.
     expect(snapshot(directory).filter((entry) => entry.startsWith(`${DB} `)), label).toEqual(before);
     expect(readdirSync(directory).filter((name) => name !== DB && name !== WAL && name !== SHM), label).toEqual([]);
-    if (existsSync(join(directory, WAL))) expect(readFileSync(join(directory, WAL)).length, label).toBe(0);
+    // Each side entry that exists is a regular file, by lstat, so not a directory or a link,
+    // and the -wal's size comes from that lstat.
+    for (const name of [WAL, SHM].filter((side) => readdirSync(directory).includes(side))) {
+      const stat = lstatSync(join(directory, name));
+      expect(stat.isFile(), `${label}, ${name}`).toBe(true);
+      if (name === WAL) expect(stat.size, `${label}, ${name}`).toBe(0);
+    }
   }
 });
 

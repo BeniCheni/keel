@@ -31,6 +31,7 @@ declare module "node:fs" {
   export interface Stats {
     mode: number;
     nlink: number;
+    size: number;
     isFile(): boolean;
     isDirectory(): boolean;
     isSymbolicLink(): boolean;
