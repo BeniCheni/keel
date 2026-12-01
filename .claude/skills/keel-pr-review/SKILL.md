@@ -116,4 +116,4 @@ These apply to whichever seat holds Pass 2: Codex on a Claude-built PR, or the s
 
 ## 10. Retro
 
-Put two lines just before the seat record in every comment: what this method caught, and what it missed or wasted. Changes to this skill ride in the same PR only if Beni rules them in; otherwise list them under Deliberately not done, and the PM appends them to the ideas note.
+Put two lines just before the seat record in every comment: what this method caught, and what it missed or wasted. Mark each lesson in them *check* or *standard*. A mechanical lesson becomes a check: a test, a lint rule or a workflow step. A judgement lesson becomes a standard: written text. When in doubt, it becomes a check. The mark says what the lesson becomes when it is taken up; it does not take it up. Changes to this skill ride in the same PR only if Beni rules them in; otherwise list them under Deliberately not done, and the PM appends them to the ideas note.

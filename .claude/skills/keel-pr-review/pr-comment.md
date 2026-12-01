@@ -2,7 +2,7 @@
 
 Verdict: <mergeable | mergeable after fixes | not mergeable>. An open High makes the verdict "not mergeable". A High in tracked files closes with a fix commit and a test that fails without it; a High outside tracked files closes with a recorded remediation check plus Beni's confirmation.
 
-- Head SHA reviewed: `<sha>`; post-fix SHA: `<sha or none>`; date: <YYYY-MM-DD, America/New_York>
+- Head SHA reviewed: `<sha>`; date: <YYYY-MM-DD, America/New_York>
 - Seat: <Claude Code | Codex>, model <name and effort>, fallback used: <no | yes, why>
 - Fresh clone: <yes>; `KEEL_DATA_DIR` pointed at an empty temp directory: <yes>
 - Baseline: <tests run / passed / failed> on Node <floor> and <current>; `pnpm verify` <green | red>
@@ -13,9 +13,19 @@ Keep the prose short: one or two lines per finding plus the as-run list. Long ev
 
 ## Findings
 
-| # | Severity | Finding (one sentence, file:line) | How verified (command, SHA or number) | Fix (commit SHA, or "not fixed: why") |
+Two groups, the spec group first. Neither group is ranked against the other: severity stays per finding. One numbered sequence runs through both groups, so the split changes no finding's number and nothing in the seat record. "The spec" is the PR's slice spec in `docs/specs/`, or, for a PR without one, its build prompt or the Pass 0 brief's Scope. A spec PR counts as a PR without one, since its spec is what is under review. A finding that rests on a line of the spec goes under "Against the spec": it names its kind (missing or partial, scope creep, or built wrong) and quotes that line. Every other finding goes under "Against the standards", which are `AGENTS.md` and the skill's checks. Write "none" under a group with no findings.
+
+### Against the spec
+
+| # | Severity | Kind (missing or partial / scope creep / built wrong) | Finding (one sentence, file:line) | Spec line (quoted, with its source) | How verified (command, SHA or number) | Smallest change |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | High / Medium / Low | | | | | |
+
+### Against the standards
+
+| # | Severity | Finding (one sentence, file:line) | How verified (command, SHA or number) | Smallest change |
 | --- | --- | --- | --- | --- |
-| 1 | High / Medium / Low | | | |
+| 2 | High / Medium / Low | | | |
 
 ## Pass 1 findings adjudicated (Pass 2 only)
 
@@ -65,6 +75,8 @@ Matched values are never printed.
 <Every command run, with the count it produced and how the count was made. Anything not run, and why.>
 
 ## Retro
+
+Mark each lesson in these two lines *check* or *standard*. A mechanical lesson becomes a check: a test, a lint rule or a workflow step. A judgement lesson becomes a standard: written text. When in doubt, it becomes a check.
 
 - Caught: <one line>
 - Missed or wasted: <one line>

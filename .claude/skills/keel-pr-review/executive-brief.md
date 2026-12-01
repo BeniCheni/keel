@@ -10,12 +10,34 @@ Every number below comes from a command run in this session. A number taken from
 
 3 to 5 bullets, in the README's voice: what keel can now do, and what it still declines to claim.
 
+## The change, drawn
+
+<The smallest picture that shows the change: a call tree, a file-tree diff, Mermaid or pseudocode.>
+
+## Merge danger
+
+- Door: <one-way, hard to undo once merged | two-way, undone by a revert>, and why. keel's one-way doors are schemas, golden fixtures and tags.
+- Blast radius: <what a wrong merge would break, and for whom>
+
 ## What the passes found
+
+The findings keep the PR comment's two groups (`pr-comment.md`, Findings), the spec group first, neither ranked against the other. Each line still starts with its pass. Write "none" under a group with no findings.
+
+### Against the spec
+
+- Pass 1: <one line per finding, with its kind>
+- Pass 2: <one line per disposition, plus the Pass 2 seat's own findings>
+- Pass 2.5 corroboration: <one line per finding re-checked>
+
+### Against the standards
 
 - Pass 1: <one line per finding>
 - Pass 2: <one line per disposition, plus the Pass 2 seat's own findings and the Pass M result>
 - Pass 2.5 corroboration: <one line per finding re-checked>
-- Contested: <each point, with both positions and the evidence for each>
+
+### Contested
+
+<Each point from either group, with both positions and the evidence for each. Or "nothing".>
 
 ## Verification as re-run
 
