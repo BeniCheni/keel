@@ -229,18 +229,10 @@ function userVersion(connection: Connection): number {
   return Number(connection.get("PRAGMA user_version")?.["user_version"]);
 }
 
-/**
- * The schema version, read on a read-only connection with the busy timeout and closed before
- * this returns. A read-write connection's last close would checkpoint a pending `-wal` into
- * the database file and delete it; a read-only one never does.
- */
-function readVersion(path: string, timeout: number): number {
-  const reader = openConnection(path, { readOnly: true, timeout });
-  try {
-    return userVersion(reader);
-  } finally {
-    reader.close();
-  }
+/** The refusal for a schema version openStore does not open, or null for 0 and 1. */
+function versionRefusal(version: number): OpenError | null {
+  if (version === 0 || version === 1) return null;
+  return version < 0 ? "store-version-invalid" : "store-newer";
 }
 
 function rollback(connection: Connection): void {
@@ -271,13 +263,19 @@ function createSchema(connection: Connection): void {
  * `-wal` and `-shm` files; on darwin and linux, the mode check; then `store-file-orphan`
  * when the database file is missing and a `-wal` or `-shm` file is present. Only then
  * the folder and an empty database file at 0o700 and 0o600. Then the schema version, read
- * before any pragma on a read-only connection that is closed before another opens:
- * `store-newer` above 1 and `store-version-invalid` below 0 return before a read-write
- * connection ever opens, so a refused database and its `-wal` keep their bytes. SQLite may
- * leave a `-shm` beside it, and an empty `-wal` where there was none (ruling 7). Then the
- * read-write connection, the pragmas, and schema 1 at version 0. Every connection opens
+ * before any pragma on a read-only connection: `store-newer` above 1 and
+ * `store-version-invalid` below 0 return before a read-write connection opens. Otherwise,
+ * with the reader still open, the read-write connection opens and re-reads the version as
+ * its first statement, and refuses the same way; it closes before the reader, so its close
+ * is never the last and never checkpoints a pending `-wal`. Either way a refused database
+ * and its `-wal` keep their bytes; SQLite may leave a `-shm` beside it, and an empty `-wal`
+ * where there was none (ruling 7). Then the reader closes, and the pragmas and, at version
+ * 0, schema 1 follow on the version the read-write connection read. openStore promises
+ * only that version, on the connection it returns: a change another program makes after
+ * that re-read is the same as one made after open, and out of scope (ruling 9).
+ * `createSchema` still re-reads it inside its own transaction. Every connection opens
  * with the busy timeout, so the timeout covers every statement openStore runs, the version
- * read included. A lock held past it is thrown as SQLite's busy error (errcode 5), as
+ * reads included. A lock held past it is thrown as SQLite's busy error (errcode 5), as
  * before, with no code of its own.
  * A failure of the operating system outside these refusals, such as a parent path that
  * is a regular file or a folder that cannot be searched, is thrown as the system error,
@@ -312,11 +310,31 @@ export function openStore(file: string, options: OpenOptions = {}): OpenResult {
   if (stats[0] === null) createEmptyFile(path, posix);
 
   // Before any pragma, since `journal_mode = WAL` rewrites the header of a file in another
-  // mode, and before the read-write connection opens at all. The busy timeout comes with
-  // each connection, so the version read waits for a lock too.
-  const version = readVersion(path, busyTimeoutMs);
-  if (version !== 0 && version !== 1) return { kind: "error", code: version < 0 ? "store-version-invalid" : "store-newer" };
-  const connection = openConnection(path, { timeout: busyTimeoutMs });
+  // mode. The busy timeout comes with each connection, so the version reads wait for a
+  // lock too. A read-write connection's last close would checkpoint a pending `-wal` into
+  // the database file and delete it; a read-only one never does, and while the reader is
+  // open the writer's close is not the last.
+  const reader = openConnection(path, { readOnly: true, timeout: busyTimeoutMs });
+  let connection: Connection;
+  let version: number;
+  try {
+    const refusal = versionRefusal(userVersion(reader));
+    if (refusal !== null) return { kind: "error", code: refusal };
+    connection = openConnection(path, { timeout: busyTimeoutMs });
+    try {
+      version = userVersion(connection);
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+    const changed = versionRefusal(version);
+    if (changed !== null) {
+      connection.close();
+      return { kind: "error", code: changed };
+    }
+  } finally {
+    reader.close();
+  }
   try {
     const mode = connection.get("PRAGMA journal_mode = WAL")?.["journal_mode"];
     if (mode !== "wal") throw new Error(`journal_mode is ${String(mode)}, not wal`);
