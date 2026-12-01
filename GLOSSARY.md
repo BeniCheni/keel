@@ -147,27 +147,27 @@ the term the [elenchus glossary][elenchus] uses for it, or says that none fits.
 
 **Owner**:
 Beni, the human who rules on scope, numbering and forks, rules at **Pass 3**, and merges and tags.
-In elenchus terms Beni is the [**maintainer**][elenchus].
+In elenchus terms Beni is the [**Maintainer**][elenchus].
 
 **Planner (PM)**:
 The Claude seat that writes slice specs, build prompts, the **Pass 0 brief** and the **Pass 1.5
-brief**, and the records, and writes no code. Elenchus: [**lead**][elenchus]. keel splits that seat:
+brief**, and the records, and writes no code. Elenchus: [**Lead**][elenchus]. keel splits that seat:
 the PM writes the briefs, and the **Pass 2.5 synthesis** seat gives the synthesis.
 
 **Builder**:
 The seat that builds one slice per draft PR and commits every fix that review sends back: Claude
-Code by default, Codex on Beni's word for a slice. Elenchus: [**builder**][elenchus]. keel has no
-[**rebuttal**][elenchus] pass; the **Pass 1.5 brief** answers the findings, and the builder commits
+Code by default, Codex on Beni's word for a slice. Elenchus: [**Builder**][elenchus]. keel has no
+[**Rebuttal**][elenchus] pass; the **Pass 1.5 brief** answers the findings, and the builder commits
 the fixes.
 
 **Pass 1 reviewer**:
 A fresh session from the vendor that did not build the PR, giving the first **cold read**, with
 findings only, in one PR comment; on a spec PR it is the plan challenge. Elenchus:
-[**reviewer**][elenchus], whose pass is the [**opener**][elenchus].
+[**Reviewer**][elenchus], whose pass is the [**Opener**][elenchus].
 
 **Cold read**:
 A read of a PR or of commits by a seat whose vendor wrote none of them; before the **merge gate**,
-every commit has one. Elenchus: [**cold review**][elenchus], which also leaves out earlier
+every commit has one. Elenchus: [**Cold review**][elenchus], which also leaves out earlier
 conclusions, while keel's cold read of commits after Pass 1 may see them.
 
 **Pass 2 adjudicator**:
@@ -175,33 +175,33 @@ A second fresh session from the vendor that did not build the PR. It reproduces 
 Pass 1 finding, adds its own read, runs Pass M (the reference implementation in `tools/reference`)
 on engine PRs, and gives the **cold read** of the builder's commits after Pass 1, with findings
 only; on a Codex build, rework that a Pass 2.5 finding sends back gets its cold read from the **Pass
-2.5 synthesis** seat instead. Elenchus: a [**carrying pass**][elenchus], since it carries Pass 1's
-findings forward; not the [**ruling**][elenchus], which is the maintainer's pass and in keel is
+2.5 synthesis** seat instead. Elenchus: a [**Carrying pass**][elenchus], since it carries Pass 1's
+findings forward; not the [**Ruling**][elenchus], which is the maintainer's pass and in keel is
 **Pass 3**.
 
 **Pass 2.5 synthesis**:
 A fresh Claude session, never the PM's or the builder's and never on the builder's model, that
 re-runs every number at the head, gives the **cold read** of any Codex commit, writes the executive
-brief and evaluates the **merge gate**. Elenchus: [**synthesis**][elenchus].
+brief and evaluates the **merge gate**. Elenchus: [**Synthesis**][elenchus].
 
 **Pass 0 brief**:
 The PM's record, `docs/reviews/pr-<N>-pass-0.md`, of what to check, the sealed appendix of the
-builder's claims, and whether **fast-track** is allowed. Elenchus: [**brief**][elenchus].
+builder's claims, and whether **fast-track** is allowed. Elenchus: [**Brief**][elenchus].
 
 **Pass 1.5 brief**:
 The PM's answer to Pass 1, `docs/reviews/pr-<N>-pass-1.5.md`: accept, contest, or accept and
 dispute, for each finding, with every finding that needs a change sent to the **builder** as rework.
-Elenchus: a [**brief**][elenchus] holding each finding's [**disposition**][elenchus], which in
-elenchus the builder gives in the [**rebuttal**][elenchus].
+Elenchus: a [**Brief**][elenchus] holding each finding's [**Disposition**][elenchus], which in
+elenchus the builder gives in the [**Rebuttal**][elenchus].
 
 **Pass 3**:
 The **owner**'s rulings on contested items and on what the second round of rework leaves open, then
-the merge. Elenchus: [**ruling**][elenchus].
+the merge. Elenchus: [**Ruling**][elenchus].
 
 **Merge gate**:
 The conditions under which the **Pass 2.5 synthesis** seat may merge a PR itself, once Beni
 activates it; until `v0.1.0` ships it runs in shadow mode, and Beni merges every PR. Elenchus:
-[**gate**][elenchus].
+[**Gate**][elenchus].
 
 **Fast-track**:
 A lighter review for a diff of docs, UI copy or tokens outside sensitive paths, allowed only when
@@ -219,27 +219,27 @@ read ends with a **seat record**. Elenchus has no equivalent term.
 The fenced JSON block that ends each keel review comment, valid against
 `schema/seat-record-1.1.json` in BeniCheni/elenchus; the PM posts its own for Pass 0 and Pass 1.5. A
 cold read of a records or fast-track PR, and a fast-track re-read, record as pass `"1"`
-(`.claude/skills/keel-pr-review/SKILL.md`, section 7, step 3). Elenchus: [**seat
+(`.claude/skills/keel-pr-review/SKILL.md`, section 7, step 3). Elenchus: [**Seat
 record**][elenchus].
 
 **Verdict**:
 A review seat's conclusion on a PR: "mergeable", "mergeable after fixes" or "not mergeable".
-Elenchus: [**verdict**][elenchus].
+Elenchus: [**Verdict**][elenchus].
 
 **High**:
 The top severity of a keel finding, such as a confident falsehood to the reader, a personal-data
 leak, a weakened honesty test or a red build. Elenchus: blocking, a value of
-[**severity**][elenchus], since an open High makes the **verdict** "not mergeable". Separately, the
+[**Severity**][elenchus], since an open High makes the **verdict** "not mergeable". Separately, the
 **merge gate** needs every High closed, among its other conditions. It is not an **alert**'s High
 level.
 
 **Medium**:
 The middle severity, such as a wrong or stale claim in docs or UI copy, a missed edge case or a
-layout defect. Elenchus: should-fix, a value of [**severity**][elenchus]; an open Medium does not by
+layout defect. Elenchus: should-fix, a value of [**Severity**][elenchus]; an open Medium does not by
 itself make the **verdict** "not mergeable".
 
 **Low**:
 The lowest severity: tidiness, or a comment that overclaims. Elenchus: note, a value of
-[**severity**][elenchus], not the **note** keel tracks.
+[**Severity**][elenchus], not the **note** keel tracks.
 
 [elenchus]: https://github.com/BeniCheni/elenchus/blob/fcf7e74/GLOSSARY.md
