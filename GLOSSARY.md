@@ -59,8 +59,10 @@ the worst-of.
 **Observation date**:
 A **note**'s scheduled check: a date on which its terms test the **worst-of**, against the call
 level on a call observation date, and against the call level and then the **barrier** on the final
-valuation date. The terms list the dates, or keel estimates them by stepping from the first call
-observation at the call frequency up to maturity; an estimated date is never **verified**.
+valuation date. The terms list the call observation dates, or keel estimates them by stepping from
+the first call observation at the call frequency up to maturity; an estimated date is never
+**verified**. The final valuation date is a term of its own, with its own **term status**, and
+nothing infers it.
 
 **Call**:
 The early end of a **note**: on a call observation date, a **worst-of** at or above the call level
@@ -68,9 +70,11 @@ ends it, and it pays its principal plus its **premium**. The terms set the call 
 months before the first call observation, and how often the call is observed after that.
 
 **Barrier**:
-The **ratio** that decides what a **note** repays on the final valuation date when it is not called:
-at or above the barrier, its principal; below it, its principal times the **worst-of** ratio. The
-schema's other below-barrier choice, physical delivery, is unsupported.
+The **ratio** that decides what a **note** repays on the final valuation date when the **worst-of**
+is below the call level. The call level is tested first: at or above it, the note pays its principal
+plus its **premium**. Below the call level, a worst-of at or above the barrier repays the principal,
+and one below it repays the principal times the worst-of ratio. The schema's other below-barrier
+choice, physical delivery, is unsupported.
 
 **Barrier observation**:
 How the terms observe the **barrier**: `final` (on the final valuation date only), `daily-close` or
@@ -79,9 +83,9 @@ the other two.
 
 **Premium**:
 What a **note** pays on top of its principal on a **call**, or on the final valuation date when the
-**worst-of** is at or above the call level: the yearly rate for each month the terms count to that
-date, accrued simply. It snowballs, so a later call pays more months; compound accrual is
-unsupported.
+**worst-of** is at or above the call level: its principal times the yearly rate times the months the
+terms count to that date, divided by 12, accrued simply and rounded to cents. It snowballs, so a
+later call pays more months; compound accrual is unsupported.
 _Avoid_: coupon
 
 **Outcome**:
@@ -104,20 +108,23 @@ assumptions, is never a **mark**, and never reaches the value slot, a status or 
 One of the twelve alert rules, A1 to A12, in Section 4 of
 [`docs/proposals/0001-product-research.md`](docs/proposals/0001-product-research.md), such as
 barrier proximity (A1) or stale data (A8). An alert describes state and dates, never advice, and its
-footer carries the disclaimer. Its level, Info, Notice, High or Critical, picks its channel and is
-not a review **High**.
+footer carries the disclaimer. Its level, Info, Notice, High or Critical, picks its default channel
+among those the user enabled, and is not a review **High**. An alert whose inputs are unverified
+never goes past the in-app inbox, except A4 (a possible call) and A8 on an observation date.
 
 **End-of-day check**:
 keel's evaluation of a **note** and its **alerts** once a day on end-of-day data, so it misses
-intraday moves by design. A headless `check` command, run by an operating-system scheduler, runs the
-same alert code as the UI and gives the same output for the same data.
+intraday moves by design. ADR 0007 decides that a headless `check` command, run by an
+operating-system scheduler, will run the same alert code as the UI and give the same output for the
+same data. Slice S06 builds it; no package has it yet.
 
 **Closes store**:
 The SQLite file, specified in [`docs/specs/s04-closes-store.md`](docs/specs/s04-closes-store.md),
 that keeps every **close** keel accepts from a CSV file, with its source and import time, in the
 **data folder**. It never overwrites or deletes a close, keeps conflicting values side by side, and
-flags a move of more than 40% between consecutive closes as a possible split without changing any
-value. Its code keeps its table names, such as `observations`.
+flags a possible split without changing any value: a move of more than 40% between an import's
+consecutive accepted closes, or between its earliest one and the one eligible close stored before
+it. Its code keeps its table names, such as `observations`.
 _Avoid_: observation store
 
 **Data folder**:
@@ -140,8 +147,7 @@ the term the [elenchus glossary][elenchus] uses for it, or says that none fits.
 
 **Owner**:
 Beni, the human who rules on scope, numbering and forks, rules at **Pass 3**, and merges and tags.
-In elenchus terms Beni is the [**maintainer**][elenchus], and the [**operator**][elenchus] where
-Beni runs the merge and tag commands.
+In elenchus terms Beni is the [**maintainer**][elenchus].
 
 **Planner (PM)**:
 The Claude seat that writes slice specs, build prompts, the **Pass 0 brief** and the **Pass 1.5
@@ -167,9 +173,11 @@ conclusions, while keel's cold read of commits after Pass 1 may see them.
 **Pass 2 adjudicator**:
 A second fresh session from the vendor that did not build the PR. It reproduces or disproves each
 Pass 1 finding, adds its own read, runs Pass M (the reference implementation in `tools/reference`)
-on engine PRs, and gives the **cold read** of every builder commit after Pass 1, with findings only.
-Elenchus: a [**carrying pass**][elenchus], since it carries Pass 1's findings forward; not the
-[**ruling**][elenchus], which is the maintainer's pass and in keel is **Pass 3**.
+on engine PRs, and gives the **cold read** of the builder's commits after Pass 1, with findings
+only; on a Codex build, rework that a Pass 2.5 finding sends back gets its cold read from the **Pass
+2.5 synthesis** seat instead. Elenchus: a [**carrying pass**][elenchus], since it carries Pass 1's
+findings forward; not the [**ruling**][elenchus], which is the maintainer's pass and in keel is
+**Pass 3**.
 
 **Pass 2.5 synthesis**:
 A fresh Claude session, never the PM's or the builder's and never on the builder's model, that
@@ -183,8 +191,8 @@ builder's claims, and whether **fast-track** is allowed. Elenchus: [**brief**][e
 **Pass 1.5 brief**:
 The PM's answer to Pass 1, `docs/reviews/pr-<N>-pass-1.5.md`: accept, contest, or accept and
 dispute, for each finding, with every finding that needs a change sent to the **builder** as rework.
-Elenchus: a [**brief**][elenchus] holding [**dispositions**][elenchus], which in elenchus the
-builder gives in the [**rebuttal**][elenchus].
+Elenchus: a [**brief**][elenchus] holding each finding's [**disposition**][elenchus], which in
+elenchus the builder gives in the [**rebuttal**][elenchus].
 
 **Pass 3**:
 The **owner**'s rulings on contested items and on what the second round of rework leaves open, then
@@ -203,8 +211,9 @@ Elenchus has no equivalent term.
 
 **Records PR**:
 A PR that only adds or corrects review records under `docs/reviews/**` and their rows in
-`docs/README.md`. It gets one **cold read** and writes no review records of its own, though that
-cold read ends with a **seat record**. Elenchus has no equivalent term.
+`docs/README.md`. `docs/reviews/gate-activation.md` is Beni's record and never lands as a records
+PR. A records PR gets one **cold read** and writes no review records of its own, though that cold
+read ends with a **seat record**. Elenchus has no equivalent term.
 
 **Seat record**:
 The fenced JSON block that ends each keel review comment, valid against
@@ -219,17 +228,18 @@ Elenchus: [**verdict**][elenchus].
 
 **High**:
 The top severity of a keel finding, such as a confident falsehood to the reader, a personal-data
-leak, a weakened honesty test or a red build. Elenchus: [**blocking**][elenchus], because only an
-open High makes the **verdict** "not mergeable", and the **merge gate** needs every High closed. It
-is not an **alert**'s High level.
+leak, a weakened honesty test or a red build. Elenchus: blocking, a value of
+[**severity**][elenchus], since an open High makes the **verdict** "not mergeable". Separately, the
+**merge gate** needs every High closed, among its other conditions. It is not an **alert**'s High
+level.
 
 **Medium**:
 The middle severity, such as a wrong or stale claim in docs or UI copy, a missed edge case or a
-layout defect. Elenchus: [**should-fix**][elenchus]; an open Medium does not by itself make the
-**verdict** "not mergeable".
+layout defect. Elenchus: should-fix, a value of [**severity**][elenchus]; an open Medium does not by
+itself make the **verdict** "not mergeable".
 
 **Low**:
-The lowest severity: tidiness, or a comment that overclaims. Elenchus: [**note**][elenchus], a
-severity there, not the **note** keel tracks.
+The lowest severity: tidiness, or a comment that overclaims. Elenchus: note, a value of
+[**severity**][elenchus], not the **note** keel tracks.
 
 [elenchus]: https://github.com/BeniCheni/elenchus/blob/fcf7e74/GLOSSARY.md
