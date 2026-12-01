@@ -6,6 +6,15 @@ import { expect, test } from "vitest";
  * AC10's checker. It reads source text as tokens, so comments and the contents of
  * string, template and regular-expression literals are never mistaken for code; the
  * expressions inside a template's `${…}` are code and are read as such.
+ *
+ * In every file, a load whose specifier the checker cannot read as plain text fails:
+ * one computed at run time, a template, or a string holding any backslash escape.
+ * Outside sqlite.ts, a file also fails when it loads node:sqlite or a module that runs
+ * code, names a loader that takes a module's name at run time (or a way to reach one),
+ * or holds a string or template that, with its escapes read, names node:sqlite or such
+ * a loader. location.ts, csv.ts and split.ts load only each other and use no forbidden
+ * identifier. What a check of tokens cannot see is a name put together at run time from
+ * pieces, such as `f["con" + "structor"]`.
  */
 
 type Kind = "name" | "string" | "template" | "regex" | "number" | "punct";
@@ -15,11 +24,25 @@ interface Token {
   text: string;
 }
 
+interface Load {
+  /** The specifier as written, or `<computed>` when the argument is not one string literal. */
+  specifier: string;
+  /** The index of the specifier's token; -1 when computed. */
+  at: number;
+}
+
 const SOURCE = new URL("./", import.meta.url);
-const PURE = new Set(["location.ts", "csv.ts", "split.ts"]);
+const SQLITE = "node:sqlite";
+const COMPUTED = "<computed>";
+const PURE = ["location.ts", "csv.ts", "split.ts"];
 const FORBIDDEN = new Set(["process", "Date", "Math", "fetch", "require", "globalThis"]);
+/** Loaders that take a module's name at run time, and the names that reach them without naming them. */
+const LOADERS = new Set(["require", "createRequire", "getBuiltinModule", "eval", "Function", "constructor", "process", "globalThis"]);
+/** Modules that load or run code named at run time. */
+const RUNS_CODE = new Set(["module", "vm", "worker_threads", "child_process", "process"].flatMap((name) => [name, `node:${name}`]));
 /** After these words a `/` starts a regular expression, not a division. */
 const BEFORE_REGEX = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+const SIMPLE_ESCAPES: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "0": "\0" };
 
 function isNameStart(char: string): boolean {
   return /[A-Za-z_$]/.test(char);
@@ -54,9 +77,10 @@ function lex(source: string, start: number, untilBrace: boolean, out: Token[]): 
     } else if (char === '"' || char === "'") {
       let end = index + 1;
       while (end < source.length && source[end] !== char) {
-        if (source[end] === "\\") end += 1;
-        if (source[end] === "\n") throw new Error("unterminated string");
-        end += 1;
+        // An escape takes the character after it, a line break included (a line continuation).
+        if (source[end] === "\\") end += source[end + 1] === "\r" && source[end + 2] === "\n" ? 3 : 2;
+        else if (source[end] === "\n") throw new Error("unterminated string");
+        else end += 1;
       }
       if (end >= source.length) throw new Error("unterminated string");
       out.push({ kind: "string", text: source.slice(index + 1, end) });
@@ -135,36 +159,63 @@ export function tokens(source: string): Token[] {
   return out;
 }
 
-/** Every module the tokens load, by import, export … from, import( or require(; `<computed>` when not a literal. */
-export function loads(list: readonly Token[]): string[] {
-  const found: string[] = [];
+/** A string's or template's text with its escapes read, as the language reads them. */
+export function decoded(raw: string): string {
+  return raw.replace(
+    /\\(?:u\{([0-9A-Fa-f]+)\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(\r\n|[\n\r\u2028\u2029])|([\s\S]))/g,
+    (_match: string, braced?: string, four?: string, two?: string, lineBreak?: string, other?: string) => {
+      const hex = braced ?? four ?? two;
+      if (hex !== undefined) return String.fromCodePoint(Number.parseInt(hex, 16));
+      if (lineBreak !== undefined) return "";
+      return SIMPLE_ESCAPES[other ?? ""] ?? other ?? "";
+    },
+  );
+}
+
+/** Every load in the tokens, by import, export … from, import( or require(. */
+function loadSites(list: readonly Token[]): Load[] {
+  const found: Load[] = [];
   list.forEach((token, index) => {
     const next = list[index + 1];
     if (token.kind !== "name") return;
-    if (token.text === "from" && next?.kind === "string") found.push(next.text);
-    else if (token.text === "import" && next?.kind === "string") found.push(next.text);
+    if ((token.text === "from" || token.text === "import") && next?.kind === "string") found.push({ specifier: next.text, at: index + 1 });
     else if ((token.text === "import" || token.text === "require") && next?.kind === "punct" && next.text === "(") {
-      // Only a lone string literal is a known specifier; anything computed is reported as such.
+      // Only a lone string literal is a known specifier; anything else is reported as computed.
       const argument = list[index + 2];
       const after = list[index + 3];
       const lone = argument?.kind === "string" && after?.kind === "punct" && (after.text === ")" || after.text === ",");
-      found.push(lone ? argument.text : "<computed>");
+      found.push(lone ? { specifier: argument.text, at: index + 2 } : { specifier: COMPUTED, at: -1 });
     }
   });
   return found;
 }
 
-/** What AC10 forbids in `file`: node:sqlite outside sqlite.ts; in a pure file, any load not from ./ and any forbidden identifier. */
+/** Every module the tokens load, as written; `<computed>` when not a literal. */
+export function loads(list: readonly Token[]): string[] {
+  return loadSites(list).map((load) => load.specifier);
+}
+
+/** What AC10 forbids in `file`. */
 export function violations(file: string, source: string): string[] {
   const list = tokens(source);
+  const sites = loadSites(list);
+  const own = file === "sqlite.ts";
+  const pure = PURE.includes(file);
+  const pureLoads = PURE.filter((name) => name !== file).map((name) => `./${name}`);
   const found: string[] = [];
-  for (const specifier of loads(list)) {
-    if (file !== "sqlite.ts" && (specifier === "node:sqlite" || specifier === "<computed>")) found.push(`loads ${specifier}`);
-    if (PURE.has(file) && !specifier.startsWith("./")) found.push(`loads ${specifier}`);
+  for (const { specifier } of sites) {
+    if (specifier === COMPUTED || specifier.includes("\\")) found.push(`loads ${specifier}, which is not plain text`);
+    else if (!own && (specifier === SQLITE || RUNS_CODE.has(specifier))) found.push(`loads ${specifier}`);
+    if (pure && !pureLoads.includes(specifier)) found.push(`a pure file loads ${specifier}`);
   }
-  if (PURE.has(file)) {
-    for (const token of list) if (token.kind === "name" && FORBIDDEN.has(token.text)) found.push(`uses ${token.text}`);
-  }
+  const specifiers = new Set(sites.map((site) => site.at));
+  list.forEach((token, index) => {
+    if (token.kind === "name" && ((!own && LOADERS.has(token.text)) || (pure && FORBIDDEN.has(token.text)))) found.push(`uses ${token.text}`);
+    if (!own && (token.kind === "string" || token.kind === "template") && !specifiers.has(index)) {
+      const text = decoded(token.text);
+      if (text.includes(SQLITE) || LOADERS.has(text)) found.push(`names ${text}`);
+    }
+  });
   return found;
 }
 
@@ -182,13 +233,23 @@ function read(name: string): string {
   return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(decodeURIComponent(SOURCE.pathname), name)));
 }
 
+/** The six plain forms of a load of node:sqlite. */
+const PLAIN_SQLITE_LOADS = [
+  'import "node:sqlite";',
+  'import("node:sqlite");',
+  'import { DatabaseSync } from "node:sqlite";',
+  'import type { StatementSync } from "node:sqlite";',
+  'export { DatabaseSync } from "node:sqlite";',
+  'const sqlite = require("node:sqlite");',
+];
+
 test("the checker reads every source file that is neither a test nor a declaration, at least six", () => {
   const files = sourceFiles(SOURCE);
   expect(files.length).toBeGreaterThanOrEqual(6);
   for (const name of ["csv.ts", "index.ts", "location.ts", "split.ts", "sqlite.ts", "store.ts"]) expect(files).toContain(name);
 });
 
-test("only sqlite.ts loads node:sqlite, and the pure files load nothing but ./ files and use no forbidden identifier", () => {
+test("only sqlite.ts loads node:sqlite, every specifier reads as plain text, and the pure files load only each other and use no forbidden identifier", () => {
   for (const file of sourceFiles(SOURCE)) expect(violations(file, read(file)), file).toEqual([]);
   expect(loads(tokens(read("sqlite.ts")))).toContain("node:sqlite");
   expect(loads(tokens(read("store.ts")))).toContain("./sqlite.ts");
@@ -203,8 +264,8 @@ test("controls: names in strings, comments and regular expressions pass", () => 
     "const r = /Date/;",
     "const r = /process|fetch/g.test(x);",
     "const t = `Date ${a} Math`;",
-    'import { x } from "./other.ts";',
-    'export type { Y } from "./other.ts";',
+    'import { x } from "./split.ts";',
+    'export type { Y } from "./location.ts";',
     "const half = a / b / c;",
   ]) {
     expect(violations("csv.ts", text), text).toEqual([]);
@@ -231,16 +292,91 @@ test("controls: forbidden identifiers and loads in a pure file fail", () => {
   }
 });
 
-test("controls: node:sqlite loaded by a second file fails, in every form", () => {
+test("controls: a pure file loads only the other two pure files", () => {
+  expect(violations("split.ts", 'import { parseClosesCsv } from "./csv.ts";')).toEqual([]);
+  expect(violations("location.ts", 'export type { CsvRow } from "./csv.ts";')).toEqual([]);
+  expect(violations("csv.ts", 'import { splitFlags } from "./split.ts";')).toEqual([]);
+  expect(violations("csv.ts", 'import { storePath } from "./location.ts";')).toEqual([]);
+  for (const file of PURE) {
+    for (const text of [
+      'import "./sqlite.ts";',
+      'import { openStore } from "./store.ts";',
+      'import type { Store } from "./store.ts";',
+      'export { storePath } from "./index.ts";',
+      'import "./other.ts";',
+      'import "../csv.ts";',
+      'import "./csv.ts/../sqlite.ts";',
+      `import "./${file}";`,
+    ]) {
+      expect(violations(file, text), `${file}: ${text}`).not.toEqual([]);
+    }
+  }
+});
+
+test("controls: a load whose specifier is not plain text fails in every file, sqlite.ts included", () => {
   for (const text of [
-    'import "node:sqlite";',
-    'import("node:sqlite");',
-    'import { DatabaseSync } from "node:sqlite";',
-    'import type { StatementSync } from "node:sqlite";',
-    'export { DatabaseSync } from "node:sqlite";',
-    'const sqlite = require("node:sqlite");',
+    'import("node:\\u0073qlite");',
+    'import "node:\\x73qlite";',
+    'import { DatabaseSync } from "node:\\u{73}qlite";',
+    'export * from "node:sqlit\\u0065";',
+    'const sqlite = require("node:\\u0073qlite");',
+    'import "node:\\\nsqlite";',
+    'import "node:\\u0066s";',
+    "const sqlite = await import(`node:sqlite`);",
+    'const sqlite = await import("node:" + "sqlite");',
+    "const sqlite = await import(name);",
   ]) {
-    expect(violations("store.ts", text), text).toEqual(["loads node:sqlite"]);
+    for (const file of ["store.ts", "index.ts", "sqlite.ts", "csv.ts"]) expect(violations(file, text), `${file}: ${text}`).not.toEqual([]);
+  }
+});
+
+test("controls: node:sqlite loaded by a second file fails in every plain form, and sqlite.ts may load it", () => {
+  for (const text of PLAIN_SQLITE_LOADS) {
+    expect(violations("store.ts", text), text).toContain("loads node:sqlite");
     expect(violations("sqlite.ts", text), text).toEqual([]);
   }
+});
+
+test("controls: outside sqlite.ts, every other form that could load node:sqlite fails", () => {
+  for (const text of [
+    'const sqlite = process.getBuiltinModule("node:sqlite");',
+    "const sqlite = process.getBuiltinModule(name);",
+    "const load = createRequire(import.meta.url);",
+    'const id = "node:\\u0073qlite";',
+    "const id = `node:sqlite`;",
+    'const pick = loader["getBuiltinModule"];',
+    'const run = globalThis["eval"];',
+    "const run = eval;",
+    "const make = Function;",
+    "const make = (async () => {}).constructor;",
+    'import { runInThisContext } from "node:vm";',
+    'import { Worker } from "node:worker_threads";',
+    'import { spawnSync } from "child_process";',
+    'import { register } from "node:module";',
+    'import process from "node:process";',
+  ]) {
+    for (const file of ["store.ts", "index.ts"]) expect(violations(file, text), `${file}: ${text}`).not.toEqual([]);
+  }
+});
+
+test("controls: outside sqlite.ts, ordinary loads and names that only resemble node:sqlite pass", () => {
+  for (const text of [
+    'import { createHash } from "node:crypto";',
+    'import { type Connection, openConnection } from "./sqlite.ts";',
+    'const FILE_NAME = "keel.sqlite";',
+    'const schema = "SELECT name FROM sqlite_schema";',
+    "// node:sqlite, eval and process in a comment\n",
+    "/* getBuiltinModule */",
+  ]) {
+    expect(violations("store.ts", text), text).toEqual([]);
+  }
+});
+
+test("controls: escapes are read as the language reads them", () => {
+  expect(decoded("node:\\u0073qlite")).toBe("node:sqlite");
+  expect(decoded("node:\\x73qlite")).toBe("node:sqlite");
+  expect(decoded("node:\\u{73}qlite")).toBe("node:sqlite");
+  expect(decoded("node:\\\nsqlite")).toBe("node:sqlite");
+  expect(decoded("node:\\\r\nsqlite")).toBe("node:sqlite");
+  expect(decoded("a\\tb\\\\c\\'d")).toBe("a\tb\\c'd");
 });
