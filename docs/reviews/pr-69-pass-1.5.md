@@ -1,7 +1,7 @@
 # Pass 1.5 brief: PR #69 (the PM's answer to the fast-track cold read)
 
 *Records copy, 2026-11-30: pushed in #69's records PR from the PM's receipts folder. The
-authorship table's last row is filled in, and the addendum after the re-read is new.*
+authorship table's last row is filled in, and the addendum after the re-read is new. The count of findings accepted as stated is corrected from ten to nine (F3 to F10 and F12), after the records cold read on #70.*
 
 Written by the PM on 2026-11-30 (America/New_York), answering Codex's
 [Pass 1 comment](https://github.com/BeniCheni/keel/pull/69#issuecomment-7294248460) at `53d4e76`
@@ -9,7 +9,7 @@ Written by the PM on 2026-11-30 (America/New_York), answering Codex's
 #69's records PR saves it as `docs/reviews/pr-69-pass-1.5.md`.
 
 The PM re-ran each finding's cited command or read its cited source, at `53d4e76`, before answering.
-Ten are accepted as stated. Two are accepted with their severity contested, and Beni ruled both
+Nine are accepted as stated. Two are accepted with their severity contested, and Beni ruled both
 contests. One is killed by Beni's ruling. Every accepted change goes to the builder as round 1 of
 the at most two rounds in `AGENTS.md` (Rounds).
 
