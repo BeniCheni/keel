@@ -19,6 +19,8 @@ Every change is one slice, one pull request:
 
 The rules are in `AGENTS.md`; the review procedure is `.claude/skills/keel-pr-review/`.
 
+`GLOSSARY.md` defines the words keel uses for the note it tracks and for how it is built.
+
 ## Privacy
 
 Your data lives in a folder on your machine, outside this repository. The default build makes no network requests. Every fixture in this repository is synthetic.
