@@ -16,8 +16,11 @@ declare module "node:sqlite" {
   }
 
   export class DatabaseSync {
-    /** `timeout` is the busy timeout in milliseconds, a whole number up to 2147483647; both pinned Nodes accept it. */
-    constructor(path: string, options?: { timeout?: number });
+    /**
+     * `timeout` is the busy timeout in milliseconds, a whole number up to 2147483647, and
+     * `readOnly` opens the database read-only; both pinned Nodes accept both.
+     */
+    constructor(path: string, options?: { readOnly?: boolean; timeout?: number });
     exec(sql: string): void;
     prepare(sql: string): StatementSync;
     close(): void;

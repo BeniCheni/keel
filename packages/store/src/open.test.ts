@@ -143,7 +143,7 @@ test("the store runs in WAL mode with recursive_triggers, foreign keys and the b
   expect(rows(openIn(scratch(), { busyTimeoutMs: 50 }), "PRAGMA busy_timeout")).toEqual([{ timeout: 50 }]);
 });
 
-test("a store at user_version 2 is store-newer and one below 0 is store-version-invalid, each closed and left as it was", () => {
+test("a store at user_version 2 is store-newer and one below 0 is store-version-invalid: the database keeps its bytes, and only an empty -wal and a -shm may appear", () => {
   for (const [version, code] of [
     [2, "store-newer"],
     [2147483647, "store-newer"],
@@ -160,8 +160,12 @@ test("a store at user_version 2 is store-newer and one below 0 is store-version-
     const before = snapshot(directory);
     expect(readdirSync(directory), label).toEqual([DB]);
     expect(openStore(join(directory, DB)), label).toEqual({ kind: "error", code });
-    // An open connection keeps -wal and -shm beside the database; only the last close removes them.
-    expect(snapshot(directory), label).toEqual(before);
+    // A read-only connection to a WAL-mode database creates a -wal and a -shm when there are
+    // none, and its close removes neither. By ruling 7 and Beni's answer in round 3, the
+    // database keeps its bytes and mode, a -shm may remain, and a new -wal is empty.
+    expect(snapshot(directory).filter((entry) => entry.startsWith(`${DB} `)), label).toEqual(before);
+    expect(readdirSync(directory).filter((name) => name !== DB && name !== WAL && name !== SHM), label).toEqual([]);
+    if (existsSync(join(directory, WAL))) expect(readFileSync(join(directory, WAL)).length, label).toBe(0);
   }
 });
 
@@ -197,16 +201,78 @@ test("a 0o600 database in DELETE journal mode at user_version -1 or 2 is refused
   }
 });
 
+/**
+ * A WAL-mode database whose last commits, one synthetic row and `user_version` set to
+ * `version`, are only in its `-wal`. The writer checkpoints its empty table, stops
+ * checkpointing, commits both, and the files in `names` are copied while it still holds
+ * them, so nothing has moved them into the database file.
+ */
+function pendingWal(version: number, names: readonly string[]): string {
+  const source = scratch();
+  const writer = openConnection(join(source, DB));
+  try {
+    expect(writer.get("PRAGMA journal_mode = WAL")).toEqual({ journal_mode: "wal" });
+    writer.exec("PRAGMA wal_autocheckpoint = 0");
+    writer.exec("CREATE TABLE synthetic (close TEXT NOT NULL)");
+    writer.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    writer.run("INSERT INTO synthetic (close) VALUES (?)", WAL_CLOSE);
+    writer.exec(`PRAGMA user_version = ${version}`);
+    const target = scratch();
+    for (const name of names) {
+      copyFileSync(join(source, name), join(target, name));
+      chmodSync(join(target, name), 0o600);
+    }
+    return target;
+  } finally {
+    writer.close();
+  }
+}
+
+test("a WAL-mode database at user_version -1 or 2 held only in a pending -wal is refused on a read-only connection: database and -wal keep their bytes", () => {
+  for (const names of [
+    [DB, WAL],
+    [DB, WAL, SHM],
+  ]) {
+    for (const [version, code] of [
+      [-1, "store-version-invalid"],
+      [2, "store-newer"],
+    ] as const) {
+      const label = `user_version ${version}, ${names.join(" ")}`;
+      const directory = pendingWal(version, names);
+      expect(holds(join(directory, WAL), WAL_CLOSE), label).toBe(true);
+      expect(holds(join(directory, DB), WAL_CLOSE), label).toBe(false);
+      const database = readFileSync(join(directory, DB));
+      const wal = readFileSync(join(directory, WAL));
+      sent.length = 0;
+      expect(openStore(join(directory, DB)), label).toEqual({ kind: "error", code });
+      // A read-write connection's close would checkpoint the -wal into the database file and delete it.
+      expect(readdirSync(directory).filter((name) => name !== SHM).sort(), label).toEqual([DB, WAL]);
+      expect(readFileSync(join(directory, DB)), label).toEqual(database);
+      expect(readFileSync(join(directory, WAL)), label).toEqual(wal);
+      // Ruling 7: a -shm that SQLite creates may remain.
+      expect(sent, label).toEqual(['open {"readOnly":true,"timeout":5000}', "PRAGMA user_version", "close"]);
+      const check = openConnection(join(directory, DB), { readOnly: true });
+      try {
+        expect(check.get("PRAGMA user_version"), label).toEqual({ user_version: version });
+        expect(check.all("SELECT close FROM synthetic"), label).toEqual([{ close: WAL_CLOSE }]);
+      } finally {
+        check.close();
+      }
+    }
+  }
+});
+
 test("openStore reads user_version before any pragma, and for a refused version it is the only statement sent", () => {
   const directory = scratch();
   const file = join(directory, DB);
   sent.length = 0;
   closeStore(openIn(directory));
-  // The busy timeout comes with the connection, before the first statement, never as a pragma.
-  expect(sent.slice(0, 2)).toEqual(['open {"timeout":5000}', "PRAGMA user_version"]);
+  // The version is read on its own read-only connection, closed before the read-write one opens.
+  // The busy timeout comes with each connection, before its first statement, never as a pragma.
+  expect(sent.slice(0, 4)).toEqual(['open {"readOnly":true,"timeout":5000}', "PRAGMA user_version", "close", 'open {"timeout":5000}']);
   expect(sent.filter((entry) => entry.includes("busy_timeout"))).toEqual([]);
   for (const pragma of ["PRAGMA journal_mode = WAL", "PRAGMA foreign_keys = ON", "PRAGMA recursive_triggers = ON"]) {
-    expect(sent.indexOf(pragma), pragma).toBeGreaterThan(1);
+    expect(sent.indexOf(pragma), pragma).toBeGreaterThan(3);
   }
   for (const [version, code] of [
     [-1, "store-version-invalid"],
@@ -218,7 +284,8 @@ test("openStore reads user_version before any pragma, and for a refused version 
     raw.close();
     sent.length = 0;
     expect(openStore(file, { busyTimeoutMs: 50 }), label).toEqual({ kind: "error", code });
-    expect(sent, label).toEqual(['open {"timeout":50}', "PRAGMA user_version", "close"]);
+    // The read-write connection never opens.
+    expect(sent, label).toEqual(['open {"readOnly":true,"timeout":50}', "PRAGMA user_version", "close"]);
   }
 });
 

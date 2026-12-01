@@ -17,6 +17,8 @@ export interface Connection {
 }
 
 export interface ConnectionOptions {
+  /** Opens the database read-only: no write, and a close that never checkpoints a `-wal`. */
+  readOnly?: boolean;
   /** The busy timeout in milliseconds, set as the connection opens, so it covers the first statement too. */
   timeout?: number;
 }
