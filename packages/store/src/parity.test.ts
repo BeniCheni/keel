@@ -26,6 +26,11 @@ function withoutSources(value: unknown, sources: unknown[][]): unknown {
   return result;
 }
 
+/** Each close whose source is not the source ID that its own ticker's import returned. */
+function misattributed(closes: readonly Close[], sourceOf: ReadonlyMap<string, string>): string[] {
+  return closes.filter((close) => close.source !== sourceOf.get(close.ticker)).map((close) => `${close.ticker} ${close.date} ${close.source}`);
+}
+
 test("g03-live's closes, imported as CSV and read back, give evaluateNote the same result", () => {
   const input = JSON.parse(new TextDecoder().decode(readFileSync(CASE))) as GoldenInput;
   expect(input.case).toBe("g03-live");
@@ -43,6 +48,9 @@ test("g03-live's closes, imported as CSV and read back, give evaluateNote the sa
   const stored = closesFor(store, tickers, input.asOf);
   if (!Array.isArray(stored)) throw new Error(`closesFor gave ${stored.code}`);
   expect(stored).toHaveLength(input.closes.filter((close) => close.date <= input.asOf).length);
+  // Each ticker's import has its own source ID, and every close read back carries its own ticker's.
+  expect(new Set(sourceOf.values()).size).toBe(tickers.length);
+  expect(misattributed(stored, sourceOf)).toEqual([]);
 
   const calendar = nyseRulesCalendar();
   const expected = evaluateNote(input.terms, calendar, input.closes, input.asOf);
@@ -57,4 +65,29 @@ test("g03-live's closes, imported as CSV and read back, give evaluateNote the sa
   expect(expectedSources.flat().every((source) => source === "synthetic-close")).toBe(true);
   const storeSources = new Set(sourceOf.values());
   expect(actualSources.flat().every((source) => typeof source === "string" && storeSources.has(source))).toBe(true);
+});
+
+test("controls: a close carrying another ticker's source is misattributed", () => {
+  const store = openIn();
+  const sourceOf = new Map<string, string>();
+  for (const [ticker, close] of [
+    ["ALFA", "100"],
+    ["BRVO", "200"],
+  ] as const) {
+    const text = `Date,Close\n2026-03-02,${close}\n2026-03-03,${close}.5\n`;
+    sourceOf.set(ticker, imported(importText(store, ticker, text, `${ticker.toLowerCase()}.csv`)).sourceId);
+  }
+  const alfa = sourceOf.get("ALFA") ?? "";
+  const brvo = sourceOf.get("BRVO") ?? "";
+  expect(alfa).not.toBe(brvo);
+  const stored = closesFor(store, ["ALFA", "BRVO"], "2026-03-03");
+  if (!Array.isArray(stored)) throw new Error(`closesFor gave ${stored.code}`);
+  expect(stored).toHaveLength(4);
+  expect(misattributed(stored, sourceOf)).toEqual([]);
+
+  // Pass 1's substitution: every close given the first stored source.
+  const first = stored.map((close) => ({ ...close, source: alfa }));
+  expect(misattributed(first, sourceOf)).toEqual([`BRVO 2026-03-02 ${alfa}`, `BRVO 2026-03-03 ${alfa}`]);
+  const swapped = stored.map((close) => ({ ...close, source: close.ticker === "ALFA" ? brvo : alfa }));
+  expect(misattributed(swapped, sourceOf)).toHaveLength(4);
 });
