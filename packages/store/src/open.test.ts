@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type Connection, openConnection } from "./sqlite.ts";
+import { type Connection, type ConnectionOptions, openConnection } from "./sqlite.ts";
 import { closeStore, connectionOf, openStore } from "./store.ts";
 import { imported, importText, openIn, rows, scratch, snapshot } from "./test-support/store.test.ts";
 
@@ -23,14 +23,18 @@ const SHM = "keel.sqlite-shm";
 /** A synthetic close that the snapshots below keep in the `-wal` file only. */
 const WAL_CLOSE = "123.456789";
 
-/** Every statement sent to a connection, in order. A recorder, not a stand-in: each call goes on to the real connection. */
+/**
+ * Every connection opened, with its options, every statement sent to one, and every close,
+ * in order. A recorder, not a stand-in: each call goes on to the real connection.
+ */
 const sent = vi.hoisted((): string[] => []);
 vi.mock("./sqlite.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sqlite.ts")>();
   return {
     ...actual,
-    openConnection: (file: string): Connection => {
-      const connection = actual.openConnection(file);
+    openConnection: (file: string, options?: ConnectionOptions): Connection => {
+      sent.push(`open ${JSON.stringify(options ?? {})}`);
+      const connection = actual.openConnection(file, options);
       return {
         exec: (sql) => {
           sent.push(sql);
@@ -48,7 +52,10 @@ vi.mock("./sqlite.ts", async (importOriginal) => {
           sent.push(sql);
           return connection.run(sql, ...params);
         },
-        close: () => connection.close(),
+        close: () => {
+          sent.push("close");
+          connection.close();
+        },
       };
     },
   };
@@ -195,9 +202,11 @@ test("openStore reads user_version before any pragma, and for a refused version 
   const file = join(directory, DB);
   sent.length = 0;
   closeStore(openIn(directory));
-  expect(sent[0]).toBe("PRAGMA user_version");
-  for (const pragma of ["PRAGMA busy_timeout = 5000", "PRAGMA journal_mode = WAL", "PRAGMA foreign_keys = ON", "PRAGMA recursive_triggers = ON"]) {
-    expect(sent.indexOf(pragma), pragma).toBeGreaterThan(0);
+  // The busy timeout comes with the connection, before the first statement, never as a pragma.
+  expect(sent.slice(0, 2)).toEqual(['open {"timeout":5000}', "PRAGMA user_version"]);
+  expect(sent.filter((entry) => entry.includes("busy_timeout"))).toEqual([]);
+  for (const pragma of ["PRAGMA journal_mode = WAL", "PRAGMA foreign_keys = ON", "PRAGMA recursive_triggers = ON"]) {
+    expect(sent.indexOf(pragma), pragma).toBeGreaterThan(1);
   }
   for (const [version, code] of [
     [-1, "store-version-invalid"],
@@ -208,8 +217,21 @@ test("openStore reads user_version before any pragma, and for a refused version 
     raw.exec(`PRAGMA user_version = ${version}`);
     raw.close();
     sent.length = 0;
-    expect(openStore(file), label).toEqual({ kind: "error", code });
-    expect(sent, label).toEqual(["PRAGMA user_version"]);
+    expect(openStore(file, { busyTimeoutMs: 50 }), label).toEqual({ kind: "error", code });
+    expect(sent, label).toEqual(['open {"timeout":50}', "PRAGMA user_version", "close"]);
+  }
+});
+
+test("busyTimeoutMs outside 0 to 2147483647, or not whole, is a RangeError before anything is created", () => {
+  const directory = scratch();
+  for (const busyTimeoutMs of [-1, 1.5, 2147483648, Number.NaN]) {
+    expect(() => openStore(join(directory, "a", DB), { busyTimeoutMs }), String(busyTimeoutMs)).toThrow(RangeError);
+  }
+  expect(readdirSync(directory)).toEqual([]);
+  for (const busyTimeoutMs of [0, 2147483647]) {
+    const store = openIn(join(directory, String(busyTimeoutMs)), { busyTimeoutMs });
+    expect(rows(store, "PRAGMA busy_timeout"), String(busyTimeoutMs)).toEqual([{ timeout: busyTimeoutMs }]);
+    closeStore(store);
   }
 });
 

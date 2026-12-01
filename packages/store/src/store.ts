@@ -25,7 +25,10 @@ export interface Store {
 }
 
 export interface OpenOptions {
-  /** How long a writer waits for the lock before `store-busy`. Default 5000. */
+  /**
+   * The busy timeout of every connection the store opens, a whole number of milliseconds up to
+   * 2147483647: how long openStore and an import wait for a lock. Default 5000.
+   */
   busyTimeoutMs?: number;
   /** Test seam: importCloses calls it once, after its begin statement and before its first read or write. */
   afterBegin?: () => void;
@@ -85,6 +88,8 @@ interface Held {
 const held = new WeakMap<Store, Held>();
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
+/** The largest busy timeout `DatabaseSync` accepts. */
+const MAX_BUSY_TIMEOUT_MS = 2_147_483_647;
 const MAX_BYTES = 5_000_000;
 const TICKER = /^[A-Z][A-Z0-9.]{0,9}$/;
 const UNSAFE_NAME = /[/\\\u0000-\u001f\u007f-\u009f]/;
@@ -254,13 +259,18 @@ function createSchema(connection: Connection): void {
  * the folder and an empty database file at 0o700 and 0o600. Then the schema version,
  * read before any pragma: `store-newer` above 1, `store-version-invalid` below 0, each
  * after the connection is closed, so a refused file is left as it was. Then the pragmas,
- * and schema 1 at version 0. A failure of the operating system outside these refusals,
- * such as a parent path that is a regular file or a folder that cannot be searched,
- * is thrown as the system error, with its code (`EEXIST`, `EACCES` and the like).
+ * and schema 1 at version 0. The connection opens with the busy timeout, so the timeout
+ * covers every statement openStore runs, the version read included. A lock held past it
+ * is thrown as SQLite's busy error (errcode 5), as before, with no code of its own.
+ * A failure of the operating system outside these refusals, such as a parent path that
+ * is a regular file or a folder that cannot be searched, is thrown as the system error,
+ * with its code (`EEXIST`, `EACCES` and the like).
  */
 export function openStore(file: string, options: OpenOptions = {}): OpenResult {
   const busyTimeoutMs = options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
-  if (!Number.isInteger(busyTimeoutMs) || busyTimeoutMs < 0) throw new RangeError("busyTimeoutMs is a whole number of milliseconds");
+  if (!Number.isInteger(busyTimeoutMs) || busyTimeoutMs < 0 || busyTimeoutMs > MAX_BUSY_TIMEOUT_MS) {
+    throw new RangeError(`busyTimeoutMs is a whole number of milliseconds from 0 to ${MAX_BUSY_TIMEOUT_MS}`);
+  }
   const path = resolve(file);
   const dir = dirname(path);
 
@@ -284,7 +294,8 @@ export function openStore(file: string, options: OpenOptions = {}): OpenResult {
   createDirectories(dir, posix);
   if (stats[0] === null) createEmptyFile(path, posix);
 
-  const connection = openConnection(path);
+  // The busy timeout comes with the connection, so the version read waits for a lock too.
+  const connection = openConnection(path, { timeout: busyTimeoutMs });
   try {
     // Before any pragma: `journal_mode = WAL` rewrites the header of a file in another mode.
     const version = userVersion(connection);
@@ -292,7 +303,6 @@ export function openStore(file: string, options: OpenOptions = {}): OpenResult {
       connection.close();
       return { kind: "error", code: version < 0 ? "store-version-invalid" : "store-newer" };
     }
-    connection.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
     const mode = connection.get("PRAGMA journal_mode = WAL")?.["journal_mode"];
     if (mode !== "wal") throw new Error(`journal_mode is ${String(mode)}, not wal`);
     connection.exec("PRAGMA foreign_keys = ON");

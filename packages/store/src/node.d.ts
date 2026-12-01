@@ -16,7 +16,8 @@ declare module "node:sqlite" {
   }
 
   export class DatabaseSync {
-    constructor(path: string);
+    /** `timeout` is the busy timeout in milliseconds, a whole number up to 2147483647; both pinned Nodes accept it. */
+    constructor(path: string, options?: { timeout?: number });
     exec(sql: string): void;
     prepare(sql: string): StatementSync;
     close(): void;
@@ -80,6 +81,24 @@ declare module "node:child_process" {
     args: readonly string[],
     options: { env: Record<string, string | undefined>; encoding: "utf8" },
   ): { status: number | null; stdout: string; stderr: string; error?: Error };
+
+  interface ChildStream {
+    setEncoding(encoding: "utf8"): void;
+    on(event: "data", listener: (chunk: string) => void): void;
+  }
+
+  export interface ChildProcess {
+    readonly stdout: ChildStream;
+    readonly stderr: ChildStream;
+    on(event: "close", listener: (code: number | null) => void): void;
+    on(event: "error", listener: (error: Error) => void): void;
+  }
+
+  export function spawn(
+    command: string,
+    args: readonly string[],
+    options: { env: Record<string, string | undefined>; stdio: ["ignore", "pipe", "pipe"] },
+  ): ChildProcess;
 }
 
 /** The members of `process` the tests read. */

@@ -16,9 +16,14 @@ export interface Connection {
   close(): void;
 }
 
-/** Opens a connection with SQLite's defaults: no busy timeout, `recursive_triggers` off. */
-export function openConnection(file: string): Connection {
-  const database = new DatabaseSync(file);
+export interface ConnectionOptions {
+  /** The busy timeout in milliseconds, set as the connection opens, so it covers the first statement too. */
+  timeout?: number;
+}
+
+/** Opens a connection. Without options, SQLite's defaults: no busy timeout, `recursive_triggers` off. */
+export function openConnection(file: string, options: ConnectionOptions = {}): Connection {
+  const database = new DatabaseSync(file, options);
   const statements = new Map<string, StatementSync>();
   const prepared = (sql: string): StatementSync => {
     let statement = statements.get(sql);
