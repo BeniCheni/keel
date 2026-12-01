@@ -88,6 +88,8 @@ declare var process: {
   readonly execPath: string;
   env: Record<string, string | undefined>;
   umask(mask?: number): number;
+  /** Absent on win32. */
+  getuid?(): number;
 };
 
 /**

@@ -31,7 +31,13 @@ export interface OpenOptions {
   afterBegin?: () => void;
 }
 
-export type OpenError = "store-in-repository" | "store-file-unsafe" | "store-file-mode" | "store-newer";
+export type OpenError =
+  | "store-in-repository"
+  | "store-file-unsafe"
+  | "store-file-mode"
+  | "store-file-orphan"
+  | "store-newer"
+  | "store-version-invalid";
 
 export type OpenResult = { kind: "open"; store: Store } | { kind: "error"; code: OpenError };
 
@@ -243,8 +249,13 @@ function createSchema(connection: Connection): void {
 /**
  * Opens the store at `file`. In order, and each before anything is created: the
  * repository check, lexically and on the real path; the link check on the database,
- * `-wal` and `-shm` files; on darwin and linux, the mode check, then the folder and an
- * empty database file at 0o700 and 0o600; then the pragmas and the schema version.
+ * `-wal` and `-shm` files; on darwin and linux, the mode check; then `store-file-orphan`
+ * when the database file is missing and a `-wal` or `-shm` file is present. Only then
+ * the folder and an empty database file at 0o700 and 0o600, then the pragmas and the
+ * schema version: `store-newer` above 1, `store-version-invalid` below 0, each after
+ * the connection is closed. A failure of the operating system outside these refusals,
+ * such as a parent path that is a regular file or a folder that cannot be searched,
+ * is thrown as the system error, with its code (`EEXIST`, `EACCES` and the like).
  */
 export function openStore(file: string, options: OpenOptions = {}): OpenResult {
   const busyTimeoutMs = options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
@@ -267,6 +278,8 @@ export function openStore(file: string, options: OpenOptions = {}): OpenResult {
       if (stat !== null && (stat.mode & GROUP_OR_OTHER) !== 0) return { kind: "error", code: "store-file-mode" };
     }
   }
+  // A side file without its database may hold closes that a new database would discard.
+  if (stats[0] === null && (stats[1] !== null || stats[2] !== null)) return { kind: "error", code: "store-file-orphan" };
   createDirectories(dir, posix);
   if (stats[0] === null) createEmptyFile(path, posix);
 
@@ -281,7 +294,7 @@ export function openStore(file: string, options: OpenOptions = {}): OpenResult {
     if (version === 0) createSchema(connection);
     else if (version !== 1) {
       connection.close();
-      return { kind: "error", code: "store-newer" };
+      return { kind: "error", code: version < 0 ? "store-version-invalid" : "store-newer" };
     }
   } catch (error) {
     connection.close();

@@ -105,15 +105,78 @@ test("the store runs in WAL mode with recursive_triggers, foreign keys and the b
   expect(rows(openIn(scratch(), { busyTimeoutMs: 50 }), "PRAGMA busy_timeout")).toEqual([{ timeout: 50 }]);
 });
 
-test("a store at user_version 2 is store-newer, and is left as it was", () => {
+test("a store at user_version 2 is store-newer and one below 0 is store-version-invalid, each closed and left as it was", () => {
+  for (const [version, code] of [
+    [2, "store-newer"],
+    [2147483647, "store-newer"],
+    [-1, "store-version-invalid"],
+    [-2147483648, "store-version-invalid"],
+  ] as const) {
+    const label = `user_version ${version}`;
+    const directory = scratch();
+    closeStore(openIn(directory));
+    const raw = openConnection(join(directory, DB));
+    raw.exec(`PRAGMA user_version = ${version}`);
+    expect(raw.get("PRAGMA user_version"), label).toEqual({ user_version: version });
+    raw.close();
+    const before = snapshot(directory);
+    expect(readdirSync(directory), label).toEqual([DB]);
+    expect(openStore(join(directory, DB)), label).toEqual({ kind: "error", code });
+    // An open connection keeps -wal and -shm beside the database; only the last close removes them.
+    expect(snapshot(directory), label).toEqual(before);
+  }
+});
+
+test("store-file-orphan for a 0o600 -wal, a 0o600 -shm, or both, with no database file; nothing is created and neither changes", () => {
+  for (const names of [[WAL], [SHM], [WAL, SHM]]) {
+    const label = names.join(" and ");
+    const directory = walCopy(names);
+    if (names.includes(WAL)) expect(holds(join(directory, WAL), WAL_CLOSE), label).toBe(true);
+    const before = snapshot(directory);
+    if (POSIX) expect(before.map((entry) => entry.split(" ")[1]), label).toEqual(names.map(() => "600"));
+    expect(refused(join(directory, DB)), label).toEqual({ kind: "error", code: "store-file-orphan" });
+    expect(snapshot(directory), label).toEqual(before);
+    expect(readdirSync(directory).sort(), label).toEqual([...names].sort());
+  }
+});
+
+/** The system code of what `run` throws. */
+function thrownCode(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return typeof error === "object" && error !== null && "code" in error ? error.code : `no code: ${String(error)}`;
+  }
+  return "nothing thrown";
+}
+
+test("a parent path that is a regular file throws EEXIST, and nothing is created", () => {
   const directory = scratch();
-  closeStore(openIn(directory));
-  const raw = openConnection(join(directory, DB));
-  raw.exec("PRAGMA user_version = 2");
-  raw.close();
+  writeFileSync(join(directory, "parent"), "synthetic parent, not a folder\n", { mode: 0o600 });
   const before = snapshot(directory);
-  expect(openStore(join(directory, DB))).toEqual({ kind: "error", code: "store-newer" });
-  expect(snapshot(directory)).toEqual(before);
+  for (const file of [join(directory, "parent", DB), join(directory, "parent", "sub", DB)]) {
+    expect(thrownCode(() => openStore(file)), file).toBe("EEXIST");
+    expect(snapshot(directory), file).toEqual(before);
+  }
+});
+
+const ROOT = process.getuid?.() === 0;
+
+test.runIf(POSIX && !ROOT)("a parent folder at mode 0o000 throws EACCES, and nothing is created", () => {
+  const directory = scratch();
+  const locked = join(directory, "locked");
+  mkdirSync(locked);
+  chmodSync(locked, 0o000);
+  try {
+    const before = snapshot(directory);
+    for (const file of [join(locked, DB), join(locked, "sub", DB)]) {
+      expect(thrownCode(() => openStore(file)), file).toBe("EACCES");
+      expect(snapshot(directory), file).toEqual(before);
+    }
+  } finally {
+    chmodSync(locked, 0o700);
+  }
+  expect(readdirSync(locked)).toEqual([]);
 });
 
 test("store-in-repository for a path under a directory holding .git, and nothing is created", () => {
