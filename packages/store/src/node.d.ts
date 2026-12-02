@@ -34,7 +34,6 @@ declare module "node:fs" {
     size: number;
     isFile(): boolean;
     isDirectory(): boolean;
-    isSymbolicLink(): boolean;
   }
 
   export function readFileSync(path: string | URL): Uint8Array;

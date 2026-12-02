@@ -333,6 +333,6 @@ test("a store is never opened inside a repository, through a linked directory, o
     if (result.kind === "open") closeStore(result.store);
     expect(result, kind).toEqual({ kind: "error", code: "store-file-unsafe" });
     expect(readdirSync(directory), kind).toEqual(["keel.sqlite"]);
-    if (kind === "symbolic") expect(snapshot(join(repository, "sub")), kind).toEqual(targets);
+    expect(snapshot(join(repository, "sub")), kind).toEqual(targets);
   }
 });

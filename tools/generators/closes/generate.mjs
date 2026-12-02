@@ -6,7 +6,9 @@ import { nyseRulesCalendar, scheduleDateFlags } from "../../../packages/core/src
  * The closes generator (S04). It owns fixtures/synthetic/closes. Every file starts
  * with the tripwire's synthetic marker line; what follows it is the payload a test
  * hands to importCloses. Every value is computed here from the seed or from S04's
- * frozen tables, with integer arithmetic only, so a regeneration is byte-identical.
+ * frozen tables, so a regeneration is byte-identical. Prices are BigInt cents; each
+ * draw divides a 32-bit integer by 2^32 and scales it to a whole range of at most
+ * 900000 values, which a double holds exactly.
  */
 export const name = "closes";
 export const version = 1;
