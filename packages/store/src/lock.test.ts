@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { chmodSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { type Connection, isBusy, openConnection } from "./sqlite.ts";
-import { closeStore, importCloses } from "./store.ts";
+import { closeStore, importCloses, openStore } from "./store.ts";
 import { bytes, counts, NOW, openIn, scratch } from "./test-support/store.test.ts";
 
 const INPUT = { ticker: "ALFA", fileName: "lock.csv", bytes: bytes("Date,Close\n2026-03-02,100\n2026-03-03,101\n"), now: NOW };
@@ -147,6 +147,73 @@ test("a lock held past the busy timeout is thrown as SQLite's busy error once th
   }
   expect(result.outcome).toBe("errcode 5");
   expect(result.waited).toBeGreaterThanOrEqual(150);
+});
+
+/**
+ * A writer in a child Node whose one-page cache spills a big transaction into the database
+ * file, the original pages going to the `-journal` first. It prints `ready` and waits to be
+ * killed, so the `-journal` is left hot.
+ */
+const CRASHING_WRITER = [
+  'const { DatabaseSync } = await import("node:sqlite");',
+  "const db = new DatabaseSync(process.argv[1]);",
+  'db.exec("PRAGMA cache_size = 1");',
+  'db.exec("BEGIN IMMEDIATE");',
+  'db.exec("CREATE TABLE synthetic_spill (b BLOB NOT NULL)");',
+  'const insert = db.prepare("INSERT INTO synthetic_spill (b) VALUES (zeroblob(1000))");',
+  "for (let i = 0; i < 200; i += 1) insert.run();",
+  'process.stdout.write("ready\\n");',
+  "setInterval(() => {}, 60_000);",
+].join("\n");
+
+/** Runs CRASHING_WRITER on `file` and kills it once it is ready. */
+function crashMidWrite(file: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", CRASHING_WRITER, file], {
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      err += chunk;
+    });
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+      if (out.startsWith("ready\n")) child.kill("SIGKILL");
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (out.startsWith("ready\n")) resolve();
+      else reject(new Error(`child exit ${String(code)}: ${out}${err}`));
+    });
+  });
+}
+
+test("a DELETE-mode store left with a hot rollback journal by a crashed writer makes openStore throw errcode 776 on two calls in a row, and the database and -journal keep their bytes", { timeout: 30_000 }, async () => {
+  const file = deleteModeStore();
+  await crashMidWrite(file);
+  const journal = `${file}-journal`;
+  expect(readdirSync(dirname(file)).sort()).toEqual([DB, `${DB}-journal`]);
+  const database = readFileSync(file);
+  const pending = readFileSync(journal);
+  expect(pending.length).toBeGreaterThan(0);
+  for (const attempt of ["first", "second"]) {
+    let thrown: unknown;
+    try {
+      const result = openStore(file);
+      if (result.kind === "open") closeStore(result.store);
+    } catch (error) {
+      thrown = error;
+    }
+    // SQLITE_READONLY_ROLLBACK: the read-only version read cannot roll the journal back.
+    expect((thrown as { errcode?: unknown } | undefined)?.errcode, attempt).toBe(776);
+    expect(readdirSync(dirname(file)).sort(), attempt).toEqual([DB, `${DB}-journal`]);
+    expect(readFileSync(file), attempt).toEqual(database);
+    expect(readFileSync(journal), attempt).toEqual(pending);
+  }
 });
 
 test("a second writer that cannot take the lock within the timeout gets store-busy and stores nothing", () => {

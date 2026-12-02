@@ -281,6 +281,11 @@ function createSchema(connection: Connection): void {
  * with the busy timeout, so the timeout covers every statement openStore runs, the version
  * reads included. A lock held past it is thrown as SQLite's busy error (errcode 5), as
  * before, with no code of its own.
+ * A DELETE-mode database beside a hot rollback journal, which a writer that crashed in the
+ * middle of a transaction leaves, makes the read-only version read throw SQLite's errcode
+ * 776 (`SQLITE_READONLY_ROLLBACK`). The database and its `-journal` keep their bytes, so
+ * the next call throws it again. A store openStore creates is in WAL mode, so this needs
+ * a DELETE-mode file and an earlier crash.
  * A failure of the operating system outside these refusals, such as a parent path that
  * is a regular file or a folder that cannot be searched, is thrown as the system error,
  * with its code (`EEXIST`, `EACCES` and the like).

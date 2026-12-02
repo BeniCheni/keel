@@ -96,6 +96,7 @@ declare module "node:child_process" {
     readonly stderr: ChildStream;
     on(event: "close", listener: (code: number | null) => void): void;
     on(event: "error", listener: (error: Error) => void): void;
+    kill(signal: "SIGKILL"): boolean;
   }
 
   export function spawn(
