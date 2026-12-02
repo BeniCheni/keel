@@ -10,7 +10,7 @@ import { expect, test } from "vitest";
  * its character, so an escaped name is compared by what it spells. A `/` after the `)`
  * that closes the condition of `if`, `while`, `for` or `with` starts a regular expression.
  * A `/` divides after TypeScript's non-null `!` or a postfix `++` or `--` that follows an
- * operand, and after a word that comes before an expression when it is a property or
+ * operand (`++` and `--` are read only from two adjacent characters), and after a word that comes before an expression when it is a property or
  * private name (`a.of`, `this.#in`); after a prefix `!`, `++` or `--` it starts one.
  *
  * In every file, a load whose specifier the checker cannot read as plain text fails:
@@ -138,9 +138,8 @@ function regexAllowed(list: readonly Token[]): boolean {
     // TypeScript's non-null `!` after an operand ends it; a prefix `!`, after an operator, an
     // opening bracket, a word in BEFORE_REGEX or nothing, comes before an expression.
     if (previous.text === "!") return !endsOperand(list[last - 1]);
-    // So do a postfix `++` and `--`, read as two tokens.
-    const before = list[last - 1];
-    if ((previous.text === "+" || previous.text === "-") && before?.kind === "punct" && before.text === previous.text) return !endsOperand(list[last - 2]);
+    // So do a postfix `++` and `--`, each lexed from two adjacent characters.
+    if (previous.text === "++" || previous.text === "--") return !endsOperand(list[last - 1]);
     return previous.condition === true || ![")", "]", "}"].includes(previous.text);
   }
   return false;
@@ -202,6 +201,10 @@ function lex(source: string, start: number, untilBrace: boolean, out: Token[]): 
       while (end < source.length && /[0-9A-Za-z_.]/.test(source[end] ?? "")) end += 1;
       out.push({ kind: "number", text: source.slice(index, end) });
       index = end;
+    } else if ((char === "+" || char === "-") && next === char) {
+      // `++` and `--` only from adjacent characters: a spaced `+ +` is two operators.
+      out.push({ kind: "punct", text: `${char}${char}` });
+      index += 2;
     } else {
       if (char === "{") depth += 1;
       if (char === "}") {
@@ -539,6 +542,20 @@ test("controls: after a non-null !, a postfix ++ or --, or a property spelled li
   }
   for (const text of ["const x = a.of / b / c;", "const x = a! / b / c;", "const x = i++ / b / c;"]) {
     expect(violations("csv.ts", text), text).toEqual([]);
+    expect(tokens(text).filter((token) => token.kind === "regex"), text).toEqual([]);
+  }
+});
+
+test("controls: ++ and -- are read only from adjacent characters, so after a spaced + + or - - a / starts a regular expression", () => {
+  // Codex's form (F19), planted at the end of csv.ts.
+  const planted = `${read("csv.ts")}\nexport const reviewValue = 1 + +/Date/.source.length;\n`;
+  expect(violations("csv.ts", planted)).toEqual([]);
+  for (const text of ["const n = 1 + +/Date/.source.length;", "const n = 1 - -/Date/.source.length;", "const n = a + +/Math/.source.length;"]) {
+    expect(violations("csv.ts", text), text).toEqual([]);
+    expect(tokens(text).filter((token) => token.kind === "regex").length, text).toBe(1);
+  }
+  // Adjacent, they are still a postfix ++ or -- after an operand.
+  for (const text of ["const x = i++ / b / c;", "const x = i-- / b / c;"]) {
     expect(tokens(text).filter((token) => token.kind === "regex"), text).toEqual([]);
   }
 });
