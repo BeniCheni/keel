@@ -7,11 +7,35 @@ import { expect, test } from "vitest";
  * string, template and regular-expression literals are never mistaken for code; the
  * expressions inside a template's `${…}` are code and are read as such. A name is read
  * as the language reads it: Unicode letters, and each `\uXXXX` or `\u{…}` escape read as
- * its character, so an escaped name is compared by what it spells. A `/` after the `)`
- * that closes the condition of `if`, `while`, `for` or `with` starts a regular expression.
- * A `/` divides after TypeScript's non-null `!` or a postfix `++` or `--` that follows an
- * operand (`++` and `--` are read only from two adjacent characters), and after a word that comes before an expression when it is a property or
- * private name (`a.of`, `this.#in`); after a prefix `!`, `++` or `--` it starts one.
+ * its character, so an escaped name is compared by what it spells. `++` and `--` are read
+ * only from two adjacent characters.
+ *
+ * A `/` is settled one way only where the token before it settles it. It starts a regular
+ * expression at the start of the file; after punctuation or an operator, such as `(`, `[`,
+ * `{`, `,`, `;`, `:`, `?`, `=`, `=>` or `+`, other than those named below; after the `)`
+ * that closes the condition of `if`, `while`, `for` or `with`; after a reserved word
+ * that comes before an expression (KEYWORDS) when no `.` or `#` makes it a property; and
+ * after a prefix `!`, `++` or `--`. It divides after a regular expression, and after a
+ * number, a string or template, a `]` or any other `)` on the same line. Every other `/`
+ * is read both ways (ruling 14): after any other name, `of`, `yield`, `await`, `void` and
+ * properties included; after a `}`; after a `>` other than the one in `=>`, since it may
+ * close type arguments; after a `!`, `++` or `--` that follows what may end an operand;
+ * and after a number, a string or template, a `]` or a `)` on an earlier line, since a
+ * TypeScript type may end there and the next statement start with a regular expression.
+ *
+ * A reading is the source lexed with one choice at each `/` read both ways. Every reading
+ * is lexed and checked, so a forbidden name or load found under any reading fails, named
+ * with the choices that reading made. A reading that cannot be lexed (an unterminated
+ * regular expression, say) is dropped, and a file none of whose readings can be lexed
+ * fails. Readings that reach the same place with the same recent tokens and the same open
+ * brackets read the rest of the file alike, so they merge; more than MAX_READINGS at
+ * once fail the file, so the work stays within a fixed multiple of one lexing.
+ *
+ * Reading both ways can reject what a parser would allow: a regular expression after a
+ * block's `}`, after a name such as `of`, or after a type that ends the line before,
+ * whose text, read as code, holds a forbidden name or load; and a file whose readings
+ * do not meet often enough, such as ten divisions nested in brackets, which passes the
+ * cap.
  *
  * In every file, a load whose specifier the checker cannot read as plain text fails:
  * one computed at run time, a template, or a string holding any backslash escape.
@@ -25,7 +49,7 @@ import { expect, test } from "vitest";
 
 type Kind = "name" | "string" | "template" | "regex" | "number" | "punct";
 
-interface Token {
+interface Lexeme {
   kind: Kind;
   /** For a name, the name it spells, with its escapes read. */
   text: string;
@@ -33,11 +57,61 @@ interface Token {
   condition?: boolean;
 }
 
-interface Load {
-  /** The specifier as written, or `<computed>` when the argument is not one string literal. */
-  specifier: string;
-  /** The index of the specifier's token; -1 when computed. */
-  at: number;
+interface Token extends Lexeme {
+  /** The token may end an operand, so a `!`, `++` or `--` after it may be a postfix one and a `/` may divide. */
+  operand: boolean;
+}
+
+/** A token of a reading, linked to the one before it, so readings share what they read before they part. */
+interface Cell {
+  token: Token;
+  previous: Cell | null;
+  /** How many forks had been made when the token was read. */
+  forks: number;
+}
+
+/** The file, or a template's `${…}`, with the brackets open in it. */
+interface Frame {
+  /** The `{` open in this frame. */
+  depth: number;
+  /** One entry per open `(`: whether it opens a condition. */
+  conditions: boolean[];
+  /** The frame is a template's `${…}`, which its `}` at depth 0 closes. */
+  template: boolean;
+}
+
+/** The choice a reading made at a `/` read both ways. */
+interface Choice {
+  fork: number;
+  regex: boolean;
+  /** As `the / at 3:14 as a division`. */
+  text: string;
+}
+
+/** One reading of the source: where it is, what it has read, and what it has found. */
+interface Reading {
+  index: number;
+  frames: Frame[];
+  last: Cell | null;
+  size: number;
+  /** A line terminator since the last token. */
+  newline: boolean;
+  /** How the `/` at `index` reads, once a fork has chosen. */
+  slash: "regex" | "division" | null;
+  choices: Choice[];
+  found: Set<string>;
+  loads: Set<string>;
+}
+
+export interface Scan {
+  /** What AC10 forbids, each with the choices of the reading that found it, if it made any. */
+  found: string[];
+  /** Every module a reading loads, as written; `<computed>` when not one string literal. */
+  loads: string[];
+  /** How many times a `/` was read both ways. */
+  forks: number;
+  /** The most readings at once. */
+  peak: number;
 }
 
 const SOURCE = new URL("./", import.meta.url);
@@ -49,13 +123,24 @@ const FORBIDDEN = new Set(["process", "Date", "Math", "fetch", "require", "globa
 const LOADERS = new Set(["require", "createRequire", "getBuiltinModule", "eval", "Function", "constructor", "process", "globalThis"]);
 /** Modules that load or run code named at run time. */
 const RUNS_CODE = new Set(["module", "vm", "worker_threads", "child_process", "process"].flatMap((name) => [name, `node:${name}`]));
-/** After these words a `/` starts a regular expression, not a division. */
-const BEFORE_REGEX = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+/**
+ * Reserved words that come before an expression and never end an operand: after one that no
+ * `.` or `#` makes a property, a `/` starts a regular expression and a `!`, `++` or `--` is
+ * a prefix one. `of`, `yield` and `await` may be bindings and `void` may end a type, so a
+ * `/` after them is read both ways, as after any other name.
+ */
+const KEYWORDS = new Set(["return", "typeof", "instanceof", "in", "new", "delete", "throw", "case", "do", "else"]);
 const SIMPLE_ESCAPES: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "0": "\0" };
 /** The words whose condition in `(…)` a statement follows, so a `/` after its `)` starts a regular expression. */
 const CONDITION_HEADS = new Set(["if", "while", "for", "with"]);
 /** An escape in a name: `\uXXXX` or `\u{…}`. */
 const NAME_ESCAPE = /\\u(?:\{([0-9A-Fa-f]+)\}|([0-9A-Fa-f]{4}))/y;
+/** Line terminators: each ends a `//` comment, and one between a token and a `/` lets a statement start there. */
+const LINE = /[\n\r\u2028\u2029]/;
+/** The most readings kept at once. */
+const MAX_READINGS = 32;
+/** The tokens a reading's next steps depend on: three to settle a `/` or a condition, six to check a load. */
+const WINDOW = 6;
 
 function isNameStart(char: string): boolean {
   return /^[\p{ID_Start}_$]$/u.test(char);
@@ -101,155 +186,373 @@ function readName(source: string, start: number): { text: string; end: number } 
   return { text, end: index };
 }
 
-/** Whether a `(` after `list` opens the condition of `if`, `while`, `for` (`for await` too) or `with`. */
-function opensCondition(list: readonly Token[]): boolean {
-  const last = list.length - 1;
-  const forAwait = list[last]?.kind === "name" && list[last]?.text === "await" && list[last - 1]?.kind === "name" && list[last - 1]?.text === "for";
-  const head = list[forAwait ? last - 1 : last];
-  const before = list[forAwait ? last - 2 : last - 1];
-  // A property or private name spelled like the word (`a.if(…)`, `this.#for(…)`) heads no condition.
-  const property = before?.kind === "punct" && (before.text === "." || before.text === "#");
-  return head?.kind === "name" && CONDITION_HEADS.has(head.text) && !property;
+function isPunct(token: Lexeme | undefined, text: string): boolean {
+  return token?.kind === "punct" && token.text === text;
 }
 
-/**
- * Whether `token` ends an operand: a name other than a word in BEFORE_REGEX, a number, a
- * string or template, a `]`, or a `)` that closes no condition.
- */
-function endsOperand(token: Token | undefined): boolean {
-  if (token === undefined) return false;
-  if (token.kind === "name") return !BEFORE_REGEX.has(token.text);
-  if (token.kind === "number" || token.kind === "string" || token.kind === "template") return true;
-  return token.kind === "punct" && (token.text === "]" || (token.text === ")" && token.condition !== true));
+/** Whether `token` is a word in KEYWORDS that no `.` or `#` before it makes a property. */
+function isKeyword(token: Lexeme | undefined, before: Lexeme | undefined): boolean {
+  return token?.kind === "name" && KEYWORDS.has(token.text) && !isPunct(before, ".") && !isPunct(before, "#");
 }
 
-/** Whether a `/` after the tokens in `list` starts a regular expression, not a division. */
-function regexAllowed(list: readonly Token[]): boolean {
-  const last = list.length - 1;
-  const previous = list[last];
-  if (previous === undefined) return true;
-  if (previous.kind === "name") {
-    // A word in BEFORE_REGEX used as a property or private name (`a.of`, `a?.of`, `this.#of`) ends an operand.
-    const before = list[last - 1];
-    const property = before?.kind === "punct" && (before.text === "." || before.text === "#");
-    return BEFORE_REGEX.has(previous.text) && !property;
-  }
-  if (previous.kind === "punct") {
-    // TypeScript's non-null `!` after an operand ends it; a prefix `!`, after an operator, an
-    // opening bracket, a word in BEFORE_REGEX or nothing, comes before an expression.
-    if (previous.text === "!") return !endsOperand(list[last - 1]);
-    // So do a postfix `++` and `--`, each lexed from two adjacent characters.
-    if (previous.text === "++" || previous.text === "--") return !endsOperand(list[last - 1]);
-    return previous.condition === true || ![")", "]", "}"].includes(previous.text);
-  }
+/** Whether `token`, read after `previous`, may end an operand. */
+function endsOperand(token: Lexeme, previous: Token | undefined): boolean {
+  if (token.kind === "name") return !isKeyword(token, previous);
+  if (token.kind !== "punct") return true;
+  if (token.text === "]" || token.text === "}") return true;
+  if (token.text === ")") return token.condition !== true;
+  // After what may end an operand, a `!`, `++` or `--` may be a postfix one (TypeScript's non-null `!`).
+  if (token.text === "!" || token.text === "++" || token.text === "--") return previous?.operand === true;
+  // A `>` may close type arguments, as in `x as Readonly<number>`; the one in `=>` does not.
+  if (token.text === ">") return !isPunct(previous, "=");
   return false;
 }
 
-/** Tokens of `source` from `start`; with `untilBrace`, stops at the `}` that closes a template's `${`. */
-function lex(source: string, start: number, untilBrace: boolean, out: Token[]): number {
-  let index = start;
-  let depth = 0;
-  /** One entry per open `(`: whether it opens a condition. */
-  const conditions: boolean[] = [];
-  while (index < source.length) {
+/** The last `count` cells of `reading`, oldest first; undefined before its first token. */
+function recent(reading: Reading, count: number): (Cell | undefined)[] {
+  const out: (Cell | undefined)[] = [];
+  for (let at = 0; at < count; at += 1) out.push(undefined);
+  let cell = reading.last;
+  for (let at = count - 1; at >= 0 && cell !== null; at -= 1) {
+    out[at] = cell;
+    cell = cell.previous;
+  }
+  return out;
+}
+
+/** Whether a `(` read next opens the condition of `if`, `while`, `for` (`for await` too) or `with`. */
+function opensCondition(reading: Reading): boolean {
+  const [third, second, last] = recent(reading, 3).map((cell) => cell?.token);
+  const forAwait = last?.kind === "name" && last.text === "await" && second?.kind === "name" && second.text === "for";
+  const head = forAwait ? second : last;
+  const before = forAwait ? third : second;
+  // A property or private name spelled like the word (`a.if(…)`, `this.#for(…)`) heads no condition.
+  return head?.kind === "name" && CONDITION_HEADS.has(head.text) && !isPunct(before, ".") && !isPunct(before, "#");
+}
+
+/** How a `/` read next reads: settled as a regular expression or a division, or both. */
+function slashWay(reading: Reading): "regex" | "division" | "both" {
+  const previous = reading.last?.token;
+  if (previous === undefined) return "regex";
+  if (previous.kind === "regex") return "division";
+  if (previous.kind === "name") return isKeyword(previous, reading.last?.previous?.token) ? "regex" : "both";
+  // On the same line a number, string, template, `]` or `)` ends an operand; on the line before, it may end a type.
+  const afterOperand = reading.newline ? "both" : "division";
+  if (previous.kind !== "punct") return afterOperand;
+  switch (previous.text) {
+    case ")":
+      return previous.condition === true ? "regex" : afterOperand;
+    case "]":
+      return afterOperand;
+    case "}":
+      return "both";
+    case "!":
+    case "++":
+    case "--":
+    case ">":
+      return previous.operand ? "both" : "regex";
+    default:
+      return "regex";
+  }
+}
+
+/** Reads `source` as AC10's checker reads `file`: every reading, and what each finds. */
+export function scan(file: string, source: string): Scan {
+  const own = file === "sqlite.ts";
+  const pure = PURE.includes(file);
+  const pureLoads = PURE.filter((name) => name !== file).map((name) => `./${name}`);
+  const lineStarts = [0];
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "\n" || char === "\u2028" || char === "\u2029" || (char === "\r" && source[index + 1] !== "\n")) lineStarts.push(index + 1);
+  }
+  let forks = 0;
+  let peak = 1;
+
+  /** `line:column` of `index`, each from 1. */
+  function where(index: number): string {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if ((lineStarts[middle] ?? 0) <= index) low = middle;
+      else high = middle - 1;
+    }
+    return `${low + 1}:${index - (lineStarts[low] ?? 0) + 1}`;
+  }
+
+  /** The choices `reading` had made when it read `cell`, as a finding names them. */
+  function label(reading: Reading, cell: Cell): string {
+    const made = reading.choices.filter((choice) => choice.fork < cell.forks);
+    return made.length === 0 ? "" : ` (reading ${made.map((choice) => choice.text).join(", ")})`;
+  }
+
+  function addLoad(reading: Reading, specifier: string, suffix: string): void {
+    reading.loads.add(specifier);
+    if (specifier === COMPUTED || specifier.includes("\\")) reading.found.add(`loads ${specifier}, which is not plain text${suffix}`);
+    else if (!own && (specifier === SQLITE || RUNS_CODE.has(specifier))) reading.found.add(`loads ${specifier}${suffix}`);
+    if (pure && !pureLoads.includes(specifier)) reading.found.add(`a pure file loads ${specifier}${suffix}`);
+  }
+
+  /** Checks the token at `at` in `window`, six cells oldest first, which holds the two before it and the three after. */
+  function check(reading: Reading, window: readonly (Cell | undefined)[], at: number): void {
+    const cell = window[at];
+    if (cell === undefined) return;
+    const [twoBack, back, token, next, second, third] = [at - 2, at - 1, at, at + 1, at + 2, at + 3].map((i) => window[i]?.token);
+    if (token === undefined) return;
+    const suffix = label(reading, cell);
+    if (token.kind === "name") {
+      if ((token.text === "from" || token.text === "import") && next?.kind === "string") addLoad(reading, next.text, suffix);
+      else if ((token.text === "import" || token.text === "require") && isPunct(next, "(")) {
+        // Only a lone string literal is a known specifier; anything else is reported as computed.
+        const lone = second !== undefined && second.kind === "string" && (isPunct(third, ")") || isPunct(third, ","));
+        addLoad(reading, lone && second !== undefined ? second.text : COMPUTED, suffix);
+      }
+      if ((!own && LOADERS.has(token.text)) || (pure && FORBIDDEN.has(token.text))) reading.found.add(`uses ${token.text}${suffix}`);
+    } else if (!own && (token.kind === "string" || token.kind === "template")) {
+      const specifier =
+        token.kind === "string" &&
+        ((back?.kind === "name" && (back.text === "from" || back.text === "import")) ||
+          (twoBack?.kind === "name" && (twoBack.text === "import" || twoBack.text === "require") && isPunct(back, "(") && (isPunct(next, ")") || isPunct(next, ","))));
+      const text = decoded(token.text);
+      if (!specifier && (text.includes(SQLITE) || LOADERS.has(text))) reading.found.add(`names ${text}${suffix}`);
+    }
+  }
+
+  function push(reading: Reading, lexeme: Lexeme): void {
+    const token: Token = { ...lexeme, operand: endsOperand(lexeme, reading.last?.token) };
+    reading.last = { token, previous: reading.last, forks };
+    reading.size += 1;
+    reading.newline = false;
+    // A token is checked once the three after it are read.
+    if (reading.size >= 4) check(reading, recent(reading, WINDOW), 2);
+  }
+
+  /** Checks the last three tokens of a reading at its end. */
+  function finish(reading: Reading): void {
+    const window = recent(reading, WINDOW);
+    for (let at = Math.max(3, WINDOW - reading.size); at < WINDOW; at += 1) check(reading, window, at);
+  }
+
+  function skip(reading: Reading): void {
+    while (reading.index < source.length) {
+      const char = source[reading.index] ?? "";
+      const next = source[reading.index + 1] ?? "";
+      if (/\s/.test(char)) {
+        if (LINE.test(char)) reading.newline = true;
+        reading.index += 1;
+      } else if (char === "/" && next === "/") {
+        while (reading.index < source.length && !LINE.test(source[reading.index] ?? "")) reading.index += 1;
+      } else if (char === "/" && next === "*") {
+        const end = source.indexOf("*/", reading.index + 2);
+        if (end === -1) throw new Error(`unterminated comment at ${where(reading.index)}`);
+        if (LINE.test(source.slice(reading.index, end))) reading.newline = true;
+        reading.index = end + 2;
+      } else {
+        return;
+      }
+    }
+  }
+
+  /** Template text from `start`, just after a backtick or a `${…}`'s `}`, to the closing backtick or the next `${`. */
+  function templateText(reading: Reading, start: number): void {
+    let index = start;
+    let chunk = "";
+    while (index < source.length) {
+      const char = source[index] ?? "";
+      if (char === "\\") {
+        chunk += source.slice(index, index + 2);
+        index += 2;
+      } else if (char === "`") {
+        push(reading, { kind: "template", text: chunk });
+        reading.index = index + 1;
+        return;
+      } else if (char === "$" && source[index + 1] === "{") {
+        // The expression is code, read in a frame of its own as if in brackets.
+        push(reading, { kind: "template", text: chunk });
+        push(reading, { kind: "punct", text: "(" });
+        reading.frames.push({ depth: 0, conditions: [], template: true });
+        reading.index = index + 2;
+        return;
+      } else {
+        chunk += char;
+        index += 1;
+      }
+    }
+    throw new Error(`unterminated template at ${where(start - 1)}`);
+  }
+
+  function regex(reading: Reading): void {
+    const start = reading.index;
+    let end = start + 1;
+    let inClass = false;
+    while (end < source.length) {
+      const at = source[end] ?? "";
+      if (LINE.test(at)) throw new Error(`unterminated regular expression at ${where(start)}`);
+      if (at === "\\") {
+        if (LINE.test(source[end + 1] ?? "")) throw new Error(`unterminated regular expression at ${where(start)}`);
+        end += 2;
+        continue;
+      }
+      if (at === "[") inClass = true;
+      else if (at === "]") inClass = false;
+      else if (at === "/" && !inClass) break;
+      end += 1;
+    }
+    if (end >= source.length) throw new Error(`unterminated regular expression at ${where(start)}`);
+    end += 1;
+    while (end < source.length && /[a-z]/.test(source[end] ?? "")) end += 1;
+    push(reading, { kind: "regex", text: source.slice(start, end) });
+    reading.index = end;
+  }
+
+  function copy(reading: Reading): Reading {
+    return {
+      ...reading,
+      frames: reading.frames.map((frame) => ({ ...frame, conditions: [...frame.conditions] })),
+      choices: [...reading.choices],
+      found: new Set(reading.found),
+      loads: new Set(reading.loads),
+    };
+  }
+
+  /** Reads one token of `reading`. Returns the readings that go on (two at a `/` read both ways), or null at its end. */
+  function step(reading: Reading): Reading[] | null {
+    skip(reading);
+    const frame = reading.frames[reading.frames.length - 1];
+    if (frame === undefined) throw new Error("no frame");
+    if (reading.index >= source.length) {
+      if (frame.template) throw new Error("unterminated template expression at the end");
+      return null;
+    }
+    const index = reading.index;
     const char = source[index] ?? "";
     const next = source[index + 1] ?? "";
-    if (/\s/.test(char)) {
-      index += 1;
-    } else if (char === "/" && next === "/") {
-      while (index < source.length && source[index] !== "\n") index += 1;
-    } else if (char === "/" && next === "*") {
-      const end = source.indexOf("*/", index + 2);
-      if (end === -1) throw new Error("unterminated comment");
-      index = end + 2;
-    } else if (char === '"' || char === "'") {
+    if (char === '"' || char === "'") {
       let end = index + 1;
       while (end < source.length && source[end] !== char) {
         // An escape takes the character after it, a line break included (a line continuation).
         if (source[end] === "\\") end += source[end + 1] === "\r" && source[end + 2] === "\n" ? 3 : 2;
-        else if (source[end] === "\n") throw new Error("unterminated string");
+        else if (source[end] === "\n" || source[end] === "\r") throw new Error(`unterminated string at ${where(index)}`);
         else end += 1;
       }
-      if (end >= source.length) throw new Error("unterminated string");
-      out.push({ kind: "string", text: source.slice(index + 1, end) });
-      index = end + 1;
+      if (end >= source.length) throw new Error(`unterminated string at ${where(index)}`);
+      push(reading, { kind: "string", text: source.slice(index + 1, end) });
+      reading.index = end + 1;
     } else if (char === "`") {
-      index = template(source, index + 1, out);
-    } else if (char === "/" && regexAllowed(out)) {
-      let end = index + 1;
-      let inClass = false;
-      while (end < source.length) {
-        const at = source[end];
-        if (at === "\\") end += 1;
-        else if (at === "[") inClass = true;
-        else if (at === "]") inClass = false;
-        else if (at === "/" && !inClass) break;
-        else if (at === "\n") throw new Error("unterminated regular expression");
-        end += 1;
+      templateText(reading, index + 1);
+    } else if (char === "/") {
+      const way = reading.slash ?? slashWay(reading);
+      reading.slash = null;
+      if (way === "both") {
+        const other = copy(reading);
+        const at = where(index);
+        reading.choices = [...reading.choices, { fork: forks, regex: false, text: `the / at ${at} as a division` }];
+        reading.slash = "division";
+        other.choices = [...other.choices, { fork: forks, regex: true, text: `the / at ${at} as a regular expression` }];
+        other.slash = "regex";
+        forks += 1;
+        return [reading, other];
       }
-      if (end >= source.length) throw new Error("unterminated regular expression");
-      end += 1;
-      while (end < source.length && /[a-z]/.test(source[end] ?? "")) end += 1;
-      out.push({ kind: "regex", text: source.slice(index, end) });
-      index = end;
+      if (way === "regex") {
+        regex(reading);
+      } else {
+        push(reading, { kind: "punct", text: "/" });
+        reading.index = index + 1;
+      }
     } else if (isNameStart(charAt(source, index)) || nameEscape(source, index) !== null) {
       const name = readName(source, index);
-      out.push({ kind: "name", text: name.text });
-      index = name.end;
+      push(reading, { kind: "name", text: name.text });
+      reading.index = name.end;
     } else if (/[0-9]/.test(char)) {
       let end = index + 1;
       while (end < source.length && /[0-9A-Za-z_.]/.test(source[end] ?? "")) end += 1;
-      out.push({ kind: "number", text: source.slice(index, end) });
-      index = end;
+      push(reading, { kind: "number", text: source.slice(index, end) });
+      reading.index = end;
     } else if ((char === "+" || char === "-") && next === char) {
       // `++` and `--` only from adjacent characters: a spaced `+ +` is two operators.
-      out.push({ kind: "punct", text: `${char}${char}` });
-      index += 2;
+      push(reading, { kind: "punct", text: `${char}${char}` });
+      reading.index = index + 2;
+    } else if (char === "}" && frame.template && frame.depth === 0) {
+      // The `}` that closes a template's `${…}`: the text after it is the template's again.
+      reading.frames.pop();
+      push(reading, { kind: "punct", text: ")" });
+      templateText(reading, index + 1);
     } else {
-      if (char === "{") depth += 1;
-      if (char === "}") {
-        if (untilBrace && depth === 0) return index + 1;
-        depth -= 1;
+      if (char === "{") frame.depth += 1;
+      if (char === "}") frame.depth -= 1;
+      if (char === "(") frame.conditions.push(opensCondition(reading));
+      if (char === ")") push(reading, { kind: "punct", text: char, condition: frame.conditions.pop() === true });
+      else push(reading, { kind: "punct", text: char });
+      reading.index = index + 1;
+    }
+    return [reading];
+  }
+
+  /** What the rest of a reading depends on: readings with the same key read the rest of the file alike. */
+  function key(reading: Reading): string {
+    return JSON.stringify([reading.index, reading.slash, reading.newline, reading.frames, recent(reading, WINDOW).map((cell) => cell?.token ?? null)]);
+  }
+
+  /** Drops from each live reading the choices no other reading contradicts any more, since those forks are settled. */
+  function settle(live: readonly Reading[], done: readonly Reading[]): void {
+    const ways = new Map<number, Set<boolean>>();
+    for (const reading of [...live, ...done]) {
+      for (const choice of reading.choices) {
+        const seen = ways.get(choice.fork) ?? new Set<boolean>();
+        seen.add(choice.regex);
+        ways.set(choice.fork, seen);
       }
-      if (char === "(") conditions.push(opensCondition(out));
-      if (char === ")") out.push({ kind: "punct", text: char, condition: conditions.pop() === true });
-      else out.push({ kind: "punct", text: char });
-      index += 1;
     }
+    for (const reading of live) reading.choices = reading.choices.filter((choice) => (ways.get(choice.fork)?.size ?? 0) > 1);
   }
-  if (untilBrace) throw new Error("unterminated template expression");
-  return index;
-}
 
-/** A template literal from just after its opening backtick; returns the index after its closing one. */
-function template(source: string, start: number, out: Token[]): number {
-  let index = start;
-  let chunk = "";
-  while (index < source.length) {
-    const char = source[index];
-    if (char === "\\") {
-      chunk += source.slice(index, index + 2);
-      index += 2;
-    } else if (char === "`") {
-      out.push({ kind: "template", text: chunk });
-      return index + 1;
-    } else if (char === "$" && source[index + 1] === "{") {
-      out.push({ kind: "template", text: chunk });
-      chunk = "";
-      index = lex(source, index + 2, true, out);
-      out.push({ kind: "punct", text: ")" });
-    } else {
-      chunk += char;
-      index += 1;
+  const live: Reading[] = [
+    { index: 0, frames: [{ depth: 0, conditions: [], template: false }], last: null, size: 0, newline: false, slash: null, choices: [], found: new Set(), loads: new Set() },
+  ];
+  const done: Reading[] = [];
+  let firstError = "";
+  while (live.length > 0) {
+    // Step the reading furthest behind, so readings meet where they can merge.
+    let at = 0;
+    for (let i = 1; i < live.length; i += 1) if ((live[i]?.index ?? 0) < (live[at]?.index ?? 0)) at = i;
+    const [reading] = live.splice(at, 1);
+    if (reading === undefined) break;
+    let next: Reading[] | null;
+    try {
+      next = step(reading);
+    } catch (error) {
+      if (firstError === "") firstError = error instanceof Error ? error.message : String(error);
+      settle(live, done);
+      continue;
     }
+    if (next === null) {
+      finish(reading);
+      done.push(reading);
+      continue;
+    }
+    for (const stepped of next) {
+      const mine = key(stepped);
+      const twin = live.find((other) => other.index === stepped.index && key(other) === mine);
+      if (twin === undefined) {
+        live.push(stepped);
+      } else {
+        for (const text of stepped.found) twin.found.add(text);
+        for (const load of stepped.loads) twin.loads.add(load);
+        twin.choices = twin.choices.filter((choice) => stepped.choices.some((other) => other.fork === choice.fork && other.regex === choice.regex));
+      }
+    }
+    peak = Math.max(peak, live.length);
+    if (live.length > MAX_READINGS) return { found: [`more than ${MAX_READINGS} readings at ${where(reading.index)}`], loads: [], forks, peak };
   }
-  throw new Error("unterminated template");
-}
-
-export function tokens(source: string): Token[] {
-  const out: Token[] = [];
-  lex(source, 0, false, out);
-  return out;
+  if (done.length === 0) return { found: [`no reading of the file can be lexed: ${firstError}`], loads: [], forks, peak };
+  const found = new Set<string>();
+  const loads = new Set<string>();
+  for (const reading of done) {
+    for (const text of reading.found) found.add(text);
+    for (const load of reading.loads) loads.add(load);
+  }
+  return { found: [...found].sort(), loads: [...loads].sort(), forks, peak };
 }
 
 /** A string's or template's text with its escapes read, as the language reads them. */
@@ -265,51 +568,9 @@ export function decoded(raw: string): string {
   );
 }
 
-/** Every load in the tokens, by import, export … from, import( or require(. */
-function loadSites(list: readonly Token[]): Load[] {
-  const found: Load[] = [];
-  list.forEach((token, index) => {
-    const next = list[index + 1];
-    if (token.kind !== "name") return;
-    if ((token.text === "from" || token.text === "import") && next?.kind === "string") found.push({ specifier: next.text, at: index + 1 });
-    else if ((token.text === "import" || token.text === "require") && next?.kind === "punct" && next.text === "(") {
-      // Only a lone string literal is a known specifier; anything else is reported as computed.
-      const argument = list[index + 2];
-      const after = list[index + 3];
-      const lone = argument?.kind === "string" && after?.kind === "punct" && (after.text === ")" || after.text === ",");
-      found.push(lone ? { specifier: argument.text, at: index + 2 } : { specifier: COMPUTED, at: -1 });
-    }
-  });
-  return found;
-}
-
-/** Every module the tokens load, as written; `<computed>` when not a literal. */
-export function loads(list: readonly Token[]): string[] {
-  return loadSites(list).map((load) => load.specifier);
-}
-
-/** What AC10 forbids in `file`. */
+/** What AC10 forbids in `file`, under any reading. */
 export function violations(file: string, source: string): string[] {
-  const list = tokens(source);
-  const sites = loadSites(list);
-  const own = file === "sqlite.ts";
-  const pure = PURE.includes(file);
-  const pureLoads = PURE.filter((name) => name !== file).map((name) => `./${name}`);
-  const found: string[] = [];
-  for (const { specifier } of sites) {
-    if (specifier === COMPUTED || specifier.includes("\\")) found.push(`loads ${specifier}, which is not plain text`);
-    else if (!own && (specifier === SQLITE || RUNS_CODE.has(specifier))) found.push(`loads ${specifier}`);
-    if (pure && !pureLoads.includes(specifier)) found.push(`a pure file loads ${specifier}`);
-  }
-  const specifiers = new Set(sites.map((site) => site.at));
-  list.forEach((token, index) => {
-    if (token.kind === "name" && ((!own && LOADERS.has(token.text)) || (pure && FORBIDDEN.has(token.text)))) found.push(`uses ${token.text}`);
-    if (!own && (token.kind === "string" || token.kind === "template") && !specifiers.has(index)) {
-      const text = decoded(token.text);
-      if (text.includes(SQLITE) || LOADERS.has(text)) found.push(`names ${text}`);
-    }
-  });
-  return found;
+  return scan(file, source).found;
 }
 
 function sourceFiles(directory: URL, prefix = ""): string[] {
@@ -344,8 +605,8 @@ test("the checker reads every source file that is neither a test nor a declarati
 
 test("only sqlite.ts loads node:sqlite, every specifier reads as plain text, and the pure files load only each other and use no forbidden identifier", () => {
   for (const file of sourceFiles(SOURCE)) expect(violations(file, read(file)), file).toEqual([]);
-  expect(loads(tokens(read("sqlite.ts")))).toContain("node:sqlite");
-  expect(loads(tokens(read("store.ts")))).toContain("./sqlite.ts");
+  expect(scan("sqlite.ts", read("sqlite.ts")).loads).toContain("node:sqlite");
+  expect(scan("store.ts", read("store.ts")).loads).toContain("./sqlite.ts");
 });
 
 test("controls: names in strings, comments and regular expressions pass", () => {
@@ -491,7 +752,7 @@ test("controls: a name is read as the language reads it, its escapes and Unicode
   }
 });
 
-test("controls: after the ) of an if, while, for or with condition a / starts a regular expression; after any other ) it divides", () => {
+test("controls: after the ) of an if, while, for or with condition a / starts a regular expression; after any other ) on the same line it divides", () => {
   for (const text of [
     'if (false) /Date/.test("synthetic");',
     'while (false) /Date/.test("synthetic");',
@@ -514,16 +775,36 @@ test("controls: after the ) of an if, while, for or with condition a / starts a 
   }
 });
 
-test("controls: after a non-null !, a postfix ++ or --, or a property spelled like a word before an expression a / divides; after a prefix ! it starts a regular expression", () => {
-  // Pass 2.5's three forms (F13), each planted at the end of the file it was found in.
-  for (const [file, text, found] of [
+/** Whether `found` holds `what` under a reading that made a choice, so the finding names the reading. */
+function underReading(found: readonly string[], what: string): boolean {
+  return found.some((text) => text.startsWith(`${what} (reading the / at `));
+}
+
+test("planted: a / the tokens cannot settle is read both ways, and a name or load hidden under either reading fails, named with that reading", () => {
+  for (const [file, text, what] of [
+    // Codex's two forms (F13, Pass 2's fifth re-read).
+    ["csv.ts", "const of = 4;\nexport const reviewValue = of / Math.max(1, 2) / 2;\n", "uses Math"],
+    ["csv.ts", "export const reviewValue = ({ of: 4 }).of! / Math.max(1, 2) / 2;\n", "uses Math"],
+    // Pass 2.5's three forms.
     ["split.ts", "export const mutant = [1][0]! / Math.max(1, 2); // synthetic\n", "uses Math"],
     ["csv.ts", "let mutantCount = 0;\nexport const mutant = mutantCount++ / Date.now() / 2;\n", "uses Date"],
     ["store.ts", 'export async function mutant(n: number | undefined): Promise<number> {\n  return n! / Object.keys(await import("node:sqlite")).length; // synthetic\n}\n', "loads node:sqlite"],
+    // A binding named `of` before a / in split.ts and store.ts.
+    ["split.ts", "const of = 2;\nexport const mutant = of / Math.max(1, 2) / 2;\n", "uses Math"],
+    ["store.ts", 'const of = 2;\nexport async function mutant(): Promise<number> {\n  return of / Object.keys(await import("node:sqlite")).length / 2;\n}\n', "loads node:sqlite"],
+    // A > that closes type arguments.
+    ["csv.ts", "export const mutant = 2 as Readonly<number> / Math.max(1, 2) / 2;\n", "uses Math"],
+    // Where the regular expression is what TypeScript reads: after the word of, after a block's },
+    // and after a type that ends the line before; read as a division, /* would open a comment.
+    ["csv.ts", 'for (const c of /[/*]/.exec("") ?? []) void c; Math.max(1, 2); /[*/]/.test("");\n', "uses Math"],
+    ["csv.ts", 'const mutantS: string = "";\nif (mutantS) {} /[/*]/.test(mutantS); Math.max(1, 2); /[*/]/.test(mutantS);\n', "uses Math"],
+    ["csv.ts", 'type MutantT = (number)\n/[/*]/.test(""); Math.max(1, 2); /[*/]/.test("");\n', "uses Math"],
   ] as const) {
-    expect(violations(file, `${read(file)}\n${text}`), `${file}: ${text}`).toContain(found);
+    const found = violations(file, `${read(file)}\n${text}`);
+    expect(underReading(found, what), `${file}: ${text} found ${JSON.stringify(found)}`).toBe(true);
   }
-  for (const [text, found] of [
+  // Round 6's property and decrement forms.
+  for (const [text, what] of [
     ["const x = count-- / Date.now() / 2;", "uses Date"],
     ["const x = f(a)! / Date.now() / 2;", "uses Date"],
     ["const x = `t`! / Math.random() / 2;", "uses Math"],
@@ -532,30 +813,62 @@ test("controls: after a non-null !, a postfix ++ or --, or a property spelled li
     ["const x = this.#of / Date.now() / 2;", "uses Date"],
     ["const x = a.return / Math.random() / 2;", "uses Math"],
   ] as const) {
-    expect(violations("csv.ts", text), text).toContain(found);
-  }
-  // The mirrors: after a prefix ! a regular expression is still read as one, and a property
-  // spelled like such a word is still followed by a division.
-  for (const text of ["if (!/Date/.test(s)) x();", "const y = !/Math/.test(s);", "return !/Date/.test(s);", "const z = !!/Date/.test(s);", "if (a) !/Date/.test(s);"]) {
-    expect(violations("csv.ts", text), text).toEqual([]);
-    expect(tokens(text).filter((token) => token.kind === "regex").length, text).toBe(1);
-  }
-  for (const text of ["const x = a.of / b / c;", "const x = a! / b / c;", "const x = i++ / b / c;"]) {
-    expect(violations("csv.ts", text), text).toEqual([]);
-    expect(tokens(text).filter((token) => token.kind === "regex"), text).toEqual([]);
+    const found = violations("csv.ts", text);
+    expect(underReading(found, what), `${text} found ${JSON.stringify(found)}`).toBe(true);
   }
 });
 
-test("controls: ++ and -- are read only from adjacent characters, so after a spaced + + or - - a / starts a regular expression", () => {
-  // Codex's form (F19), planted at the end of csv.ts.
-  const planted = `${read("csv.ts")}\nexport const reviewValue = 1 + +/Date/.source.length;\n`;
-  expect(violations("csv.ts", planted)).toEqual([]);
-  for (const text of ["const n = 1 + +/Date/.source.length;", "const n = 1 - -/Date/.source.length;", "const n = a + +/Math/.source.length;"]) {
-    expect(violations("csv.ts", text), text).toEqual([]);
-    expect(tokens(text).filter((token) => token.kind === "regex").length, text).toBe(1);
+test("controls: a / the token before it settles reads one way, and a / read both ways with no forbidden name under either reading passes", () => {
+  // Codex's F19 form, planted at the end of csv.ts.
+  expect(scan("csv.ts", `${read("csv.ts")}\nexport const reviewValue = 1 + +/Date/.source.length;\n`).found).toEqual([]);
+  // A regular expression holding Date after =, (, return and a spaced + + or - -, and after
+  // a prefix ! (round 6's forms): each settled, with no fork.
+  for (const text of [
+    "const r = /Date/;",
+    "f(/Date/);",
+    "return /Date/.test(s);",
+    "const n = 1 + +/Date/.source.length;",
+    "const n = 1 - -/Date/.source.length;",
+    "const n = a + +/Math/.source.length;",
+    "if (!/Date/.test(s)) x();",
+    "const y = !/Math/.test(s);",
+    "return !/Date/.test(s);",
+    "const z = !!/Date/.test(s);",
+    "if (a) !/Date/.test(s);",
+  ]) {
+    expect(scan("csv.ts", text), text).toMatchObject({ found: [], forks: 0 });
   }
-  // Adjacent, they are still a postfix ++ or -- after an operand.
-  for (const text of ["const x = i++ / b / c;", "const x = i-- / b / c;"]) {
-    expect(tokens(text).filter((token) => token.kind === "regex"), text).toEqual([]);
+  // Read both ways, with nothing forbidden under either reading.
+  for (const text of ["const x = a / b / c;", "const x = a.of / b / c;", "const x = a! / b / c;", "const x = i++ / b / c;", "const x = i-- / b / c;"]) {
+    const result = scan("csv.ts", text);
+    expect(result.found, text).toEqual([]);
+    expect(result.forks, text).toBeGreaterThan(0);
   }
+});
+
+test("controls: a reading that cannot be lexed is dropped, and a file with no reading that can be lexed fails", () => {
+  // As a regular expression, each / runs to the end of its line, so only the division is left.
+  expect(scan("csv.ts", "const x = a / b;\nconst y = c / Date;\n")).toMatchObject({ found: ["uses Date"], forks: 2 });
+  for (const text of ['const s = "open;', "const t = `open ${a};", "const r = a / [/;"]) {
+    expect(violations("csv.ts", text), text).toEqual([expect.stringMatching(/^no reading of the file can be lexed: unterminated /)]);
+  }
+});
+
+test("controls: readings that meet merge, so they stay few, and more than 32 at once fail the file", () => {
+  const lines = "const x = a / b / c / d;\nconst y = e.of / f, z = g! / h;\n".repeat(400);
+  const result = scan("csv.ts", lines);
+  expect(result.found).toEqual([]);
+  // Six forks for each pair of lines, and never more than five readings at once.
+  expect(result.forks).toBe(2400);
+  expect(result.peak).toBeLessThanOrEqual(5);
+  // Each regular-expression reading skips one more ( than the division beside it, so none meet.
+  const nested = `const x = ${"a / (".repeat(40)}1${")".repeat(40)} / 2 / 3;\n`;
+  expect(violations("csv.ts", nested)).toEqual([expect.stringMatching(/^more than 32 readings at /)]);
+});
+
+test("controls: a reading that merges into another keeps what it found", () => {
+  // The division reading finds Math, then meets the regular-expression reading a few tokens on and merges into it.
+  const result = scan("csv.ts", "const of = 4;\nconst x = of / Math.max(1, 2) / 2;\nconst y = [1, 2, 3, 4, 5, 6];\n");
+  expect(result.found).toEqual(["uses Math (reading the / at 2:14 as a division)"]);
+  expect(result.forks).toBe(1);
 });
