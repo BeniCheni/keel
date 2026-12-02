@@ -267,9 +267,13 @@ function createSchema(connection: Connection): void {
  * `store-version-invalid` below 0 return before a read-write connection opens. Otherwise,
  * with the reader still open, the read-write connection opens and re-reads the version as
  * its first statement, and refuses the same way; it closes before the reader, so its close
- * is never the last and never checkpoints a pending `-wal`. Either way a refused database
- * and its `-wal` keep their bytes; SQLite may leave a `-shm` beside it, and an empty `-wal`
- * where there was none (ruling 7). Then the reader closes, and the pragmas and, at version
+ * is never the last and never checkpoints a pending `-wal`. On that refusal the reader
+ * reads the version once more before the writer closes: a reader that read the file in
+ * DELETE mode holds no lock after its read, so if another program switched the file to
+ * WAL since, only that second read joins the reader to the WAL and keeps the writer's
+ * close from being the last. If the second read throws, the writer still closes first.
+ * Either way a refused database and its `-wal` keep their bytes; SQLite may leave a
+ * `-shm` beside it, and an empty `-wal` where there was none (ruling 7). Then the reader closes, and the pragmas and, at version
  * 0, schema 1 follow on the version the read-write connection read. openStore promises
  * only that version, on the connection it returns: a change another program makes after
  * that re-read is the same as one made after open, and out of scope (ruling 9).
@@ -329,7 +333,14 @@ export function openStore(file: string, options: OpenOptions = {}): OpenResult {
     }
     const changed = versionRefusal(version);
     if (changed !== null) {
-      connection.close();
+      // The reader holds a WAL only if it read the file in WAL mode. If another program
+      // switched the file from DELETE to WAL after the reader's read, the writer's close would
+      // be the last and checkpoint; reading again joins the reader to the current WAL first.
+      try {
+        userVersion(reader);
+      } finally {
+        connection.close();
+      }
       return { kind: "error", code: changed };
     }
   } finally {

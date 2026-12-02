@@ -23,6 +23,9 @@ const WAL = "keel.sqlite-wal";
 const SHM = "keel.sqlite-shm";
 /** A synthetic close that the snapshots below keep in the `-wal` file only. */
 const WAL_CLOSE = "123.456789";
+/** openStore's read-only and read-write connections at the default busy timeout, by their options. */
+const READER = '{"readOnly":true,"timeout":5000}';
+const WRITER = '{"timeout":5000}';
 
 /**
  * Every connection opened, with its options, every statement sent to one, and every close,
@@ -31,10 +34,17 @@ const WAL_CLOSE = "123.456789";
  */
 const sent = vi.hoisted((): string[] => []);
 /**
- * A peer, run once just before the next read-write connection opens, on a connection the
+ * For each entry of `sent`, the options of the connection it went to, so that a statement
+ * names its connection. A test that reads it empties it with `sent`.
+ */
+const by = vi.hoisted((): string[] => []);
+/**
+ * A peer, run once just before the next read-write connection opens, on connections the
  * recorder does not see: another program's commit between openStore's two version reads.
  */
-const between = vi.hoisted((): { peer: ((open: (file: string) => Connection) => void) | undefined } => ({ peer: undefined }));
+const between = vi.hoisted(
+  (): { peer: ((open: (file: string, options?: ConnectionOptions) => Connection) => void) | undefined } => ({ peer: undefined }),
+);
 vi.mock("./sqlite.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sqlite.ts")>();
   return {
@@ -43,29 +53,33 @@ vi.mock("./sqlite.ts", async (importOriginal) => {
       const peer = between.peer;
       if (peer !== undefined && options?.readOnly !== true) {
         between.peer = undefined;
-        peer((path) => actual.openConnection(path));
+        peer((path, peerOptions) => actual.openConnection(path, peerOptions));
       }
-      sent.push(`open ${JSON.stringify(options ?? {})}`);
+      const record = (entry: string): void => {
+        sent.push(entry);
+        by.push(JSON.stringify(options ?? {}));
+      };
+      record(`open ${JSON.stringify(options ?? {})}`);
       const connection = actual.openConnection(file, options);
       return {
         exec: (sql) => {
-          sent.push(sql);
+          record(sql);
           connection.exec(sql);
         },
         all: (sql, ...params) => {
-          sent.push(sql);
+          record(sql);
           return connection.all(sql, ...params);
         },
         get: (sql, ...params) => {
-          sent.push(sql);
+          record(sql);
           return connection.get(sql, ...params);
         },
         run: (sql, ...params) => {
-          sent.push(sql);
+          record(sql);
           return connection.run(sql, ...params);
         },
         close: () => {
-          sent.push(`close ${JSON.stringify(options ?? {})}`);
+          record(`close ${JSON.stringify(options ?? {})}`);
           connection.close();
         },
       };
@@ -340,20 +354,24 @@ test("a peer that commits user_version 2 or -1 between the read-only read and th
         committed = { database: readFileSync(join(directory, DB)), wal: existsSync(wal) ? readFileSync(wal) : null };
       };
       sent.length = 0;
+      by.length = 0;
       expect(openStore(file), label).toEqual({ kind: "error", code });
       expect(committed?.wal, label).not.toBeNull();
       // The writer's close comes while the reader is still open, so it does not checkpoint.
       expect(readdirSync(directory).filter((name) => name !== SHM).sort(), label).toEqual([DB, WAL]);
       expect(readFileSync(join(directory, DB)), label).toEqual(committed?.database);
       expect(readFileSync(join(directory, WAL)), label).toEqual(committed?.wal);
+      // On the refusal the reader reads once more before the writer closes (F12).
       expect(sent, label).toEqual([
         'open {"readOnly":true,"timeout":5000}',
         "PRAGMA user_version",
         'open {"timeout":5000}',
         "PRAGMA user_version",
+        "PRAGMA user_version",
         'close {"timeout":5000}',
         'close {"readOnly":true,"timeout":5000}',
       ]);
+      expect(by, label).toEqual([READER, READER, WRITER, WRITER, READER, WRITER, READER]);
       const check = openConnection(file, { readOnly: true });
       try {
         expect(check.get("PRAGMA user_version"), label).toEqual({ user_version: version });
@@ -361,6 +379,72 @@ test("a peer that commits user_version 2 or -1 between the read-only read and th
       } finally {
         check.close();
       }
+    }
+  }
+});
+
+test("a peer that switches a DELETE-mode store to WAL and commits user_version 2 or -1 before the read-write open is refused, the reader reading again before the writer closes: database and -wal keep their bytes", () => {
+  for (const [version, code] of [
+    [2, "store-newer"],
+    [-1, "store-version-invalid"],
+  ] as const) {
+    const label = `user_version ${version}`;
+    const directory = closedStore();
+    const file = join(directory, DB);
+    const raw = openConnection(file);
+    try {
+      expect(raw.get("PRAGMA journal_mode = DELETE"), label).toEqual({ journal_mode: "delete" });
+      expect(raw.get("PRAGMA user_version"), label).toEqual({ user_version: 1 });
+    } finally {
+      raw.close();
+    }
+    expect(readdirSync(directory), label).toEqual([DB]);
+    let committed: { database: Uint8Array; wal: Uint8Array | null } | undefined;
+    between.peer = (open) => {
+      const peer = open(file);
+      let behind: Connection | undefined;
+      try {
+        expect(peer.get("PRAGMA journal_mode = WAL"), label).toEqual({ journal_mode: "wal" });
+        peer.exec("PRAGMA wal_autocheckpoint = 0");
+        peer.exec(`PRAGMA user_version = ${version}`);
+        // A read-only connection that has read holds the WAL, so the peer's close is not the
+        // last, and its own close never checkpoints.
+        behind = open(file, { readOnly: true });
+        expect(behind.get("PRAGMA user_version"), label).toEqual({ user_version: version });
+      } finally {
+        peer.close();
+        behind?.close();
+      }
+      // The bytes after the peer's connections close, so any change after this is openStore's.
+      const wal = join(directory, WAL);
+      committed = { database: readFileSync(join(directory, DB)), wal: existsSync(wal) ? readFileSync(wal) : null };
+    };
+    sent.length = 0;
+    by.length = 0;
+    expect(openStore(file), label).toEqual({ kind: "error", code });
+    expect(between.peer, label).toBeUndefined();
+    expect(committed?.wal?.length ?? 0, label).toBeGreaterThan(0);
+    // The reader read the file in DELETE mode and holds no WAL until it reads again; without
+    // that read, the writer's close is the last and checkpoints the -wal into the database.
+    expect(readdirSync(directory).filter((name) => name !== SHM).sort(), label).toEqual([DB, WAL]);
+    expect(readFileSync(join(directory, DB)), label).toEqual(committed?.database);
+    expect(readFileSync(join(directory, WAL)), label).toEqual(committed?.wal);
+    expect(sent, label).toEqual([
+      'open {"readOnly":true,"timeout":5000}',
+      "PRAGMA user_version",
+      'open {"timeout":5000}',
+      "PRAGMA user_version",
+      "PRAGMA user_version",
+      'close {"timeout":5000}',
+      'close {"readOnly":true,"timeout":5000}',
+    ]);
+    expect(by, label).toEqual([READER, READER, WRITER, WRITER, READER, WRITER, READER]);
+    const check = openConnection(file, { readOnly: true });
+    try {
+      expect(check.get("PRAGMA journal_mode"), label).toEqual({ journal_mode: "wal" });
+      expect(check.get("PRAGMA user_version"), label).toEqual({ user_version: version });
+    } finally {
+      check.close();
     }
   }
 });
