@@ -1,6 +1,6 @@
 # Pass 1.5 brief: PR #71
 
-*Records copy, 2026-12-01: pushed in #71's records PR from the PM's receipts folder. Two lines are corrected. Ruling 10 no longer names the receipts folder's path. Ruling 9's section said the ideas row would land in this records PR, but a records PR touches only `docs/reviews/**` and `docs/README.md` (`AGENTS.md`, Records PRs). "The merge" is new.*
+*Records copy, 2026-12-01: pushed in #71's records PR from the PM's receipts folder. Three lines are corrected. Ruling 10 no longer names the receipts folder's path. Ruling 9's section said the ideas row would land in this records PR, but a records PR touches only `docs/reviews/**` and `docs/README.md` (`AGENTS.md`, Records PRs). The sealed appendix said Pass 1 found "Ruling" already matching its heading; Pass 1 found the label "ruling" differing in case like the other 20, as #72's records cold read pointed out. "The merge" is new.*
 
 Written by the PM on 2026-12-01 (America/New_York) after reading the Pass 1 comment
 (https://github.com/BeniCheni/keel/pull/71#issuecomment-7320991216, Codex, GPT-6.2 Astra Extra High, at
@@ -90,8 +90,9 @@ reproduces or disproves each one independently and adds its own read.
 
 - **Pass 1 F1 to F9** as posted, each with its command. The PM accepted all nine.
 - **The build prompt's label count.** It said 14 labels in 19 links. Pass 1 killed that count as
-  unreproducible and found 21 links in 16 labels, with "Ruling" already matching its heading. The PM's count
-  was wrong. It matched a lower-case word in body text and missed a label that wraps across lines.
+  unreproducible and found 21 links in 16 labels, all 21 differing in case from their headings, the label
+  "ruling" against the heading "Ruling" among them. The PM's count was wrong. It matched a lower-case word
+  in body text and missed a label that wraps across lines.
 - **The round count.** The round-1 batch is the first of two. `a189973` and `da2452f` came before Pass 1, so
   they are no round.
 
