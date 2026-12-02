@@ -80,3 +80,10 @@ Beni merged the PR at 19:20:06 EST on 2026-11-30 as squash `3e2c52c`, from revie
 reviewed head's (`git diff --quiet 90b8164 3e2c52c` exits 0). Final count: F1 to F10 and F12
 fixed (F1 and F2 graded High by Codex and Medium by ruling 9, so 10 Medium and 1 Low), F11 killed
 by ruling 10; one round of rework of the two allowed.
+
+#69's records PR, #70, merged at 19:44:42 EST on 2026-11-30 as squash `69bf6a0`, from reviewed head `e7edde2`
+(`gh pr view 70 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`). Its records cold read
+([7296365479](https://github.com/BeniCheni/keel/pull/70#issuecomment-7296365479), Codex) found one Medium, a
+count of ten that should have been nine, which `e7edde2` fixed. Its re-read
+([7296583586](https://github.com/BeniCheni/keel/pull/70#issuecomment-7296583586)) found nothing new. This merge
+line rides in #71's records PR.
