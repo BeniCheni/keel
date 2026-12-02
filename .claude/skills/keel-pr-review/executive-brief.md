@@ -10,12 +10,34 @@ Every number below comes from a command run in this session. A number taken from
 
 3 to 5 bullets, in the README's voice: what keel can now do, and what it still declines to claim.
 
+## The change, drawn
+
+<The smallest picture that shows the change: a call tree, a file-tree diff, Mermaid or pseudocode.>
+
+## Merge danger
+
+- Door: <one-way, hard to undo once merged | two-way, undone by a revert>, and why. keel's one-way doors are schemas, golden fixtures and tags. A disclosure of personal data is one-way as well, since a revert cannot recall copies already distributed (`AGENTS.md`, hard rule 1), and any privacy issue already escalates.
+- Blast radius: <what a wrong merge would break, and for whom>
+
 ## What the passes found
 
+The findings keep the PR comment's two groups (`pr-comment.md`, Findings), the spec group first, neither ranked against the other. Each line still starts with its pass. A finding goes in the group its evidence supports, whichever pass gives it, a new finding of Pass 2.5 included. The Pass M result stays in its row under "Verification as re-run"; a disagreement that run finds is a finding, and is grouped the same way. Write "none" under a group with no findings.
+
+### Against the spec
+
+- Pass 1: <one line per finding, with its kind>
+- Pass 2: <one line per disposition, plus the Pass 2 seat's own findings>
+- Pass 2.5: <one line per finding re-checked, plus the Pass 2.5 seat's own findings>
+
+### Against the standards
+
 - Pass 1: <one line per finding>
-- Pass 2: <one line per disposition, plus the Pass 2 seat's own findings and the Pass M result>
-- Pass 2.5 corroboration: <one line per finding re-checked>
-- Contested: <each point, with both positions and the evidence for each>
+- Pass 2: <one line per disposition, plus the Pass 2 seat's own findings>
+- Pass 2.5: <one line per finding re-checked, plus the Pass 2.5 seat's own findings>
+
+### Contested
+
+<Each point from either group, with both positions and the evidence for each. Or "nothing".>
 
 ## Verification as re-run
 

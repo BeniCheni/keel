@@ -2,7 +2,7 @@
 
 Verdict: <mergeable | mergeable after fixes | not mergeable>. An open High makes the verdict "not mergeable". A High in tracked files closes with a fix commit and a test that fails without it; a High outside tracked files closes with a recorded remediation check plus Beni's confirmation.
 
-- Head SHA reviewed: `<sha>`; post-fix SHA: `<sha or none>`; date: <YYYY-MM-DD, America/New_York>
+- Head SHA reviewed: `<sha>`; date: <YYYY-MM-DD, America/New_York>
 - Seat: <Claude Code | Codex>, model <name and effort>, fallback used: <no | yes, why>
 - Fresh clone: <yes>; `KEEL_DATA_DIR` pointed at an empty temp directory: <yes>
 - Baseline: <tests run / passed / failed> on Node <floor> and <current>; `pnpm verify` <green | red>
@@ -13,9 +13,19 @@ Keep the prose short: one or two lines per finding plus the as-run list. Long ev
 
 ## Findings
 
-| # | Severity | Finding (one sentence, file:line) | How verified (command, SHA or number) | Fix (commit SHA, or "not fixed: why") |
+Two groups, the spec group first. Neither group is ranked against the other: severity stays per finding. One numbered sequence runs through both groups of the comment, and it is the seat record's numbering; the seat record records no group. A later pass keeps the number of each finding it carries, and numbers its own findings from the next unused number, across both groups. Where a Pass 1.5 brief is written, it keeps Pass 1's numbers. "The spec" means the requirement lines a seat can quote: the PR's slice spec in `docs/specs/` and its build prompt, or the build prompt alone on a PR without a slice spec, and Beni's rulings on the PR. A seat quotes such a line from its source: the slice spec itself, a tracked record, or a PM brief (Pass 0 or Pass 1.5) that quotes it word for word. The PM's own summary of scope is not a spec line. On a spec PR the draft under review is not a spec line either, so the PR counts as one without a slice spec; where it amends an approved spec, the approved text still in force is a spec line. A finding that rests on a line of the spec goes under "Against the spec": it names its kind (missing or partial, scope creep, or built wrong) and quotes that line; for scope creep, that is the scope line or non-goal the change goes beyond. Every other finding goes under "Against the standards", which are `AGENTS.md` and the skill's checks; on a PR with no line of the spec to quote, as on a records PR, that is every finding. Write "none" under a group with no findings.
+
+### Against the spec
+
+| # | Severity | Kind (missing or partial / scope creep / built wrong) | Finding (one sentence, file:line) | Spec line (quoted, with its source) | How verified (command, SHA or number) | Smallest change |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | High / Medium / Low | | | | | |
+
+### Against the standards
+
+| # | Severity | Finding (one sentence, file:line) | How verified (command, SHA or number) | Smallest change |
 | --- | --- | --- | --- | --- |
-| 1 | High / Medium / Low | | | |
+| 2 | High / Medium / Low | | | |
 
 ## Pass 1 findings adjudicated (Pass 2 only)
 
@@ -66,8 +76,10 @@ Matched values are never printed.
 
 ## Retro
 
-- Caught: <one line>
-- Missed or wasted: <one line>
+Mark each lesson in these two lines *check* or *standard*. A mechanical lesson becomes a check: a test, a lint rule or a workflow step. A judgement lesson becomes a standard: written text. When in doubt, it becomes a check. The mark says what the lesson becomes when it is taken up; it does not take it up.
+
+- Caught: <one line> (*check* | *standard*)
+- Missed or wasted: <one line> (*check* | *standard*)
 
 ## Seat record
 
