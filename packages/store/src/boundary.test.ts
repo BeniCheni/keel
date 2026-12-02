@@ -9,6 +9,9 @@ import { expect, test } from "vitest";
  * as the language reads it: Unicode letters, and each `\uXXXX` or `\u{…}` escape read as
  * its character, so an escaped name is compared by what it spells. A `/` after the `)`
  * that closes the condition of `if`, `while`, `for` or `with` starts a regular expression.
+ * A `/` divides after TypeScript's non-null `!` or a postfix `++` or `--` that follows an
+ * operand, and after a word that comes before an expression when it is a property or
+ * private name (`a.of`, `this.#in`); after a prefix `!`, `++` or `--` it starts one.
  *
  * In every file, a load whose specifier the checker cannot read as plain text fails:
  * one computed at run time, a template, or a string holding any backslash escape.
@@ -109,10 +112,37 @@ function opensCondition(list: readonly Token[]): boolean {
   return head?.kind === "name" && CONDITION_HEADS.has(head.text) && !property;
 }
 
-function regexAllowed(previous: Token | undefined): boolean {
+/**
+ * Whether `token` ends an operand: a name other than a word in BEFORE_REGEX, a number, a
+ * string or template, a `]`, or a `)` that closes no condition.
+ */
+function endsOperand(token: Token | undefined): boolean {
+  if (token === undefined) return false;
+  if (token.kind === "name") return !BEFORE_REGEX.has(token.text);
+  if (token.kind === "number" || token.kind === "string" || token.kind === "template") return true;
+  return token.kind === "punct" && (token.text === "]" || (token.text === ")" && token.condition !== true));
+}
+
+/** Whether a `/` after the tokens in `list` starts a regular expression, not a division. */
+function regexAllowed(list: readonly Token[]): boolean {
+  const last = list.length - 1;
+  const previous = list[last];
   if (previous === undefined) return true;
-  if (previous.kind === "name") return BEFORE_REGEX.has(previous.text);
-  if (previous.kind === "punct") return previous.condition === true || ![")", "]", "}"].includes(previous.text);
+  if (previous.kind === "name") {
+    // A word in BEFORE_REGEX used as a property or private name (`a.of`, `a?.of`, `this.#of`) ends an operand.
+    const before = list[last - 1];
+    const property = before?.kind === "punct" && (before.text === "." || before.text === "#");
+    return BEFORE_REGEX.has(previous.text) && !property;
+  }
+  if (previous.kind === "punct") {
+    // TypeScript's non-null `!` after an operand ends it; a prefix `!`, after an operator, an
+    // opening bracket, a word in BEFORE_REGEX or nothing, comes before an expression.
+    if (previous.text === "!") return !endsOperand(list[last - 1]);
+    // So do a postfix `++` and `--`, read as two tokens.
+    const before = list[last - 1];
+    if ((previous.text === "+" || previous.text === "-") && before?.kind === "punct" && before.text === previous.text) return !endsOperand(list[last - 2]);
+    return previous.condition === true || ![")", "]", "}"].includes(previous.text);
+  }
   return false;
 }
 
@@ -146,7 +176,7 @@ function lex(source: string, start: number, untilBrace: boolean, out: Token[]): 
       index = end + 1;
     } else if (char === "`") {
       index = template(source, index + 1, out);
-    } else if (char === "/" && regexAllowed(out[out.length - 1])) {
+    } else if (char === "/" && regexAllowed(out)) {
       let end = index + 1;
       let inClass = false;
       while (end < source.length) {
@@ -478,5 +508,37 @@ test("controls: after the ) of an if, while, for or with condition a / starts a 
     "if (a) x = f(b) / Date.now() / 2;",
   ]) {
     expect(violations("csv.ts", text), text).not.toEqual([]);
+  }
+});
+
+test("controls: after a non-null !, a postfix ++ or --, or a property spelled like a word before an expression a / divides; after a prefix ! it starts a regular expression", () => {
+  // Pass 2.5's three forms (F13), each planted at the end of the file it was found in.
+  for (const [file, text, found] of [
+    ["split.ts", "export const mutant = [1][0]! / Math.max(1, 2); // synthetic\n", "uses Math"],
+    ["csv.ts", "let mutantCount = 0;\nexport const mutant = mutantCount++ / Date.now() / 2;\n", "uses Date"],
+    ["store.ts", 'export async function mutant(n: number | undefined): Promise<number> {\n  return n! / Object.keys(await import("node:sqlite")).length; // synthetic\n}\n', "loads node:sqlite"],
+  ] as const) {
+    expect(violations(file, `${read(file)}\n${text}`), `${file}: ${text}`).toContain(found);
+  }
+  for (const [text, found] of [
+    ["const x = count-- / Date.now() / 2;", "uses Date"],
+    ["const x = f(a)! / Date.now() / 2;", "uses Date"],
+    ["const x = `t`! / Math.random() / 2;", "uses Math"],
+    ["const x = a.of / Date.now() / 2;", "uses Date"],
+    ["const x = a?.in / Math.random() / 2;", "uses Math"],
+    ["const x = this.#of / Date.now() / 2;", "uses Date"],
+    ["const x = a.return / Math.random() / 2;", "uses Math"],
+  ] as const) {
+    expect(violations("csv.ts", text), text).toContain(found);
+  }
+  // The mirrors: after a prefix ! a regular expression is still read as one, and a property
+  // spelled like such a word is still followed by a division.
+  for (const text of ["if (!/Date/.test(s)) x();", "const y = !/Math/.test(s);", "return !/Date/.test(s);", "const z = !!/Date/.test(s);", "if (a) !/Date/.test(s);"]) {
+    expect(violations("csv.ts", text), text).toEqual([]);
+    expect(tokens(text).filter((token) => token.kind === "regex").length, text).toBe(1);
+  }
+  for (const text of ["const x = a.of / b / c;", "const x = a! / b / c;", "const x = i++ / b / c;"]) {
+    expect(violations("csv.ts", text), text).toEqual([]);
+    expect(tokens(text).filter((token) => token.kind === "regex"), text).toEqual([]);
   }
 });
