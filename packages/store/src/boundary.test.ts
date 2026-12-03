@@ -682,6 +682,13 @@ test("controls: a load whose specifier is not plain text fails in every file, sq
   ]) {
     for (const file of ["store.ts", "index.ts", "sqlite.ts", "csv.ts"]) expect(violations(file, text), `${file}: ${text}`).not.toEqual([]);
   }
+  // A line continuation is part of the string, so its load fails as not plain text, not as a file that cannot be lexed.
+  for (const end of ["\n", "\r\n"]) {
+    const text = `import "node:\\${end}sqlite";`;
+    for (const file of ["store.ts", "index.ts", "sqlite.ts", "csv.ts"]) {
+      expect(violations(file, text), `${file}: ${JSON.stringify(text)}`).toContain(`loads node:\\${end}sqlite, which is not plain text`);
+    }
+  }
 });
 
 test("controls: node:sqlite loaded by a second file fails in every plain form, and sqlite.ts may load it", () => {
