@@ -191,3 +191,12 @@ The final count is 18 findings, 14 Medium and 4 Low, and no High at any pass:
 - F18 (Low), from Pass 2.5, is open and goes to a later docs PR (ruling 11).
 
 Both rounds of rework were used. In shadow mode, the gate said "would escalate".
+
+#71's records PR, #72, merged at 09:58:23 EST on 2026-12-02 as squash `045b5a0`, from reviewed head `875d541`
+(`gh pr view 72 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`). Its records cold read
+([7330413910](https://github.com/BeniCheni/keel/pull/72#issuecomment-7330413910), Codex) found one Medium, the
+Pass 1.5 copy's account of what Pass 1 found about "Ruling", which `875d541` fixed. Re-read 1
+([7331006819](https://github.com/BeniCheni/keel/pull/72#issuecomment-7331006819)) found it fixed and one Medium in
+the PR body's counts, fixed in the body. Re-read 2
+([7331105289](https://github.com/BeniCheni/keel/pull/72#issuecomment-7331105289)) found nothing new. This merge
+line rides in #68's records PR.
