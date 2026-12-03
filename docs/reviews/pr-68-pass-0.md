@@ -1,6 +1,6 @@
 # Pass 0 brief: PR #68 (S04: closes import and observation store)
 
-*Records copy, 2026-12-03: pushed in #68's records PR from the PM's receipts folder. The receipts folder was deleted twice on 2026-12-02, and this file was rebuilt both times by replaying the PM's own writes from its transcripts; its SHA-256 before this note matched the value the Pass 2.5 seat recorded. In it, the folder a seat must keep out is shortened to "private sources"; it is otherwise unchanged.*
+*Records copy, 2026-12-03: pushed in #68's records PR from the PM's receipts folder. The receipts folder was deleted twice on 2026-12-02, and this file was rebuilt both times by replaying the PM's own writes from its transcripts; the rebuilt receipt's SHA-256, taken before this note was added and before the substitution below, matched the value the Pass 2.5 seat recorded (`d2bd24a0…`). This public copy, with the note removed, has a different digest because of that substitution. In it, the folder a seat must keep out is shortened to "private sources"; it is otherwise unchanged.*
 
 Written by the PM on 2026-11-30 (America/New_York), from a fresh read of the PR at `a7add54e6b6eaedfc284abfb66f4d6c1e29bb4fd`. This brief is kept at `~/code/keel-receipts/pr-68/pr-68-pass-0.md` and is not pushed. It lands in #68's records PR. When it was written, PR #68 was a draft with no comment (`gh api repos/BeniCheni/keel/issues/68 --jq .comments` printed `0`).
 
