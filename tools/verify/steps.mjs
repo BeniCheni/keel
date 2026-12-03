@@ -24,6 +24,7 @@ export const steps = [
       firstNonzero([
         run("pnpm", ["exec", "tsc", "-p", "packages/core", "--noEmit"]),
         run("pnpm", ["exec", "tsc", "-p", "packages/plugin-mln", "--noEmit"]),
+        run("pnpm", ["exec", "tsc", "-p", "packages/store", "--noEmit"]),
       ]),
   },
   {
@@ -32,6 +33,7 @@ export const steps = [
       firstNonzero([
         run("pnpm", ["--filter", "@keel/core", "test"]),
         run("pnpm", ["--filter", "@keel/plugin-mln", "test"]),
+        run("pnpm", ["--filter", "@keel/store", "test"]),
       ]),
   },
   {

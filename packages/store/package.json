@@ -1,0 +1,20 @@
+{
+  "name": "@keel/store",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --config vitest.config.mjs"
+  },
+  "dependencies": {
+    "@keel/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@keel/plugin-mln": "workspace:*",
+    "vitest": "5.0.5"
+  }
+}
