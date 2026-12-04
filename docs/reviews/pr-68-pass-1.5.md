@@ -719,3 +719,14 @@ Added by the PM on 2026-12-02 at about 20:59 EST. Beni merged #68 at 01:58:22Z (
   - #68's records PR: both briefs, the private-source path shortened, and the merge line;
   - the spec amendment for rulings 2 to 5, 7, 9 and 13, and the F4 throw;
   - the clones `~/code/keel-s04`, `keel-pr68-pass1`, `keel-pr68-pass2` and `keel-pr68-pass25`, kept until #68 merged, which Beni may now remove.
+
+#68's records PR, #73, merged at 12:28:01 EST on 2026-12-03 as squash `aa69fd2`, from reviewed head `deabad6`
+(`gh pr view 73 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`). Its records cold read
+([7383744080](https://github.com/BeniCheni/keel/pull/73#issuecomment-7383744080), Codex) found two Lows: the Pass 0
+copy's note did not say what its SHA-256 covers, and the PR body gave per-file line counts beside an aggregate command.
+`deabad6` fixed the first and the body the second. Re-read 1
+([7385100012](https://github.com/BeniCheni/keel/pull/73#issuecomment-7385100012)) found both fixed and one new Low in
+the body ("Claude wrote the commit", for two commits), fixed in the body. This merge line rides in #74's records PR.
+
+The spec amendment owed above landed as PR #74, squashed as `3848ff3` on 2026-12-04; its record is
+`docs/reviews/pr-74-pass-0.md`.
