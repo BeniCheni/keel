@@ -66,7 +66,7 @@ Added by the PM on 2026-12-04. Codex's fast-track cold read at `7e7c6d6` ([74165
 - **F6:** the Release line and the Dependencies paragraph now read as history.
 - **F7:** the body's Claims give the code grep's six lines and Codex's `awk` table count.
 
-`defa151` carries F1 to F6. It also changes two copy-rule words the PR had added ("hold", "holds") to "contain" and "contains", from the cold read's copy note. The body carries F7.
+`defa151` carries F1 to F6. It also changes "hold" to "contain", as the cold read's copy note asked ("may hold closes"), and, on the PM's own reading of the copy rule, the AC10 "holds" to "contains". The body carries F7.
 
 ## After re-read 1
 
@@ -90,7 +90,7 @@ Codex's re-read 2 at `c85faab` ([7419846696](https://github.com/BeniCheni/keel/p
 
 ## Merged
 
-Beni merged #74 at 20:51:59Z (15:51:59 EST) on 2026-12-04 as `3848ff30af651be45efc1cc7849bf4606dbb88e2`, from head `7dfcabf` (`gh pr view 74 --repo BeniCheni/keel --json mergedAt,mergeCommit,mergedBy`). The diff is `docs/specs/s04-closes-store.md` alone, 16 insertions and 12 deletions. The squash message records "fast-track", the three reads and the ruling, with `Co-authored-by` lines for Claude and Codex.
+Beni merged #74 at 20:51:59Z (15:51:59 EST) on 2026-12-04 as `3848ff30af651be45efc1cc7849bf4606dbb88e2`, from head `7dfcabf` (`gh pr view 74 --repo BeniCheni/keel --json mergedAt,mergeCommit,mergedBy,headRefOid`). The diff is `docs/specs/s04-closes-store.md` alone, 16 insertions and 12 deletions (`git diff --shortstat aa69fd2...7dfcabf`). The squash message records "fast-track", the three reads and the ruling, with `Co-authored-by` lines for Claude and Codex.
 
 | Commit | Authoring vendor | Cold read by |
 | --- | --- | --- |
@@ -99,5 +99,5 @@ Beni merged #74 at 20:51:59Z (15:51:59 EST) on 2026-12-04 as `3848ff30af651be45e
 | `c85faab` | Claude | Codex (re-read 2) |
 | `7dfcabf` | Claude | none; Beni's ruling of 13:08 EST |
 
-- **CI:** run 47394499099 at `7dfcabf` needed three re-runs. GitHub found no macOS runner within 15 minutes for both macOS cells in attempts 1 and 2 and for the Node 26 cell in attempt 3, and cancelled them ("The job was not acquired by Runner of type hosted even after multiple attempts"), so `verify` failed closed each time. Attempt 4 passed all six jobs (`gh api repos/BeniCheni/keel/actions/runs/47394499099/attempts/<n>/jobs`). Nothing in the PR failed.
+- **CI:** run 47394499099 at `7dfcabf` needed three re-runs. GitHub found no macOS runner within 15 minutes for both macOS cells in attempts 1 and 2 and for the Node 26 cell in attempt 3, and cancelled them ("The job was not acquired by Runner of type hosted even after multiple attempts", from `gh api repos/BeniCheni/keel/check-runs/<id>/annotations` for jobs 145256294620 and 145256294731 in attempt 1, 145285423654 and 145285424343 in attempt 2, and 145305306286 in attempt 3), so `verify` failed closed each time. Attempt 4 passed all six jobs (`gh api repos/BeniCheni/keel/actions/runs/47394499099/attempts/<n>/jobs`). Nothing in the PR failed.
 - **Still owed:** the follow-up issue of ruling 17, which opens on Beni's word.
