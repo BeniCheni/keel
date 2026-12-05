@@ -22,10 +22,10 @@ PR #76's first Pass 2.5 comment ([issuecomment-7430652852](https://github.com/Be
 
 | Item | In this PR |
 | --- | --- |
-| Every Codex seat record gives model and effort as `observed: null`, `source: "not reported"`; Beni asked on PR #77 how to fix it and ruled "Yes, ideas row" | Idea 106 |
+| The Codex seat records on PRs #76 and #77 that idea 106 cites give model and effort as `observed: null`, `source: "not reported"`; Beni asked on PR #77 how to fix it and ruled "Yes, ideas row" | Idea 106 |
 | Ideas 75 and 93 cite `AGENTS.md:16` and idea 95 cites `:18`, stale since PR #65 (`275b62b`) | Ideas 75 and 93 cite `:18`, the Planner row. Idea 95 cites `:13`, `:20` and `:26`, and its first two sentences are rewritten (question 3 below) |
 | `AGENTS.md:99` and `GLOSSARY.md:188` list the Pass 0 brief's parts without its Scope section and requirement lines | Idea 107 |
-| Idea 74 could also cover the Pass 1 prompt, which PR #76's Pass 1 seat record names as its route (comment 7429559851) | One sentence in idea 74 |
+| Idea 74 could also cover the Pass 1 prompt: PR #76's Pass 1 seat record names "Beni's Pass 1 prompt" as what confirmed its route (comment 7429559851) | One sentence in idea 74 |
 
 The CHANGELOG is unchanged: no idea is a release item.
 
@@ -39,6 +39,7 @@ From `git log --format='%h %an' origin/main..HEAD`.
 | --- | --- | --- |
 | `6909fa2`, the commit that adds ideas 106 and 107 and edits ideas 74, 75, 93 and 95 | Claude | Codex |
 | The commit that adds this brief and its index row (`git log --diff-filter=A -1 --format='%h %an' -- docs/reviews/pr-78-pass-0.md`) | Claude | Codex |
+| The commit that answers the cold review (`git log --reverse --format='%h %an' origin/main..HEAD -- docs/reviews/pr-78-pass-0.md \| sed -n 2p`) | Claude | Codex, at its re-read |
 
 ## Fast-track
 
@@ -46,7 +47,7 @@ Allowed: the diff is docs outside sensitive paths, and this is not a release or 
 
 ## What to check, beyond the skill's standing checks
 
-1. **Idea 106.** Do the five comments it cites each give model and effort as `observed: null` with source `"not reported"`? Does `schema/seat-record-1.1.json` in BeniCheni/elenchus take any string as `source`? The idea's claim that Codex's `/status` shows Beni the model and reasoning effort rests on Codex's own docs, not on a keel file: say whether the idea states it no more firmly than that supports.
+1. **Idea 106.** Do the comments it cites each give model and effort as `observed: null` with source `"not reported"`? Does `schema/seat-record-1.1.json` in BeniCheni/elenchus take any string as `source`? The idea's claim that Codex's `/status` shows Beni the model and reasoning effort rests on Codex's own docs, not on a keel file: say whether the idea states it no more firmly than that supports.
 2. **The citations.** At the head, does every file and line that ideas 74, 75, 93, 95 and 107 cite hold what the idea says it holds?
 3. **Idea 95's rewrite.** Its old first sentences said Codex holds the Builder seat by default and Cursor builds on Beni's word. Since PR #65, Claude builds by default, Codex builds on Beni's word and Cursor holds no seat (`AGENTS.md:13`). Is the rewrite fair to the idea's question, and does it overstate or drop anything? Whether ideas 48 and 95 still stand, with Cursor holding no seat, is Beni's to rule: say what you find, and raise no finding on it.
 4. **Coverage.** Does the table above match comment 7430652852's "Out of scope" paragraph, with nothing missing and nothing added that it does not support?
@@ -54,3 +55,11 @@ Allowed: the diff is docs outside sensitive paths, and this is not a release or 
 6. **Privacy.** This seat runs the owner's private-list check, counts only, over the diff, the commit messages, the PR title and body, and its own proposed comment.
 
 Out of scope: any change to code, tests, fixtures, schemas, workflows, `AGENTS.md` or the skills. Findings there go in the comment for the PM to carry.
+
+## After the cold review
+
+Corrected on 2026-12-05, after Codex's fast-track cold review ([issuecomment-7440812729](https://github.com/BeniCheni/keel/pull/78#issuecomment-7440812729)) found two Mediums at `f1f87b5`. The PM reproduced both and accepts them.
+
+- **F1:** idea 106 and the table above said every Codex seat record gives model and effort as `null`, from five records. Both now speak only of the records idea 106 cites. The idea now cites seven: the five, PR #77's records re-read 2 (comment 7440471386) and this PR's cold review, each with both fields `null` and source `"not reported"`.
+- **F2:** idea 74 said PR #76's Pass 1 seat record names the PM's prompt as its route. The record's `route.confirmed_by` is "Beni's Pass 1 prompt" and does not say who wrote it. Idea 74 and the table above now quote it, and idea 74 keeps the question about the channel between the PM session and the Pass 1 session.
+- **Same kind as F2, found by the PM:** idea 106 said the PM's prompt for PR #77's records re-read 2 carries the `/status` line. No public record shows who wrote that prompt, and that seat's record gives `null` like the rest, so the sentence is gone.
