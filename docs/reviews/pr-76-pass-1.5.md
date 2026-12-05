@@ -122,7 +122,8 @@ rework were used.
 ruling of 21:04:22 EST. The squash changes `AGENTS.md`, `CHANGELOG.md` and `docs/v0.1.0-ideas.md` only (`git diff
 --name-only 263350d 4f4ce99`), and each equals the reviewed head (`git diff --quiet 5623ae5 4f4ce99 -- AGENTS.md
 CHANGELOG.md docs/v0.1.0-ideas.md` exits `0`). The squash message carries both `Co-authored-by:` trailers, Claude
-and Codex. CI at `4f4ce99`: 6 of 6 check-runs succeeded.
+and Codex. CI at `4f4ce99`: 6 of 6 check-runs succeeded (`gh api
+repos/BeniCheni/keel/commits/4f4ce99d31c28814aa2b1018ad19fff83a8f3b1b/check-runs`).
 
 Still owed, in a later ideas PR, since a records PR touches only `docs/reviews/**` and `docs/README.md`: Pass 2.5's
 out-of-scope items. Ideas 75, 93 and 95 cite `AGENTS.md` lines stale since #65; `AGENTS.md:99` and
