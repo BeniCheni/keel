@@ -43,7 +43,7 @@ Seat conduct:
 
 - A seat opens nothing its prompt does not name, the host's own logs and settings included, without asking Beni first.
 - A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing. The builder pushes its fix commits one at a time, so that each gets its own CI run.
-- Review seats save no memory notes. Memory is a channel between seats that the Pass 0 brief does not cover.
+- Review seats save no memory notes. Memory is a channel between seats that no brief or seat prompt covers.
 
 Model pins are as of 2026-11-29, re-dated by Beni's rulings of that day; the Claude pins on a Codex build carried forward unchanged. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
 
