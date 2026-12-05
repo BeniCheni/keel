@@ -1,0 +1,56 @@
+# Pass 0 brief: PR #78 (docs after PR #76 and PR #77)
+
+Written by the PM on 2026-12-05 (America/New_York), from the branch `docs/ideas-106-107` cut from `main` at `4f4ce99`. The same Claude session wrote the PR and this brief, so the cold review is the only cold read. This brief steers that review and seals nothing.
+
+## Seat for the cold review
+
+Codex, a fresh session, GPT-6.2 Sol High: the records and fast-track cold-read row (`AGENTS.md:26`). Claude wrote every commit of this PR, and PR #76, whose review sends most of these items here, has only Claude commits: `gh api repos/BeniCheni/keel/pulls/76/commits --jq '.[].commit.author.name' | sort | uniq -c` prints `6 Claude`.
+
+## Scope
+
+- Spec: none amended. Design brief: none.
+- Requirement lines: Beni's answer "Yes, ideas row", on 2026-12-05 at 10:26:24 EST, to the PM's question whether the `/status` step should become standard in keel's Codex prompts; then "Yes, push draft" to opening this PR as a draft.
+- Builder: Claude, Opus 5.5, in the PM's session, as for PR #64.
+- Sensitive paths touched: none. `git diff --name-only origin/main...HEAD -- packages tools schemas fixtures .github AGENTS.md CLAUDE.md .claude .agents docs/providers apps` prints nothing. Each of ideas 74, 75, 93, 95, 106 and 107 says the sensitive path a fix would touch.
+- Release: no. New dependencies: none.
+- Bootstrap path: no. `verify` applies. Mutations and Pass M are N/A: no code, test or fixture changes.
+- Files: `docs/v0.1.0-ideas.md` (ideas 106 and 107, and edits to ideas 74, 75, 93 and 95), `docs/README.md` (this PR's row), and this brief.
+
+## Where each item comes from
+
+PR #76's first Pass 2.5 comment ([issuecomment-7430652852](https://github.com/BeniCheni/keel/pull/76#issuecomment-7430652852)) sends three items to the PM's ideas list in its "Out of scope" paragraph. Its re-run (comment 7438710651) does not repeat them: `gh api repos/BeniCheni/keel/issues/comments/7438710651 --jq .body | grep -c -i 'out of scope'` prints `0`. The fourth item is Beni's question on PR #77.
+
+| Item | In this PR |
+| --- | --- |
+| Every Codex seat record gives model and effort as `observed: null`, `source: "not reported"`; Beni asked on PR #77 how to fix it and ruled "Yes, ideas row" | Idea 106 |
+| Ideas 75 and 93 cite `AGENTS.md:16` and idea 95 cites `:18`, stale since PR #65 (`275b62b`) | Ideas 75 and 93 cite `:18`, the Planner row. Idea 95 cites `:13`, `:20` and `:26`, and its first two sentences are rewritten (question 3 below) |
+| `AGENTS.md:99` and `GLOSSARY.md:188` list the Pass 0 brief's parts without its Scope section and requirement lines | Idea 107 |
+| Idea 74 could also cover the Pass 1 prompt, which PR #76's Pass 1 seat record names as its route (comment 7429559851) | One sentence in idea 74 |
+
+The CHANGELOG is unchanged: no idea is a release item.
+
+PR #77, #76's records PR, also adds a row to `docs/README.md` after #74's. This PR's row goes in the same place, so whichever merges second needs a rebase that puts #76's row before #78's.
+
+## Authorship record
+
+From `git log --format='%h %an' origin/main..HEAD`.
+
+| Commit | Authoring vendor | Cold read by |
+| --- | --- | --- |
+| `6909fa2`, the commit that adds ideas 106 and 107 and edits ideas 74, 75, 93 and 95 | Claude | Codex |
+| The commit that adds this brief and its index row (`git log --diff-filter=A -1 --format='%h %an' -- docs/reviews/pr-78-pass-0.md`) | Claude | Codex |
+
+## Fast-track
+
+Allowed: the diff is docs outside sensitive paths, and this is not a release or a numbering fork. One cold review by Codex replaces Passes 1 to 2.5. Fast-track changes review depth only: Beni still merges in shadow mode, and "fast-track" goes in the squash message.
+
+## What to check, beyond the skill's standing checks
+
+1. **Idea 106.** Do the five comments it cites each give model and effort as `observed: null` with source `"not reported"`? Does `schema/seat-record-1.1.json` in BeniCheni/elenchus take any string as `source`? The idea's claim that Codex's `/status` shows Beni the model and reasoning effort rests on Codex's own docs, not on a keel file: say whether the idea states it no more firmly than that supports.
+2. **The citations.** At the head, does every file and line that ideas 74, 75, 93, 95 and 107 cite hold what the idea says it holds?
+3. **Idea 95's rewrite.** Its old first sentences said Codex holds the Builder seat by default and Cursor builds on Beni's word. Since PR #65, Claude builds by default, Codex builds on Beni's word and Cursor holds no seat (`AGENTS.md:13`). Is the rewrite fair to the idea's question, and does it overstate or drop anything? Whether ideas 48 and 95 still stand, with Cursor holding no seat, is Beni's to rule: say what you find, and raise no finding on it.
+4. **Coverage.** Does the table above match comment 7430652852's "Out of scope" paragraph, with nothing missing and nothing added that it does not support?
+5. **The index row.** Is this PR's row in `docs/README.md` in the form PR #64's row had while it was in review?
+6. **Privacy.** This seat runs the owner's private-list check, counts only, over the diff, the commit messages, the PR title and body, and its own proposed comment.
+
+Out of scope: any change to code, tests, fixtures, schemas, workflows, `AGENTS.md` or the skills. Findings there go in the comment for the PM to carry.
