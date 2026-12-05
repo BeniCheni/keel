@@ -15,7 +15,7 @@ Given one note's terms, its closes and the alert state from the previous run, ke
 
 Rulings of Beni's settle 1 to 7. The rest are open to the plan challenge.
 
-1. **Third of three slices.** By Beni's ruling "Three slices (Recommended)" of 2026-11-24 (S04, Decision 1), S05 is the pure alert evaluator for A1, A3, A4, A8, A9 and A10, and S06 is the check command and the sample launchd job.
+1. **Second of three slices.** By Beni's ruling "Three slices (Recommended)" of 2026-11-24 (S04, Decision 1), S05 is the pure alert evaluator for A1, A3, A4, A8, A9 and A10, and S06 is the check command and the sample launchd job.
 2. **Core rules, plugin adapter.** By "Core rules, plugin adapter (Recommended)": `packages/core` owns every rule and takes a plain input, `NoteView`, for what only the payoff engine knows. `packages/plugin-mln` gains one function, `alertView`, that builds a `NoteView` from its engine. Core does not import the plugin; `AGENTS.md` names alert evaluation as core's.
 3. **Prior state in, next state out.** By "Prior state in, next out (Recommended)": `evaluateAlerts` takes the state the last run returned (or `null` on a first run) and returns the firings and the next state. S06 stores the state; this slice stores nothing.
 4. **A1's bands are relative to the barrier.** By "Relative to the barrier (Recommended)": with `b` the barrier level as a ratio, Watch is `w ≤ 5b/4` ("a further 20% fall would breach"), Elevated is `w ≤ 11b/10` ("9.1% more"), and Below is `w < b`. For a 60% barrier they are the catalog's 75%, 66% and 60%.
