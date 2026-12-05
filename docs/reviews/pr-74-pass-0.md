@@ -101,3 +101,11 @@ Beni merged #74 at 20:51:59Z (15:51:59 EST) on 2026-12-04 as `3848ff30af651be45e
 
 - **CI:** run 47394499099 at `7dfcabf` needed three re-runs. GitHub found no macOS runner within 15 minutes for both macOS cells in attempts 1 and 2 and for the Node 26 cell in attempt 3, and cancelled them ("The job was not acquired by Runner of type hosted even after multiple attempts", from `gh api repos/BeniCheni/keel/check-runs/<id>/annotations` for jobs 145256294620 and 145256294731 in attempt 1, 145285423654 and 145285424343 in attempt 2, and 145305306286 in attempt 3), so `verify` failed closed each time. Attempt 4 passed all six jobs (`gh api repos/BeniCheni/keel/actions/runs/47394499099/attempts/<n>/jobs`). Nothing in the PR failed.
 - **Still owed:** the follow-up issue of ruling 17, which opens on Beni's word.
+
+#74's records PR, #75, merged at 21:03:22 EST on 2026-12-04 as squash `263350d`, from reviewed head `8ecaddd`
+(`gh pr view 75 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`). Its records cold read
+([7429393041](https://github.com/BeniCheni/keel/pull/75#issuecomment-7429393041), Codex) found two Lows in this
+file: it credited both copy edits to the cold read's note, which named only `hold`, and its merge and CI lines cited
+commands that left out the reviewed head, the diff totals and the runner error. `8ecaddd` fixed both. Re-read 1
+([7429656065](https://github.com/BeniCheni/keel/pull/75#issuecomment-7429656065)) found both fixed and nothing new.
+This merge line rides in #76's records PR.
