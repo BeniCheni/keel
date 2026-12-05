@@ -29,7 +29,7 @@ PR #76's first Pass 2.5 comment ([issuecomment-7430652852](https://github.com/Be
 
 The CHANGELOG is unchanged: no idea is a release item.
 
-PR #77, #76's records PR, also adds a row to `docs/README.md` after #74's. This PR's row goes in the same place, so whichever merges second needs a rebase that puts #76's row before #78's.
+PR #77, #76's records PR, also added a row to `docs/README.md` after #74's, where this PR's row went. #77 merged first, and the merge of `main` into this branch puts #76's row before this PR's ("After `main` moved" below).
 
 ## Authorship record
 
@@ -40,6 +40,8 @@ From `git log --format='%h %an' origin/main..HEAD`.
 | `6909fa2`, the commit that adds ideas 106 and 107 and edits ideas 74, 75, 93 and 95 | Claude | Codex |
 | The commit that adds this brief and its index row (`git log --diff-filter=A -1 --format='%h %an' -- docs/reviews/pr-78-pass-0.md`) | Claude | Codex |
 | The commit that answers the cold review (`git log --reverse --format='%h %an' origin/main..HEAD -- docs/reviews/pr-78-pass-0.md \| sed -n 2p`) | Claude | Codex, at its re-read |
+| `affeebe`, the merge of `main` at `954284b` into this branch | Claude | Codex, at its re-read |
+| The commit that records that merge in this brief (`git log --reverse --format='%h %an' origin/main..HEAD -- docs/reviews/pr-78-pass-0.md \| sed -n 3p`) | Claude | Codex, at its re-read |
 
 ## Fast-track
 
@@ -63,3 +65,7 @@ Corrected on 2026-12-05, after Codex's fast-track cold review ([issuecomment-744
 - **F1:** idea 106 and the table above said every Codex seat record gives model and effort as `null`, from five records. Both now speak only of the records idea 106 cites. The idea now cites seven: the five, PR #77's records re-read 2 (comment 7440471386) and this PR's cold review, each with both fields `null` and source `"not reported"`.
 - **F2:** idea 74 said PR #76's Pass 1 seat record names the PM's prompt as its route. The record's `route.confirmed_by` is "Beni's Pass 1 prompt" and does not say who wrote it. Idea 74 and the table above now quote it, and idea 74 keeps the question about the channel between the PM session and the Pass 1 session.
 - **Same kind as F2, found by the PM:** idea 106 said the PM's prompt for PR #77's records re-read 2 carries the `/status` line. No public record shows who wrote that prompt, and that seat's record gives `null` like the rest, so the sentence is gone.
+
+## After `main` moved
+
+Beni merged PR #77 on 2026-12-05 at 11:13:49 EST as squash `954284b`, before this PR's re-read 1 started. The re-read stopped at its SHA check, with no comment (`git ls-remote origin refs/heads/main` printed `954284b…`, not the pinned `4f4ce99…`). The PM merged `main` into this branch as `affeebe`, with no force-push: the one conflict was `docs/README.md`, where #76's row now comes before this PR's. Against the new base, this PR still changes only its three files (`git diff --name-only origin/main...HEAD`).
