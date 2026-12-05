@@ -69,3 +69,19 @@ Corrected on 2026-12-05, after Codex's fast-track cold review ([issuecomment-744
 ## After `main` moved
 
 Beni merged PR #77 on 2026-12-05 at 11:13:49 EST as squash `954284b`, before this PR's re-read 1 started. The re-read stopped at its SHA check, with no comment (`git ls-remote origin refs/heads/main` printed `954284b…`, not the pinned `4f4ce99…`). The PM merged `main` into this branch as `affeebe`, with no force-push: the one conflict was `docs/README.md`, where #76's row now comes before this PR's. Against the new base, this PR still changes only its three files (`git diff --name-only origin/main...HEAD`).
+
+## After re-read 1
+
+Codex's re-read 1 at `f4c3273` ([issuecomment-7441452749](https://github.com/BeniCheni/keel/pull/78#issuecomment-7441452749), 11:36:57 EST on 2026-12-05) found F1 and F2 fixed and one new Medium, F3, in the PR body: claim 7's label said "five records" while the claim cites seven. The PM reproduced it and accepts it. The label now says seven, in the body only, with no commit.
+
+## After re-read 2 and Pass 3
+
+Codex's re-read 2 at `f4c3273` ([issuecomment-7442009475](https://github.com/BeniCheni/keel/pull/78#issuecomment-7442009475), 12:16:56 EST), the last a fast-track PR gets, found F1 to F3 fixed, rated the PR "mergeable" and left one Low for Pass 3, F4: the PR body's section "The cold review" called both the stopped first attempt and the completed read "Re-read 1". Beni merged at 12:21:18 EST, then ruled "Yes, fix F4" (12:21:25 EST) and, noting he had already merged, "Fix F4 where you judge it'd be proper" (12:22:13 EST). F4 is in the body only, so the PM fixed it there, after the merge: the stopped one is now "the initial Re-read 1 attempt", and the body says the edit came after the merge. The squash message is unchanged.
+
+Both re-reads' seat records give model and effort as `observed: null` with source `"not reported"` (`gh api repos/BeniCheni/keel/issues/comments/<id> --jq .body`, the seat record's `model` and `effort`, for 7441452749 and 7442009475), as idea 106 describes. Only the stopped attempt had Beni's `/status` lines pasted (GPT-6.2 Sol, high reasoning effort, as the PR body records), and it posted no seat record.
+
+## The merge
+
+Beni merged #78 at 17:21:18Z (12:21:18 EST) on 2026-12-05 as squash `fa49e2f9a4d93e0520395b8bd6bf7425e89a2b0c`, from reviewed head `f4c3273` (`gh pr view 78 --repo BeniCheni/keel --json mergedAt,mergeCommit,mergedBy,headRefOid`). Its parent is `954284b`, #77's squash (`git rev-parse fa49e2f^`). Its tree equals the reviewed head's: after `git fetch origin pull/78/head` and `test "$(git rev-parse FETCH_HEAD)" = f4c32737c711b07ce2c684bb1da63ad0e03f786d`, `git rev-parse 'fa49e2f^{tree}' 'f4c3273^{tree}'` prints `ceefeaa…` twice. The squash changes this PR's three files, 78 insertions and 4 deletions (`git diff --shortstat 954284b fa49e2f`). The squash message says "fast-track", records the cold review, the stopped attempt and both re-reads, names the reviewed head, and carries both `Co-authored-by:` trailers, Claude and Codex. CI at `fa49e2f`: 6 of 6 check-runs succeeded (`gh api repos/BeniCheni/keel/commits/fa49e2f9a4d93e0520395b8bd6bf7425e89a2b0c/check-runs`).
+
+Findings at the merge: F1 to F4, 3 Medium (F1, F2, F3) and 1 Low (F4), no High; all fixed, F1 and F2 in `0da6c16`, F3 and F4 in the PR body, F4 after the merge. This brief's records PR also carries #77's merge line, in `pr-76-pass-1.5.md`. Its own merge line rides in the next records PR.
