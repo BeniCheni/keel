@@ -120,8 +120,9 @@ rework were used.
 #76 merged at 08:56:48 EST on 2026-12-05 as squash `4f4ce99`, by Beni, from reviewed head `5623ae5` (`gh pr view 76
 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`). Its parent is `263350d`, #75's squash, by the re-pin
 ruling of 21:04:22 EST. The squash changes `AGENTS.md`, `CHANGELOG.md` and `docs/v0.1.0-ideas.md` only (`git diff
---name-only 263350d 4f4ce99`), and each equals the reviewed head (`git diff --quiet 5623ae5 4f4ce99 -- AGENTS.md
-CHANGELOG.md docs/v0.1.0-ideas.md` exits `0`). The squash message carries both `Co-authored-by:` trailers, Claude
+--name-only 263350d 4f4ce99`), and each equals the reviewed head (in a fresh clone, `git fetch origin pull/76/head`,
+then `test "$(git rev-parse FETCH_HEAD)" = 5623ae5c326159108de6e3cff43b225ee59c3aa1`, then `git diff --quiet 5623ae5
+4f4ce99 -- AGENTS.md CHANGELOG.md docs/v0.1.0-ideas.md` exits `0`). The squash message carries both `Co-authored-by:` trailers, Claude
 and Codex. CI at `4f4ce99`: 6 of 6 check-runs succeeded (`gh api
 repos/BeniCheni/keel/commits/4f4ce99d31c28814aa2b1018ad19fff83a8f3b1b/check-runs`).
 
