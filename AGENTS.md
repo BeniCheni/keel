@@ -30,7 +30,7 @@ Independence rules:
 - The builder reviews nothing it built. A reviewer builds nothing it will review. No vendor gives the only cold read of its own work.
 - **Review seats commit no fixes.** They report each finding with the command that shows it. The PM routes each finding that needs a change to the builder as rework, and the builder commits every fix.
 - **Authorship record.** The Pass 0 brief lists every commit with its authoring vendor (`git log --format='%h %an' <base>..<head>`), and the Pass 1.5 brief extends it with fix commits. Before the gate, every commit has a cold read from a vendor that did not author it. On a Claude-built PR: Codex takes Pass 1, and Codex's Pass 2 gives the cold read of every Claude commit after Pass 1; when Pass 2.5 sends rework back, the Codex Pass 2 seat re-reads the rework commits and Pass 2.5 re-runs at the rework head. On a Codex-built PR: Claude takes Pass 1, the Pass 2 seat on a Codex build takes Pass 2 and gives the cold read of the rework commits before it, and when a Pass 2.5 finding sends rework to Codex, the same Pass 2.5 seat, which wrote no fix, re-runs at the rework head and gives that rework its cold read, as on PR #52. If no pinned seat is eligible for a commit, stop and escalate.
-- The PM session and the Pass 1 session are different sessions. The sealed appendix in the Pass 0 brief is their only channel. On a Codex-built PR, the Pass 1, Pass 2 and Pass 2.5 seats are three different fresh Claude sessions. On a Claude-built PR, the builder, the pre-read when there is one and the Pass 2.5 seat are different Claude sessions, and Pass 2.5 never runs on the builder's model.
+- The PM session and the Pass 1 session are different sessions. The Pass 0 brief is their only channel. On a Codex-built PR, the Pass 1, Pass 2 and Pass 2.5 seats are three different fresh Claude sessions. On a Claude-built PR, the builder, the pre-read when there is one and the Pass 2.5 seat are different Claude sessions, and Pass 2.5 never runs on the builder's model.
 - Fable seats, the builder's included, work only on synthetic data in a fresh clone.
 
 **The pre-read.** On a sensitive-path slice that Claude builds on Fable 5.2, a fresh Claude Code session on Opus 5.5 Extra High reads the build before the PM writes the Pass 0 brief, and the builder fixes what it accepts. It is part of the build, not a pass: it posts nothing on the PR and writes no record, its findings reach only the builder, never a brief or a reviewer, and it does not count as a cold read. A slice Beni starts on Opus 5.5 gets no pre-read, because it would share the builder's model (Usage limits and the Fable share).
@@ -43,7 +43,7 @@ Seat conduct:
 
 - A seat opens nothing its prompt does not name, the host's own logs and settings included, without asking Beni first.
 - A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing. The builder pushes its fix commits one at a time, so that each gets its own CI run.
-- Review seats save no memory notes. Memory is a channel between seats that the sealed appendix does not cover.
+- Review seats save no memory notes. Memory is a channel between seats that no brief or seat prompt covers.
 
 Model pins are as of 2026-11-29, re-dated by Beni's rulings of that day; the Claude pins on a Codex build carried forward unchanged. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
 
