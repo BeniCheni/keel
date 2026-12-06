@@ -256,3 +256,34 @@ Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-rea
 ### What re-read 7 gets
 
 Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
+
+## After re-read 7
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 7, [7462279577](https://github.com/BeniCheni/keel/pull/80#issuecomment-7462279577), at head `efd38ab4ba4f33c8b7622115ca04203244e4a381`. It found twenty-nine findings fixed (F1 to F16, F19 to F28, F30 to F32); F17 and F29 open in part, F29 raised to High; F18 open; and three new findings, F33 and F35 (High) and F34 (Medium). The PM reproduced each and accepts all of them. The fixes are in one Claude commit, the one that adds this section.
+
+### Probes
+
+`node reread7-probes.mts <clone>`, run on Node 24.22.2 and 26.13.0 at `efd38ab` with the same output on both.
+
+| Probe | Result |
+| --- | --- |
+| A listed schedule of four entries, `[2]` in conflict; the next run inserts an equal conflict before `[2]` and drops the last entry | both lengths 4; under `[<i>]@<n>` only `[3]` fires and the new `[2]` is lost; a snapshot of the list changes, and with it both `[2]` and `[3]` fire (F29) |
+| `g02-called-second` with `dates.observation_schedule[0]` at `document`, `evaluateNote` at `2026-12-01`; then that date corrected to `2026-09-02` | rows `2026-09-01` `not-called` and `2026-12-01` `called` (worst `DLTA` at `1289/1250`, `103.1%`), every other input `primary`; corrected, one row, `2026-09-02` `called`: the later call exists only because of the earlier date (F33) |
+| `g03-live` at `2028-01-14`, with `barrier.observation` `continuous` or `final`, with no closes or its golden closes | `continuous`: `unsupported` (`barrier-continuous`) either way, with metrics `unavailable` (`no-close`) or available, so fresh closes never bring A1 back; `final` with no closes: `evaluated`, metrics `unavailable` (`no-close`) (F34) |
+| The schema's ticker pattern, `^[A-Z][A-Z0-9.]{0,9}$` (`schemas/mln-terms/0.2.json`), on `OBSERVATION` and on a six-letter ticker | `false`, `true`: the `Observation` issuer case cannot also be a ticker equal to the issuer, so no required case isolates the issuer comparison (F35) |
+| `rg -n 'no title or body carries\|neither script runs' pr-body.md` on body r8 | the opening says no title or body "carries" the issuer, which the Text rule no longer promises for fixed copy; the eighth commit's summary says neither script runs the A10 cases (F17) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F17 | Medium | accept | Reproduced: the last probe above. | The body's opening says no title or body substitutes an identifier, the issuer or an unsafe ticker; the eighth commit's summary names the A10 cases the scripts do not run and the dated trace the frozen-values script prints. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F29 | High | accept | Reproduced: the first probe above. | Decision 19: A10 keeps `a10.schedule`, the listed schedule as the last run saw it (each entry's sorted candidates, or its value), and forgets every remembered listed-entry conflict when the list differs in length or in any entry. A listed entry's fact path is its plain path again. Frozen: the insertion, removal, unchanged and same-length runs. The guarantee covers every change the evaluator can observe; statuses are not part of the list. |
+| F33 | High | accept | Reproduced: the second probe above. | Evaluation: an observation's inputs include the own term of each earlier row's date, so a later A3 result is capped and a later A4 says "appears met" and lists the earlier path. Decision 10 says why an A3 reminder keeps only its own date's term. Frozen: the later call on an earlier unverified date, and S2's earlier rows pinned to `primary`. |
+| F34 | Medium | accept | Reproduced: the third probe above. | Text: A8's stale `notMeaning` promises the pause only when nothing but the closes keeps A1 from running, and is empty otherwise. Frozen: the two `g03-live` stale rows. |
+| F35 | High | accept | Reproduced: the fourth probe above. | Honesty test: a valid six-letter ticker built at run time equal to the issuer in lower case and to no identifier must print as `underlying <i>`; the mutation floor requires the issuer comparison's removal, and the identifier comparison's, to be killed. |
+
+### What re-read 8 gets
+
+Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
