@@ -1,6 +1,6 @@
 # S05: Alert evaluator
 
-- Status: drafted 2026-12-05 by the PM (Claude), on Beni's rulings of that day, recorded under Decisions: "Core rules, plugin adapter (Recommended)", "Prior state in, next out (Recommended)", "Relative to the barrier (Recommended)" and "Cut as proposed (Recommended)" at about 12:19 EST, and "Finished text in S05 (Recommended)" and "Frozen in the spec (Recommended)" at about 12:20 EST. It also carries S04's "Three slices (Recommended)" of 2026-11-24. Revised the same day after Codex's Pass 1 (the plan challenge), with Beni's ruling "First call observation (Recommended)" at about 15:40 EST (Decision 14); `docs/reviews/pr-80-pass-1.5.md` answers each finding.
+- Status: drafted 2026-12-05 by the PM (Claude), on Beni's rulings of that day, recorded under Decisions: "Core rules, plugin adapter (Recommended)", "Prior state in, next out (Recommended)", "Relative to the barrier (Recommended)" and "Cut as proposed (Recommended)" at about 12:19 EST, and "Finished text in S05 (Recommended)" and "Frozen in the spec (Recommended)" at about 12:20 EST. It also carries S04's "Three slices (Recommended)" of 2026-11-24. Revised the same day after Codex's Pass 1 (the plan challenge), with Beni's ruling "First call observation (Recommended)" at about 15:40 EST (Decision 14); `docs/reviews/pr-80-pass-1.5.md` answers each finding. Revised again on 2026-12-06 after Codex's re-read 1; the same brief's section "After re-read 1" answers each finding still open.
 - Release: non-release slice toward `v0.1.0`. It starts only after this spec merges.
 - Builder: Claude Code on Fable 5.2 High, a sensitive-path slice (`AGENTS.md`, Seats), in one draft PR on branch `s05/alert-evaluator`, with the pre-read on Opus 5.5 Extra High.
 - Sensitive paths the build touches: `packages/core/**` (alert evaluation) and `packages/plugin-mln/**` (the adapter). This spec PR touches none.
@@ -25,20 +25,20 @@ Rulings of Beni's settle 1 to 7 and 14. The rest are the PM's, open to review.
 8. **Hysteresis is relative, and a rise leaves one band at a time.** The catalog's "leave Watch at 78%" is 3 points above the 75% line at a 60% barrier, and 3 points is `b/20` there. Each band's exit is its own entry line plus `b/20`: Watch `13b/10`, Elevated `23b/20`, Below `21b/20`, which are 78%, 69% and 63% for a 60% barrier. On a rise the band steps to the next better band only while `w` is strictly above the current band's exit, and stops at the raw band. So a rise from Below to 67% at a 60% barrier passes Below's exit but not Elevated's, and the band is Elevated.
 9. **Trading days come from core's exchange calendar, and the market rules wait for a trading day.** S03 left "business-day arithmetic for alerts (T−5 and the like)" to a later slice. S05 adds one helper, `tradingDaysAfter`, over the `ExchangeCalendar` S02 built (`nyse-rules-1`). "Business day" in the catalog means a trading day on that calendar. When the evaluation date is not a trading day, A1, A3, A4 and A8 do nothing and carry their state; A9 and A10, which rest on calendar days, still run.
 10. **The unverified cap follows each rule's own inputs.** The catalog's behavioural rules say unverified inputs never escalate past in-app, except A4 (a possible call) and A8 on an observation date. A firing whose own inputs include a term that is not `primary` is capped at Info, the in-app severity, with wording that says so. Each rule names its inputs below: A1 the metrics' unverified paths (S03's metrics scope: each member's `initial`, `underlyings.performance_rounding`, `call.level` and `barrier.level`) and `dates.maturity`; an A3 reminder the observation date's own term; an A3 result and A4 the observation's inputs, defined under Evaluation. S03's evaluation-wide `unverified` list is not a cap input: on an estimated schedule it always names `dates.observation_schedule`, which no single observation rests on. A4 and A8 are never capped. A9 is about verification itself and keeps the Highs the catalog gives it. A10 keeps the High the catalog gives a date in conflict within 60 days.
-11. **A3's result is a Notice; a call is A4's.** The catalog gives A3's reminders their severities (Notice at T−5, High at T−1) but not the result's. The result is a Notice, so a month with no call sends one desktop notification (T−1), inside the catalog's budget of two. A called observation fires A4 instead of an A3 result.
-12. **A window, not a backfill.** A result (A3), a call (A4) and a missing close on an observation date (A8) fire only while `tradingDaysAfter(date, asOf)` is a number from 0 to 5, inclusive. A first run on a note with a long history reports only what falls in that window.
+11. **A3's result is a Notice; a call is A4's.** The catalog gives A3's reminders their severities (Notice at T−5, High at T−1) but not the result's. The result is a Notice, so A3 contributes at most one High per observation, the T−1 reminder, and none when that reminder is capped. The catalog's monthly budget for desktop notifications is a delivery limit, and delivery is S06's (Decision 5). A called observation fires A4 instead of an A3 result.
+12. **A window, not a backfill.** A result (A3), a call (A4) and a missing close on an observation date (A8) fire only while `inWindow(date, asOf, calendar)` holds: the date is on or before `asOf` and `tradingDaysAfter(date, asOf)` is a number from 0 to 5, inclusive. The three rules call that one predicate. A first run on a note with a long history reports only what falls in that window.
 13. **Evaluation and metrics are separate inputs.** `evaluateNote` and `noteMetrics` can each be unavailable without the other: without a final valuation term the evaluation can still prove a call, and metrics can stand while the evaluation stops. The view carries each with its own availability, and each rule says which it reads. `payoutSchedule` is not read: the evaluation's `next` event and rows give every date S05 needs.
 14. **A9 escalates before the first call observation.** By Beni's ruling "First call observation (Recommended)", at about 15:40 EST on 2026-12-05: A9's T−30 and T−7 Highs count from `dates.first_call_observation`, as story 6.5 says, so a note gets at most two A9 Highs in its life. After that date only the weekly line remains.
-15. **A call or maturity ends the forward rules.** S03 stops evaluating at a called row, "because a call ends the note" (S03, Decision 8). When the evaluation's status is `called`, `final-fixed` or `matured`, A1 and A3's reminders stop, and when it is `called` or `matured`, A8's stale check and A9 stop too. Results, calls and missing closes inside the window still fire, and A10 still runs.
-16. **State belongs to one note and one calendar.** `AlertState` carries the note's `terms.id` and the calendar's `id`, and a state from another note or calendar is refused. A firing's `key` is unique within the note's whole history, not only within one result, and its `thread` groups firings about one event, so S06 can let a result replace its reminders.
-17. **Text substitutes only safe values.** A ticker goes into text only when it passes the safe-ticker test under Text; otherwise the text says "underlying <i>". Paths, dates, counts and percentages come from fixed sets or from arithmetic.
+15. **A call or maturity ends the forward rules.** S03 stops evaluating at a called row, "because a call ends the note" (S03, Decision 8), and leaves `next` null after it. When the evaluation's status is `called`, `final-fixed` or `matured`, A1 stops. A3's reminders read only `next`, so they stop at a call too. When the status is `called` or `matured`, A8's stale check and A9 stop, and when it is `called`, A8's missing-close check looks at no date after the called row's. Results, calls and missing closes inside the window still fire, and A10 still runs.
+16. **State belongs to one note and one calendar, and a key names one fact.** `AlertState` carries the note's `terms.id` and the calendar's `id`, and a state from another note or calendar is refused. Two firings share a `key` only when they report the same fact (the same band entered on the same date, the same reminder, the same missing close), so S06 can deliver once per key and lose nothing. A10's fact includes the candidate values, which must not go into a key, so A10 numbers its firings with a count kept in the state. A firing's `thread` groups firings about one event, so S06 can let a result replace its reminders.
+17. **Text substitutes only safe values.** A ticker goes into text only when it passes the safe-ticker test under Text, which applies the tripwire's rule to each run of letters and digits in it; otherwise the text says "underlying <i>". Paths, dates, counts and percentages come from fixed sets or from arithmetic.
 
 ## Scope
 
 ### Files
 
 - `packages/core/src/alerts/types.ts`: the public types below.
-- `packages/core/src/alerts/trading.ts`: `tradingDaysAfter`.
+- `packages/core/src/alerts/trading.ts`: `tradingDaysAfter` and `inWindow`.
 - `packages/core/src/alerts/evaluate.ts`: `evaluateAlerts` and the six rules, one function each.
 - `packages/core/src/alerts/text.ts`: the formatter and the safe-ticker test.
 - `packages/core/src/index.ts`: exports the new public names.
@@ -101,7 +101,7 @@ interface AlertState {
   a4: string[];      // observation dates
   a8: { stale: string[]; missing: string[] }; // stale tickers; "<date>:<ticker>"
   a9: { lastNotice: string | null; high30: boolean; high7: boolean; snooze: { setOn: string; until: string } | null };
-  a10: { path: string; candidates: string[]; severity: "info" | "high" }[];
+  a10: { fired: number; conflicts: { path: string; candidates: string[]; severity: "info" | "high" }[] };
 }
 
 interface AlertText {
@@ -144,6 +144,7 @@ type AlertResult =
 
 function evaluateAlerts(input: AlertInput, prior: AlertState | null, calendar: ExchangeCalendar): AlertResult;
 function tradingDaysAfter(from: string, to: string, calendar: ExchangeCalendar): number | null;
+function inWindow(date: string, asOf: string, calendar: ExchangeCalendar): boolean;
 ```
 
 In `@keel/plugin-mln`:
@@ -156,26 +157,30 @@ function alertView(terms: Terms, closes: Close[], asOf: string, calendar: Exchan
 
 ### Trading days
 
-`tradingDaysAfter(from, to, calendar)` counts the dates `d` with `from < d ≤ to` that are neither a Saturday, a Sunday nor a closure in `calendar`. It returns `0` when `to ≤ from`, and `null` when either date is not a real ISO date or lies outside the calendar's years. "T−n" for an observation on date `d` means `tradingDaysAfter(asOf, d) = n`. Every caller below says what `null` means for it; `null` never compares as a number.
+`tradingDaysAfter(from, to, calendar)` counts the dates `d` with `from < d ≤ to` that are neither a Saturday, a Sunday nor a closure in `calendar`. It returns `null` when either date is not a real ISO date or lies outside the calendar's years, whichever order they are in, and otherwise `0` when `to ≤ from`. `inWindow(date, asOf, calendar)` is true when `date ≤ asOf` and `tradingDaysAfter(date, asOf, calendar)` is a number from 0 to 5, inclusive. "T−n" for an observation on date `d` means `tradingDaysAfter(asOf, d) = n`. Every caller below says what `null` means for it; `null` never compares as a number.
 
 ### Evaluation
 
 `evaluateAlerts` first checks its inputs and returns `invalid`, with no firing, when any check fails. It lists every failing reason in this order, each code at most once except `state-invalid`, which appears once per failing field in code-unit order of `field`:
 
-1. `as-of-invalid`: `asOf` is not a real ISO date. Then the other checks that read `asOf` are skipped.
+1. `as-of-invalid`: `asOf` is not a real ISO date. Then the checks that read `asOf` are skipped: `outside-calendar`, `view-as-of-mismatch`, `as-of-before-state` and the snooze's bound on `asOf`.
 2. `outside-calendar`: `asOf` lies outside the calendar's years.
 3. `view-as-of-mismatch`: `view.asOf` differs from `asOf`.
-4. When `prior` is given: `state-other-note` when `prior.note` is not `terms.id`; `state-other-calendar` when `prior.calendar` is not the calendar's `id`; `as-of-before-state` when `asOf < prior.asOf`; and `state-invalid` for each field that breaks the state's shape. The shape: `version` is 1; every date in the state is a real ISO date on or before `prior.asOf`, except `snooze.until`; every key matches its grammar in the type comments, with a real ISO date and, in `a8.missing`, a member ticker; every list is in code-unit order with no duplicate; `a9.high7` implies `a9.high30`; `a9.snooze.setOn ≤ snooze.until`; each `a10` entry's `candidates` is non-empty and sorted.
+4. When `prior` is given: `state-other-note` when `prior.note` is not `terms.id`; `state-other-calendar` when `prior.calendar` is not the calendar's `id`; `as-of-before-state` when `asOf < prior.asOf`; and `state-invalid` for each field that breaks the state's shape. The shape: `version` is 1; every date in the state is a real ISO date on or before `prior.asOf`, except the snooze's; every key matches its grammar in the type comments, with a real ISO date and, in `a8.missing`, a member ticker; every list is in code-unit order with no duplicate; `a9.high7` implies `a9.high30`; a snooze has real ISO dates with `setOn ≤ until` and `setOn ≤ asOf`, since the caller sets it between runs (A9); `a10.fired` is a whole number no smaller than the number of `a10.conflicts`, which are in code-unit order of `path`, each with non-empty, sorted `candidates`.
 
-Then it runs A8, A1, A3, A4, A9 and A10 in that order. It returns the firings sorted by severity (critical, high, notice, info), then by rule, then by key, by code unit; `suppressed` by rule then key; `skipped` by rule then reason; and every list in the returned state in code-unit order with no duplicate. On the same `asOf`, input and prior state it returns the same result, and the order of `closes`, `rows`, members or candidates in the input changes nothing. Run again with its own returned state and the same input, it returns no firing and that same state.
+Then it runs A8, A1, A3, A4, A9 and A10 in that order. It returns the firings sorted by severity (critical, high, notice, info), then by rule, then by key, by code unit; `suppressed` by rule then key; `skipped` by rule then reason; and every list in the returned state in code-unit order with no duplicate. On the same `asOf`, input and prior state it returns the same result, and the order of `closes` and of a conflict's candidates changes nothing. The order of members is part of the terms: S03 keeps the first member listed among equal worst ratios (`buildRow` in `packages/plugin-mln/src/engine.ts`), and the safe-ticker fallback names a member by its position. `rows` come in date order, as S03 returns them. Run again with its own returned state and the same input, it returns no firing and that same state.
 
-"Unverified" means a term whose status is not `primary`, as in core's `verificationSummary`. "Evidenced" means S03's Decision 14: `primary`, `document`, `advisor` or `user`. An observation date's own term is the stated `dates.first_call_observation` for schedule index 0 of an estimated schedule, the listed item for a listed schedule, `dates.final_valuation` for the final row; a generated date's status is `estimate`. An observation's inputs are its date's own term, each member's `initial`, `underlyings.performance_rounding` and `call.level`, and for a final row `barrier.level` and `barrier.below_barrier`; core reads their statuses from `terms`. Critical terms, for A9, are each member's `initial`, `dates.maturity`, `dates.first_call_observation`, `dates.final_valuation` when present, `call.frequency`, every entry of `dates.observation_schedule` when it is present, `call.level`, `barrier.observation` and `barrier.below_barrier`.
+"Unverified" means a term whose status is not `primary`, as in core's `verificationSummary`. "Evidenced" means S03's Decision 14: `primary`, `document`, `advisor` or `user`. An observation date's own term is the stated `dates.first_call_observation` for schedule index 0 of an estimated schedule, the listed item for a listed schedule, `dates.final_valuation` for the final row; a generated date's status is `estimate`. An observation's inputs are its date's own term, each member's `initial`, `underlyings.performance_rounding` and `call.level`, and for a final row `barrier.level` and `barrier.below_barrier`; core reads their statuses from `terms`. A4's payout inputs are `premium.rate_per_year`, `premium.accrual`, `call.non_call_months` and `call.frequency`, from which S03 counts a call's premium months. Critical terms, for A9, are each member's `initial`, `dates.maturity`, `dates.first_call_observation`, `dates.final_valuation` when present, `call.frequency`, every entry of `dates.observation_schedule` when it is present, `call.level`, `barrier.observation` and `barrier.below_barrier`.
 
 ### A8: stale data
 
 - **Runs** on a trading day, unless the evaluation's status is `called` or `matured` (stale check only; the missing-close check still runs).
 - **Stale.** For each member's ticker, with `L` the latest date among that ticker's `closes` on or before `asOf`: the ticker is fresh only when `L` exists and `tradingDaysAfter(L, asOf)` is a number of 3 or less. Otherwise it is stale, including when `L` lies before the calendar. When a ticker becomes stale and is not in `prior.a8.stale`, A8 fires a Notice, key `A8:stale:<ticker>:<asOf>`, thread `A8:stale:<ticker>`. While it stays stale it is kept in `state.a8.stale` and fires nothing more. When it is fresh again it leaves the list silently, and a later stale spell fires again.
-- **Missing on an observation date.** The observation dates are those of core's `observationSchedule(terms, calendar)` whose own term is evidenced, plus `dates.final_valuation` when it is evidenced. For each such date `d ≤ asOf` with `tradingDaysAfter(d, asOf)` a number from 0 to 5, and each member with no close dated exactly `d`, A8 fires a Critical when `<d>:<ticker>` is not in `prior.a8.missing`, key `A8:missing:<d>:<ticker>`, thread `obs:<d>`. It is never capped. When the schedule is unavailable, this check is skipped with `schedule-unavailable`. A planning date (S03, Decision 14) is not an observation date here: no close on it settles anything, and A9 covers it.
+- **Missing on an observation date.** The candidate dates are:
+  - each date of core's `observationSchedule(terms, calendar)` whose own term is evidenced and that lies within the terms' own bounds: on or after the value of `dates.first_call_observation`, and on or before the value of `dates.final_valuation`, or of `dates.maturity` when the note has no final valuation term, each bound applying when its term has a value that is a real date. A listed date after the final valuation date, as in `g12-listed-after-final`, is not an observation date here;
+  - `dates.final_valuation`, when it is evidenced, whether or not the schedule is available.
+
+  When the evaluation is `called`, no date after the called row's date is a candidate: the call ended the note. For each candidate `d` with `inWindow(d, asOf)`, and each member with no close dated exactly `d` (a later close does not stand in for it), A8 fires a Critical when `<d>:<ticker>` is not in `prior.a8.missing`, key `A8:missing:<d>:<ticker>`, thread `obs:<d>`. It is never capped. When the schedule is unavailable, A8 lists `schedule-unavailable` in `skipped` and still checks the final valuation date. A planning date (S03, Decision 14) is not an observation date here: no close on it settles anything, and A9 covers it.
 
 ### A1: barrier proximity
 
@@ -183,19 +188,20 @@ Then it runs A8, A1, A3, A4, A9 and A10 in that order. It returns the firings so
 - **Suppressed**, with reason `stale` and key `A1`, when any member is stale under A8: the state's band is left as it was.
 - **Bands.** With `w` the metrics' worst ratio and `b` its barrier: the raw band is Below when `w < b`, Elevated when `w ≤ 11b/10`, Watch when `w ≤ 5b/4`, and None otherwise.
 - **Hysteresis (Decision 8).** With `p` the prior band (None on a first run): if the raw band is worse than `p`, the band becomes the raw band. If it is better, the band steps from `p` to the next better band while `w` is strictly above the current band's exit (Watch `13b/10`, Elevated `23b/20`, Below `21b/20`), stopping at the raw band.
+- **After a stale spell.** A run suppressed as stale measures nothing and carries the band. The next run that is not suppressed compares with the carried band, so when that band is None, as after a stale first run, entering a band fires as on a first run (S1d).
 - **Firing.** A1 fires when the band becomes worse than `p`, which on a first run includes any band but None. It does not fire, and is suppressed with reason `no-repeat`, when `lastFired` names a band at least as bad and `tradingDaysAfter(lastFired.date, asOf)` is a number below 5. The band still moves. `lastFired` changes only when A1 fires. Key `A1:<band>:<asOf>`, thread `A1`.
 - **Severity.** High when `dates.maturity` has a value and `asOf` is on or after it minus 12 months by core's month arithmetic (`civil.ts`'s `addMonths`, which clamps to the month's end), Notice otherwise. Info, with the provisional wording, when the metrics' `unverified` is not empty, when `dates.maturity` is not `primary`, or when the evaluation is unavailable or its status is `unknown`.
 
 ### A3: observation reminders and result
 
 - **Runs** on a trading day when the evaluation is `evaluated`; otherwise skipped with the reason.
-- **Reminders.** Only when the status is `live` and `next` has a `date` and its kind is `call`, `final` or `observation`. With `n = tradingDaysAfter(asOf, next.date)`, and nothing when `n` is `null`: `2 ≤ n ≤ 5` fires a Notice once (`<date>:t5`); `n = 1` fires a High once (`<date>:t1`). Each is Info when the date's own term is not `primary`. Key `A3:<date>:t5` or `A3:<date>:t1`, thread `obs:<date>`.
-- **Result.** For each row whose outcome is `not-called`, `final-above-call`, `final-at-or-above-barrier` or `final-below-barrier`, whose `worst` is not `null`, with `tradingDaysAfter(row.date, asOf)` a number from 0 to 5, and `<date>:result` not fired: a Notice, Info when any of the observation's inputs is not `primary`. Key `A3:<date>:result`, thread `obs:<date>`, so it replaces the reminders (catalog, A3).
+- **Reminders.** Read only from `next`: when it has a `date` and its kind is `call`, `final` or `observation`. S03 gives such a `next` only on a `live` evaluation and leaves it `null` after a call, so the reminders stop at a call with no check of their own; they never read the schedule. With `n = tradingDaysAfter(asOf, next.date)`, and nothing when `n` is `null` (a date past the calendar's years, for one): `2 ≤ n ≤ 5` fires a Notice once (`<date>:t5`); `n = 1` fires a High once (`<date>:t1`). Each is Info when the date's own term is not `primary`. Key `A3:<date>:t5` or `A3:<date>:t1`, thread `obs:<date>`.
+- **Result.** For each row whose outcome is `not-called`, `final-above-call`, `final-at-or-above-barrier` or `final-below-barrier`, whose `worst` is not `null`, with `inWindow(row.date, asOf)`, and `<date>:result` not fired: a Notice, Info when any of the observation's inputs is not `primary`. Key `A3:<date>:result`, thread `obs:<date>`, so it replaces the reminders (catalog, A3).
 - A row whose outcome is `called` is A4's. An `unknown` row fires no result; its missing closes are A8's. An evaluation stopped at a planning date (S03's `estimated-date`) has no row for it, so no result or call fires for that date.
 
 ### A4: call detected
 
-For each row whose outcome is `called`, with `tradingDaysAfter(row.date, asOf)` a number from 0 to 5 and the date not in `prior.a4`: a High, never capped, on any day the evaluation is `evaluated` and the evaluation date is a trading day. Key `A4:<date>`, thread `obs:<date>`. When any of the observation's inputs is not `primary`, the text says the call condition "appears met" and lists those paths. `detail` gives the expected payout from `row.payoutCents` when it is not `null`.
+For each row whose outcome is `called`, with `inWindow(row.date, asOf)` and the date not in `prior.a4`: a High, never capped, on any day the evaluation is `evaluated` and the evaluation date is a trading day. Key `A4:<date>`, thread `obs:<date>`. When any of the observation's inputs is not `primary`, the text says the call condition "appears met" and lists those paths. The call facts and the payout are separate: `detail` gives the expected payout from `row.payoutCents` when it is not `null`, marked provisional, with those paths, when any of A4's payout inputs is not `primary`. The engine computes the amount from those inputs whatever their status, so an unverified premium rate qualifies the amount and never the severity.
 
 ### A9: terms still unverified
 
@@ -203,22 +209,22 @@ Runs every day unless the evaluation's status is `called` or `matured`. While an
 
 - **Escalation (Decision 14).** With `F` the value of `dates.first_call_observation` when it has one and `F > asOf`: a High once when `asOf ≥ F − 30 days` (`high30`), and a High once when `asOf ≥ F − 7 days` (`high7`), whatever the snooze. When both are due on one run, only the T−7 High fires and both flags are set. Keys `A9:t30` and `A9:t7`.
 - **Weekly Notice.** Due when `prior.a9.lastNotice` is `null` or at least 7 calendar days before `asOf`. When an escalation High fires on the same run, the due Notice is suppressed with reason `folded` and `lastNotice` becomes `asOf`. Otherwise, while a snooze is active (`snooze.setOn ≤ asOf ≤` its effective end, inclusive), it is suppressed with reason `snoozed` and `lastNotice` is unchanged. Otherwise it fires, key `A9:weekly:<asOf>`, and `lastNotice` becomes `asOf`.
-- **Snooze.** The caller sets `snooze` in the state it passes in. Its effective end is the earlier of `until` and `setOn` plus 14 days, and the returned state stores that end as `until`, so carrying the state forward never extends it. A snooze whose end is before `asOf` is cleared.
+- **Snooze.** The caller sets `snooze`, with `setOn` on or before the run's `asOf`, in the state it passes in. Its effective end is the earlier of `until` and `setOn` plus 14 days, and the returned state stores that end as `until`, so carrying the state forward never extends it. A snooze whose end is before `asOf` is cleared.
 - Thread `A9` for all three.
 
-When every critical term is `primary`, A9 fires nothing and its state resets to `{ lastNotice: null, high30: false, high7: false, snooze: null }`.
+When every critical term is `primary`, A9 fires nothing and clears the snooze. It keeps `lastNotice`, `high30` and `high7`, so a term that later regresses gets no second escalation High, the weekly Notice resumes on its seven-day rhythm, and no A9 key repeats.
 
 ### A10: conflict in the terms file
 
-Runs every day. For each term path whose status is `conflict`, with `candidates` its candidates' values as strings, sorted, without duplicates: the severity is High when the path is a date term and any candidate date lies from `asOf` to `asOf` plus 60 calendar days, inclusive; Info otherwise. A10 fires when the path has no entry in `prior.a10`, when the entry's `candidates` differ (a new conflict), or when the entry's `severity` is `info` and the severity is now High (one upgrade). It never fires a downgrade. The state keeps the path, its candidates and the highest severity delivered. Key `A10:<path>:<severity>:<asOf>`, thread `A10:<path>`. A path whose conflict is resolved leaves the state silently. A10 never treats a candidate as the term's value.
+Runs every day. For each term path whose status is `conflict`, with `candidates` its candidates' values as strings, sorted, without duplicates: the severity is High when the path is a date term and any candidate date lies from `asOf` to `asOf` plus 60 calendar days, inclusive; Info otherwise. A10 fires when the path has no entry in `prior.a10.conflicts`, when the entry's `candidates` differ (a new conflict), or when the entry's `severity` is `info` and the severity is now High (one upgrade). It never fires a downgrade. The state keeps the path, its candidates and the highest severity delivered. Each firing takes the next number after `a10.fired`, in code-unit order of path within a run, and the state's `fired` becomes the last number used. Key `A10:<path>:<number>`, thread `A10:<path>`. A path whose conflict is resolved leaves the state silently. A10 never treats a candidate as the term's value.
 
 ### Text
 
 Every firing's `footer` is exactly: `Information only, not advice. Your offering documents govern.`
 
-- **Percentages** are `100 × ratio` truncated toward zero to one decimal place, by integer arithmetic on the fraction, printed with one decimal and `%`. Truncation never shows a level above the one measured, so a close below the barrier never prints as the barrier.
+- **Percentages** are `100 × ratio` truncated toward zero to one decimal place, by integer arithmetic on the fraction, printed with one decimal and `%`. Truncation never prints a level above the one measured. Two ratios can still print alike: at a barrier that is not a whole tenth of a percent, such as `6005/10000`, a close at `6004/10000` is below it and prints `60.0%`. So bands are decided on the exact ratios, never on printed percentages, and the title names the band.
 - **Amounts** appear only in `detail`, as dollars with two decimals from cents.
-- **Safe tickers.** A ticker is safe when it is not a whole-word, case-insensitive match for "should", "buy", "sell" or "hold"; it is not 9 characters long with a valid CUSIP check digit (the tripwire's rule); it contains no run of 9 or more digits; and it is not, case-insensitively, the value of any `identifiers` term or of `issuer`. `<ticker>` below prints a safe ticker as itself and any other as `underlying <i>`, with `<i>` the member's 1-based position in `terms.underlyings.members`.
+- **Safe tickers.** A ticker is safe when it is not a whole-word, case-insensitive match for "should", "buy", "sell" or "hold"; no maximal run of letters and digits in it is 9 characters long with a valid CUSIP check digit (the tripwire's rule and its tokens, so a 10-character ticker made of such a run and a period is caught); it contains no run of 9 or more digits; and it is not, case-insensitively, the value of any `identifiers` term or of `issuer`. `<ticker>` below prints a safe ticker as itself and any other as `underlying <i>`, with `<i>` the member's 1-based position in `terms.underlyings.members`.
 - No text contains a CUSIP, an ISIN or the issuer's name. Text never uses "should", "buy", "sell" or "hold" (`AGENTS.md`, hard rule 12).
 - **Observation names.** `<obs>` is `Observation <k>` with `k` the row's or event's `scheduleIndex` plus 1, for kind `call`; `Final valuation` for kind `final`; `Observation` when `scheduleIndex` is `null`.
 
@@ -237,7 +243,7 @@ Every firing's `footer` is exactly: `Information only, not advice. Your offering
 | A9 T−30, T−7 | `Terms not yet verified, first observation on <F>` | as weekly | empty |
 | A10 | `Conflicting values for <path>` | `The terms file has <count> values for <path>.`, then ` A date in conflict is within 60 days.` when High | empty |
 
-A4's `detail` is `Expected payout: $<dollars> per $1,000.00.`; every other `detail` is empty.
+A4's `detail` is `Expected payout: $<dollars> per $1,000.00.`, or `Expected payout (provisional): $<dollars> per $1,000.00. Unverified: <paths>.` when a payout input is not `primary`; every other `detail` is empty.
 
 ## Frozen values
 
@@ -266,7 +272,7 @@ AC1 asserts, at each barrier, the band on each line and exit and one part in a m
 
 ### Percentages
 
-`3/4` → `75.0%`; `33/50` → `66.0%`; `5999/10000` → `59.9%`; `177/2000` → `8.8%`; `2/3` → `66.6%`; `1/1` → `100.0%`.
+`3/4` → `75.0%`; `33/50` → `66.0%`; `5999/10000` → `59.9%`; `177/2000` → `8.8%`; `2/3` → `66.6%`; `1/1` → `100.0%`; `6004/10000` → `60.0%`, which is Below at `b = 6005/10000` and prints as `6005/10000` would.
 
 ### Trading days
 
@@ -280,6 +286,13 @@ AC1 asserts, at each barrier, the band on each line and exit and one part in a m
 | `2027-01-15` | `2027-01-19` | `1` |
 | `2027-01-22` | `2027-01-22` | `0` |
 | `2025-12-31` | `2026-01-02` | `null` (before the calendar) |
+| `2027-02-30` | `2027-03-01` | `null` (not a real date) |
+| `2027-01-22` | `2027-1-25` | `null` (not an ISO date) |
+| `2027-01-22` | `2027-01-14` | `0` (`to` before `from`) |
+| `2061-01-03` | `2027-01-04` | `null` (after the calendar, though `to` is before `from`) |
+| `2060-12-29` | `2061-01-03` | `null` (after the calendar) |
+
+`inWindow`: `2027-01-22` at `asOf` `2027-01-22` is true (0), at `2027-01-29` true (5), at `2027-02-01` false (6); `2027-01-25` at `asOf` `2027-01-22` is false (a date after `asOf`, for which `tradingDaysAfter` gives 0).
 
 2027-01-16 and 2027-01-18 are not trading days: a run on either skips A1, A3, A4 and A8 with `not-a-trading-day`.
 
@@ -319,6 +332,16 @@ The same sequence with maturity `2027-12-31` (High from `2026-12-31`) fires each
 
 2027-03-01 at `37/50` fires A1 Watch on the first run; 2027-03-02 at `19/25` and 2027-03-03 at `4/5` fire nothing.
 
+### Sequence S1d: recovery from a stale spell, `b = 3/5`
+
+| `asOf` | `w` | Closes | Band after | Fires |
+| --- | --- | --- | --- | --- |
+| 2027-03-08 | `7/10` | one member stale (first run) | None | A8 stale, Notice; A1 suppressed `stale` |
+| 2027-03-09 | `37/50` | current | Watch | A1 Watch, Notice (the first measured run, though `w` rose from 2027-03-08) |
+| 2027-03-10 | `19/25` | current | Watch | — |
+
+With a measured first run on 2027-03-05 at `4/5` (None) before the stale run, 2027-03-09 fires the same A1 Watch.
+
 ### Sequence S2: A3, A4 and A8 around one observation
 
 A `NoteView` built in the test, shaped as `alertView` returns it, with the call observation of schedule index 2 on `2027-01-22` (so `Observation 3`), its term `primary` unless a case says otherwise. Terms built in the test with every critical term `primary`, maturity `2027-03-01`, and every member's closes current through each `asOf`.
@@ -338,8 +361,25 @@ A `NoteView` built in the test, shaped as `alertView` returns it, with the call 
 | 2027-01-22 | `called`, row `called`, payout `105000` | A4, High, detail `Expected payout: $1,050.00 per $1,000.00.`; no A3 result |
 | 2027-01-29 | `called`, first run | A4, High (window 5) |
 | 2027-02-22 | `called`, `next` null | — (no reminder after a call) |
+| 2027-01-22 | `called`, the date's term `document` | A4, High, title `Call condition appears met on 2027-01-22`, ` Unverified: dates.observation_schedule[2].` |
+| 2027-01-22 | `called`, `premium.rate_per_year` at `document` | A4, High, title `Call condition met on 2027-01-22`, detail `Expected payout (provisional): $1,050.00 per $1,000.00. Unverified: premium.rate_per_year.` |
+| 2027-02-01 | `called`, first run | — (window 6) |
 | 2027-01-22 | `unknown` with S03's `estimated-date` reason, no row for the date | — (no result, no call, no A8 missing) |
 | 2027-01-22 | one member has no close dated `2027-01-22`; `unknown` with a `close-missing` row | A8 missing, Critical, thread `obs:2027-01-22`; no A3 result |
+| 2027-01-29 | as above, first run, that member has closes from `2027-01-25` | A8 missing, Critical (window 5; a later close does not stand in) |
+| 2027-02-01 | as above, first run | — (window 6) |
+
+S2 is on a listed schedule, so the observation's own term is `dates.observation_schedule[2]`. One more live view: `asOf` `2060-12-29`, `next` an observation on `2061-01-03`, fires no reminder (`n` is `null`).
+
+### A8's observation dates
+
+Each case runs `alertView` on the golden terms named, with closes built in the test:
+
+| Case | `asOf` | Closes | Fires |
+| --- | --- | --- | --- |
+| `g01-called-first`, called on 2026-09-01, final valuation `2031-02-26` `primary` | 2031-02-26 | the golden closes, none on 2031-02-26 | — (no date after the call is a candidate; the stale check stops at a call) |
+| `g12-listed-after-final`, listed index 18 on `2031-03-03`, after the final valuation `2031-02-26` | 2031-03-03 | every member at its initial level on 2031-02-26, none on 2031-03-03 | — (2031-03-03 is not an observation date; 2031-02-26 has its closes) |
+| `g01-called-first` with `call.frequency` `unknown`, so the schedule is unavailable | 2031-02-26 | the golden closes | A8 missing, Critical, for each of the three members on 2031-02-26; A8 stale, Notice, for each; A1 suppressed `stale`; A9's weekly Notice (`call.frequency` is not verified); `skipped` holds A3 and A4 `evaluation-unavailable` and A8 `schedule-unavailable` |
 
 ### A8 stale
 
@@ -359,22 +399,28 @@ Latest close `2027-01-14`: `asOf` `2027-01-20` fires nothing (3); `2027-01-21` f
 | 2027-02-22 | T−7 High; the weekly Notice `folded` |
 | 2027-02-23 | — |
 
-A first run on `2027-02-23` fires the T−7 High only, folds the weekly Notice, and sets both flags. With a snooze set on `2027-01-05` until `2027-02-28`, the effective end is `2027-01-19`: runs on `2027-01-04` (Notice), `2027-01-11` and `2027-01-19` (`snoozed`), and `2027-01-20` (Notice).
+A first run on `2027-02-23` fires the T−7 High only, folds the weekly Notice, and sets both flags. With a snooze set on `2027-01-05` until `2027-02-28`, passed in with the state for the `2027-01-11` run, the effective end is `2027-01-19`: runs on `2027-01-04` (Notice), `2027-01-11` and `2027-01-19` (`snoozed`), and `2027-01-20` (Notice).
+
+Verified, then regressed: a first run on `2027-01-30` fires the T−30 High and folds the weekly Notice; on `2027-02-01` every critical term is `primary`, nothing fires, and the state keeps `lastNotice` `2027-01-30` and `high30`; on `2027-02-03` a term is back at `document`, and nothing fires (no second T−30 High, and 4 days since the last Notice); `2027-02-06` fires the weekly Notice; `2027-02-22` fires the T−7 High and folds the weekly Notice.
 
 ### A10
 
-`dates.maturity` in conflict between `2027-02-15` and `2027-02-16`: Info at `asOf` `2026-11-01` (106 days); nothing at `2026-12-16` (61 days); the High upgrade at `2026-12-17` (60 days); nothing at `2026-12-18`. When the candidates become `2027-02-15` and `2027-02-20` on `2026-12-20`, a High again (a new conflict). `call.level` in conflict: Info, once.
+`dates.maturity` in conflict between `2027-02-15` and `2027-02-16`, from a first run: Info at `asOf` `2026-11-01` (106 days), key `A10:dates.maturity:1`; nothing at `2026-12-16` (61 days); the High upgrade at `2026-12-17` (60 days), key `A10:dates.maturity:2`; nothing at `2026-12-18`. When the candidates become `2027-02-15` and `2027-02-20` on `2026-12-20`, a High again (a new conflict), key `A10:dates.maturity:3`, and when a second run that day sees `2027-02-15` and `2027-02-21`, another High, key `A10:dates.maturity:4`. `call.level` in conflict on its own: Info, once, key `A10:call.level:1`.
+
+### Invalid input
+
+Two largest sets of reasons that can occur together, each returned in this order. With `asOf` `2061-01-04`, `view.asOf` `2061-01-05`, and a prior state of another note and calendar, `asOf` `2062-01-02` and `version` 2: `outside-calendar`, `view-as-of-mismatch`, `state-other-note`, `state-other-calendar`, `as-of-before-state`, `state-invalid` (`version`). With `asOf` `2027-02-30` and the same prior state: `as-of-invalid`, `state-other-note`, `state-other-calendar`, `state-invalid` (`version`).
 
 ## Honesty tests (`alerts.honesty.test.ts`)
 
 Each must fail against a planted fault, which the PR body names:
 
-- A rise alone never fires A1: from any state a run returns, a series of runs in which `w` never falls fires no A1. A first run's band is an entry, not a rise (S1c).
+- A rise alone never fires A1: from any state a run returns, A1 never fires on a run whose `w` is at or above the `w` of the latest earlier run in which A1 measured a band (not skipped, not suppressed). With no such run, a band is an entry, not a rise: a first run (S1c) or the first run after a stale spell (S1d).
 - No firing's text contains "should", "buy", "sell" or "hold" as a word, and every footer is the fixed footer.
-- No field of any firing contains `$` outside `detail`, a digit run of nine or more, or the terms' `identifiers` or `issuer` values, for every firing in every frozen case and in adversarial cases built in the test: a member ticker equal to each of the four copy words, a 9-character ticker with a valid CUSIP check digit computed in the test (never written as a literal, so the tripwire stays clean), and a ticker equal to an identifier's value.
-- The unverified cap: an unverified input caps A1, an A3 reminder and an A3 result at Info, and never caps A4 or A8's missing close; an unverified term that is not a rule's input does not cap it (for example `premium.rate_per_year` at `document`, or an estimated schedule's `dates.observation_schedule`, for an A3 result on a primary date).
+- No field of any firing contains `$` outside `detail`, a digit run of nine or more, or the terms' `identifiers` or `issuer` values, for every firing in every frozen case and in adversarial cases built in the test: a member ticker equal to each of the four copy words, a 9-character ticker with a valid CUSIP check digit computed in the test (never written as a literal, so the tripwire stays clean), the same 9 characters followed by a period, and a ticker equal to an identifier's value.
+- The unverified cap: an unverified input caps A1, an A3 reminder and an A3 result at Info, and never caps A4 or A8's missing close; an unverified term that is not a rule's input does not cap it (for example `premium.rate_per_year` at `document`, or an estimated schedule's `dates.observation_schedule`, for an A3 result on a primary date); an unverified payout input marks A4's amount provisional and leaves its severity High.
 - The same input twice, the second with the first's state, gives no firing and the same state.
-- Shuffling `closes`, `rows`, members and candidates changes nothing in the result.
+- Shuffling `closes` and each conflict's candidates changes nothing in the result.
 
 ## What S06 takes from this
 
@@ -391,13 +437,13 @@ Core tests run with `pnpm --filter @keel/core test`, plugin tests with `pnpm --f
 | # | Criterion | Test file and what it asserts |
 | --- | --- | --- |
 | AC1 | Bands, exits and percentages hold | `alerts/evaluate.test.ts`: both band tables at all three barriers, each line and exit and one part in a million either side; `alerts/text.test.ts`: the percentage list |
-| AC2 | Trading days hold | `alerts/trading.test.ts`: the trading-day table and the two non-trading days |
-| AC3 | Sequences S1, S1b and S1c hold | `alerts/evaluate.test.ts`: each day, firings, `suppressed` and state deep-equal, carrying state; S1's High and Info variants |
-| AC4 | Sequence S2 holds | `alerts/evaluate.test.ts`: every row of S2, with `key`, `thread` and severity |
-| AC5 | A8, A9 and A10 hold | `alerts/evaluate.test.ts`: their frozen cases, each run with its prior state, including the A9 snooze and first-run cases and every A10 row |
+| AC2 | Trading days hold | `alerts/trading.test.ts`: the trading-day table, its malformed and outside-calendar rows, the `inWindow` rows and the two non-trading days |
+| AC3 | Sequences S1, S1b, S1c and S1d hold | `alerts/evaluate.test.ts`: each day, firings, `suppressed` and state deep-equal, carrying state; S1's High and Info variants |
+| AC4 | Sequence S2 holds | `alerts/evaluate.test.ts`: every row of S2 and its outside-calendar view, with `key`, `thread` and severity |
+| AC5 | A8, A9 and A10 hold | `alerts/evaluate.test.ts`: their frozen cases, each run with its prior state, including the A9 snooze, first-run and verified-then-regressed cases and every A10 row with its key; `packages/plugin-mln/src/alerts.test.ts`: the three rows of A8's observation dates |
 | AC6 | The text holds | `alerts/text.test.ts`: each row of the Text table, for one firing per row, deep-equal on all five fields, plus the safe-ticker fallback |
-| AC7 | Invalid input is refused whole | `alerts/evaluate.test.ts`: each `InvalidReason` alone; all of them together, in order; and a `state-invalid` case for each shape rule under Evaluation, with no firing |
-| AC8 | The adapter decides nothing | `packages/plugin-mln/src/alerts.test.ts`: for golden cases `g03-live`, `g01-called-first`, `g08-unknown-missing` and `g11-estimated-stop`, and `g02-called-second` with `dates.final_valuation` removed, every field of `alertView`'s view equals the S03 result it copies; the last keeps an `evaluated` `called` evaluation; `evaluateAlerts` on `g01-called-first`'s view at its next scheduled date fires no A3 reminder; on `g11-estimated-stop`'s view fires no A3 result or A4 |
+| AC7 | Invalid input is refused whole | `alerts/evaluate.test.ts`: each `InvalidReason` alone; the two sets under Invalid input, in order; and a `state-invalid` case for each shape rule under Evaluation, with no firing |
+| AC8 | The adapter decides nothing | `packages/plugin-mln/src/alerts.test.ts`: for golden cases `g03-live`, `g01-called-first`, `g08-unknown-missing` and `g11-estimated-stop`, and `g02-called-second` with `dates.final_valuation` removed, every field of `alertView`'s view equals the S03 result it copies; the last keeps an `evaluated` `called` evaluation; `evaluateAlerts` on `g01-called-first`'s view on `2026-11-30`, one trading day before its next scheduled date `2026-12-01`, fires no A3 reminder; on `g11-estimated-stop`'s view fires no A3 result or A4 |
 | AC9 | Honesty tests pass, and each can fail | `alerts.honesty.test.ts` under `pnpm verify`; the PR body names each planted fault |
 | AC10 | Purity | `alerts/alerts.purity.test.ts`, on the pattern of `schedule/schedule.purity.test.ts`, with each of its parts: discovery of the alerts sources that fails when it finds none; the negative and positive checker snippets; the runtime stubs, each counted; and `sameTwice` on each public function. The new core files use no clock, randomness, console, locale or I/O, and import only relative files inside `packages/core/src`; `packages/plugin-mln/src/alerts.ts` imports only `@keel/core` and relative files, as S03's Purity says, checked by resolving its imports |
 | AC11 | Nothing else changes | `git diff --stat origin/main...HEAD -- packages/store apps schemas tools fixtures` prints nothing; no `package.json` dependency field and no `pnpm-lock.yaml` line changes |
@@ -411,12 +457,14 @@ Every claim in the acceptance criteria has at least three mutants that the suite
 - `≥` in place of `>` at each exit, at all three barriers (AC1's exit rows); the old jump to the raw band in place of the stepwise exit (S1b, 2027-02-02 and 2027-02-03);
 - `≤ 5` in place of `< 5` in no-repeat (S1, 2027-01-22);
 - a weekday-only count in place of the calendar (the trading-day table, 2027-01-18);
-- `< 5` in place of `≤ 5` in the result window (S2, 2027-01-29), and `≤ 6` (S2, 2027-02-01);
+- `< 5` in place of `≤ 5` in `inWindow`, and `≤ 6`, killed through each rule that calls it: the A3 result (S2, 2027-01-29 and 2027-02-01), A4 (S2's called rows on the same dates) and A8's missing close (S2's missing rows on the same dates); and the `date ≤ asOf` test removed (the `inWindow` row for 2027-01-25);
 - `≥ 3` in place of `> 3` in A8, and a `null` read as fresh (the A8 stale cases);
 - `61` in place of `60` in A10 (2026-12-16 and 2026-12-17), and no upgrade (2026-12-17);
-- the unverified cap removed from A1 and from an A3 reminder, and added to A4 (S1's Info variant, S2's estimated rows, S2's called row);
-- firing on a better band (S1, 2027-01-13); reminders after a call (S2, 2027-02-22); the weekly Notice not folded (A9, 2027-01-30); a snooze that slides (A9's snooze case);
-- the safe-ticker test removed (the honesty test's adversarial tickers); truncation replaced by half-up (`177/2000`, `5999/10000`).
+- the unverified cap removed from A1 and from an A3 reminder, and added to A4 (S1's Info variant, S2's estimated rows, S2's called row whose date's term is `document`); the payout qualifier removed (S2's `premium.rate_per_year` row);
+- A8's candidate dates not bounded by the call, not bounded by the final valuation date, or skipped whole when the schedule is unavailable (the three rows of A8's observation dates); a later close read as the missing one (S2, 2027-01-29);
+- firing on a better band (S1, 2027-01-13); reminders read from the schedule's next date in place of `next` (AC8's `g01-called-first` case on 2026-11-30); the weekly Notice not folded (A9, 2027-01-30); a snooze that slides (A9's snooze case); the escalation flags cleared on verification (A9's regressed case, 2027-02-03); a stale run read as a measurement (S1d, 2027-03-09);
+- A10's key without its number (the two 2026-12-20 runs);
+- the safe-ticker test removed, and applied to the whole ticker in place of each run (the honesty test's adversarial tickers, the period case for the latter); truncation replaced by half-up (`177/2000`, `5999/10000`).
 
 ## Dependencies
 

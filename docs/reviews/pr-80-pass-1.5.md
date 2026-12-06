@@ -56,3 +56,47 @@ Every disposition rests on a run in this session in the PM's clone of PR #80 at 
 ## What the re-read gets
 
 Codex re-reads the commit that adds this brief, at the head that `git ls-remote` shows for `docs/s05-spec`, by R80.1, and checks each fix above against its finding. Decisions 8 to 13 and 15 to 17 stay the PM's, open on their merits.
+
+## After re-read 1
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 1, [7445457434](https://github.com/BeniCheni/keel/pull/80#issuecomment-7445457434), at head `1dc09c45e645e2baa3259526ed0a621f5a1ca0c5`. It found F1, F2, F3, F5, F10 and F16 fixed; F4, F6 to F9, F11 to F15 and F17 open in part; F18 open; and two new findings, F19 (High) and F20 (Medium). The PM reproduced each open and new finding and accepts all of them. All but F18 are fixed in one Claude commit, the one that adds this section; F18 stays with idea 50.
+
+### Probes
+
+Each ran in this session in the PM's clone of PR #80 at `1dc09c4`, after `pnpm install --frozen-lockfile --offline`. The engine probes are a script in the PM's receipts (`reread1-probes.mts`) that imports `@keel/core` and `@keel/plugin-mln` from the clone; the frozen values come from the script the PR body prints.
+
+| Probe | Result |
+| --- | --- |
+| `evaluateNote` on `g01-called-first` at `2031-02-26`, its `primary` final valuation date; its closes on that date | `called`, one row `call:2026-09-01:called`, `next` null; 0 closes. Under `1dc09c4`'s A8, the final date is evidenced and in the window, so it would raise a Critical for each member (F19) |
+| `observationSchedule` and `evaluateNote` on `g12-listed-after-final` at `2031-03-03` | listed, 19 entries, the last (index 18) `2031-03-03` `primary`, after the final valuation `2031-02-26`; the evaluation is `unavailable`, `listed-after-final-valuation` index 18. `1dc09c4`'s A8 took index 18 as an observation date (F4) |
+| `observationSchedule` on `g01-called-first` with `call.frequency` `unknown` | `unavailable`, `input-unknown` for `call.frequency`, while `dates.final_valuation` stays `primary`. `1dc09c4` skipped the whole missing check (F4) |
+| `evaluateNote` on `g01-called-first` with `premium.rate_per_year` at `document` | `called`, payout `104250`, `unverified` names `premium.rate_per_year`; the rate is not among `1dc09c4`'s observation inputs, so A4's amount printed unqualified (F7) |
+| `sed -n 69,71p;222p packages/plugin-mln/src/engine.ts` | `callMonths` is `nonCall + scheduleIndex × step`; `buildRow` replaces the worst member only on a strictly lower ratio, so the first member listed wins a tie (F7, F8) |
+| `sed -n 49,70p tools/tripwire/scan.mjs` | the tripwire splits text into maximal runs of letters and digits and tests each 9-character run; `1dc09c4`'s safe-ticker test looked only at the whole ticker (F13) |
+| `observationSchedule` on `g01-called-first`; trading days from `2026-11-30` to `2026-12-01` | `0:2026-09-01:primary 1:2026-12-01:estimate`; 1. At `1dc09c4` AC8 ran at `2026-12-01` itself, where no reminder can fire, so a schedule-reading mutant survived (F15) |
+| The frozen-values script, new rows | `tradingDaysAfter` `null` for `2027-02-30`, `2027-1-25`, `2061-01-03` before `2027-01-04`, and `2060-12-29` to `2061-01-03`; `0` for `2027-01-22` to `2027-01-14`; `inWindow` true at 0 and 5, false at 6 and for a date after `asOf`; `6004/10000` and `6005/10000` both `60.0%`, `6004/10000` Below at `b = 6005/10000`; S1d fires Watch on 2027-03-09 after a stale first run; A9's regressed trace fires no second T−30; A10's keys `:1` to `:4` |
+| `sed -n 27,28p docs/specs/s05-alert-evaluator.md` at `1dc09c4` | Decision 11 promised one desktop notification a month, which S2's capped T−1 row contradicts and which is a delivery budget (F20) |
+| `sed -n 168p docs/specs/s05-alert-evaluator.md` at `1dc09c4` with the A9 snooze row | every state date had to be on or before `prior.asOf`, and the frozen snooze is set on `2027-01-05`, after the `2027-01-04` run (F9) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F4 | High | accept | Reproduced: the probes above for `g12-listed-after-final` and for an unavailable schedule. | A8: a schedule date counts only within the terms' bounds (on or after the first call observation, on or before the final valuation date, or maturity without one); the evidenced final valuation date counts whether or not the schedule is available, with `schedule-unavailable` still listed; a close must be dated exactly `d`. Frozen: the three rows of "A8's observation dates" and S2's 2027-01-29 missing row with later closes present. |
+| F6 | High | accept | Reproduced: AC2 and AC4 had no malformed endpoint and no `next` past the calendar. | Trading days: `null` takes precedence over `0`; frozen malformed and outside-calendar rows, and `inWindow` rows. S2: a live `next` on `2061-01-03` at `2060-12-29` fires no reminder. AC2 and AC4 name them. |
+| F7 | High | accept | Reproduced: the premium-rate probe above. | Evaluation names A4's payout inputs (`premium.rate_per_year`, `premium.accrual`, `call.non_call_months`, `call.frequency`). A4 keeps High; "appears met" reads the observation's inputs, and the amount is marked provisional, with paths, when a payout input is unverified. Text and S2's `premium.rate_per_year` row freeze it. |
+| F8 | Medium | accept | Reproduced: `as-of-invalid` skips the checks that read `asOf`, so all reasons cannot hold at once; the tie rule above makes member order meaningful. | Evaluation names the skipped checks. "Invalid input" freezes the two largest compatible sets, and AC7 asserts them. Only the order of `closes` and of a conflict's candidates is promised not to matter; members' order is part of the terms and `rows` come in date order. The honesty test shuffles only those two. |
+| F9 | Medium | accept | Reproduced: the snooze row above, and `1dc09c4`'s reset cleared both flags. | A snooze's dates are exempt from the `prior.asOf` bound and need `setOn ≤ asOf`. On verification A9 clears only the snooze and keeps `lastNotice`, `high30` and `high7`. Frozen: the verified-then-regressed trace. |
+| F11 | Medium | accept | Reproduced by reading: two candidate sets at one path, severity and date shared `A10:<path>:<severity>:<asOf>`. | Decision 16: two firings share a key only when they report the same fact. A10's state is `{ fired, conflicts }`, and its key is `A10:<path>:<number>`, a count that never repeats; values stay out of keys. Frozen: two runs on 2026-12-20, keys `:3` and `:4`. |
+| F12 | Medium | accept | Reproduced: `6004/10000` and `6005/10000` both print `60.0%`. | Text: truncation never prints above the level measured; two ratios can print alike at a barrier that is not a whole tenth of a percent, so bands use exact ratios and the title names the band. Frozen in the percentage list. |
+| F13 | High | accept | Reproduced: the tripwire's tokens above; a 9-character check-digit-valid run plus a period fits the ticker pattern. | Decision 17 and Text: the CUSIP test applies to each maximal run of letters and digits. The honesty test adds that ticker, computed at run time, and the mutation floor names the whole-ticker mutant. |
+| F14 | High | accept | Reproduced: a stale first run carries None, and a fresh run at a higher ratio inside Watch fires. | The PM's policy: a stale run measures nothing, so the first measured run after it is an entry. A1 says so; S1d freezes both a stale first run and a measured run before the stale one. The honesty test now compares with the latest run that measured a band. |
+| F15 | High | accept | Reproduced: S2's only called row is all `primary`, and AC8's `g01` case ran on a date where no reminder can fire. | A4 gains a called row whose date's term is `document`. A3's reminders read only `next`, with no status check of their own, and the mutant is a reminder read from the schedule, killed by AC8's `g01` case on 2026-11-30. One shared `inWindow` predicate serves A3, A4 and A8, with both ends frozen for each. |
+| F17 | Medium | accept | Reproduced: the body's clock times came from a command that prints the current time. | The PR body drops historical clock times and cites timestamped verify logs in the PM's receipts instead. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F19 | High | accept | Reproduced: the `g01-called-first` probe above. | Decision 15 and A8: when the evaluation is `called`, no date after the called row's is a candidate. Frozen: `g01-called-first` at `2031-02-26` fires nothing. |
+| F20 | Medium | accept | Reproduced: the Decision 11 line above. | Decision 11: A3 contributes at most one High per observation, none when the T−1 reminder is capped; the monthly budget is S06's. |
+
+### What re-read 2 gets
+
+Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`.
