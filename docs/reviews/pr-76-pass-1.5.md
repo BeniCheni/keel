@@ -130,3 +130,15 @@ Still owed, in a later ideas PR, since a records PR touches only `docs/reviews/*
 out-of-scope items. Ideas 75, 93 and 95 cite `AGENTS.md` lines stale since #65; `AGENTS.md:99` and
 `GLOSSARY.md:188` list the brief's parts without Scope and its requirement lines; idea 74 could also cover the Pass 1
 prompt. This records PR's own merge line rides in the next records PR.
+
+#76's records PR, #77, merged at 11:13:49 EST on 2026-12-05 as squash `954284b`, from reviewed head `f4306ff`
+(`gh pr view 77 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`). Its records cold read
+([7439661483](https://github.com/BeniCheni/keel/pull/77#issuecomment-7439661483), Codex) found two Lows: the PR
+body gave the receipts' hashes without the diffs that show the copies, fixed in the body, and this file gave the
+squash's CI count without its command, which `5de44a5` fixed. Re-read 1
+([7439954763](https://github.com/BeniCheni/keel/pull/77#issuecomment-7439954763)) found both fixed and one Low, F3:
+the squash comparison above could not run in a fresh clone without #76's reviewed head, and `f4306ff` added the fetch
+and a SHA check. Re-read 2 ([7440471386](https://github.com/BeniCheni/keel/pull/77#issuecomment-7440471386)) found
+F1 to F3 fixed and one Low in the body, F4, on which commits the PM's `pnpm verify` runs used; at Pass 3 Beni ruled
+"Yes, fix F4" (11:12:01 EST), and the body names all three. Pass 2.5's out-of-scope items above landed in PR #78, as
+squash `fa49e2f`. This merge line rides in #78's records PR.
