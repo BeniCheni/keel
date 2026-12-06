@@ -11,6 +11,7 @@ Both were given on 2026-12-05 at about 15:40 EST in the PM's session, on the que
 - **R80.1, "Codex re-reads (Recommended)"**, to the review depth Pass 0 asked about: Codex re-reads each fix commit until one finds the spec mergeable, with no Pass 2 or Pass 2.5, as R60.3 gave PR #60.
 - **R80.2, "First call observation (Recommended)"**, to which observation A9's two Highs count from: `dates.first_call_observation`, as story 6.5 says, rather than the first observation whose date is still a planning date. The spec records it as Decision 14.
 - **R80.3, "Post as is (Recommended)"**, given on 2026-12-06 at about 10:08 EST on the same card, after Codex stopped re-read 2 unposted because `main` moved from `fa49e2f` to `01d4c03` (PR #81, records only). Codex posted its review of `55a8044` against `fa49e2f` with a note on the move, and the PM merges `main` into #80 with the next fix commit.
+- **R80.4, "Re-read 9 last (Recommended)"**, given on 2026-12-06 at about 17:15 EST on the same card, after re-read 8: Codex's re-read 9 of `61c0841` is the last. The PM fixes whatever it finds with no re-read 10, anything left goes into the S05 build brief, and Beni decides the merge.
 
 ## How this brief adjudicated
 
@@ -316,3 +317,32 @@ Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-rea
 ### What re-read 9 gets
 
 Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
+
+## After re-read 9
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 9, [7466282359](https://github.com/BeniCheni/keel/pull/80#issuecomment-7466282359), at head `61c0841967b7507055578f01ed0e04d1f236279a`. It found thirty-three findings fixed (F1 to F17, F19 to F28, F30 to F35); F29, F36 and F37 open in part; F18 open; and one new finding, F38 (High). It marked F29, F36, F37 and F38 to be fixed in this spec before merge, and F18 to be carried into the S05 build brief. The PM reproduced each and accepts all of them. By R80.4 this is the last re-read: the fixes are in one Claude commit, the one that adds this section, and no re-read 10 follows.
+
+### Probes
+
+`node reread9-probes.mts <clone>`, run on Node 24.22.2 and 26.13.0 at `61c0841` with the same output on both.
+
+| Probe | Result |
+| --- | --- |
+| `g02-called-second` with its `2026-12-01` listed entry at `unknown`, through `loadTerms`; the four-entry, five-entry and same-length snapshots of the frozen A10 trace with `[1]` empty, under a code-unit sort and a default sort | the terms load and the entry's snapshot is empty; every snapshot changes order under both sorts, so a sorting writer is caught, where the old trace's all-dated list kept its order (F29) |
+| `g02-called-second` with `dates.observation_schedule[0]` at `document` and `barrier.level` `8000`, at `2026-09-01` | `live`, its one row `2026-09-01` `not-called` on `asOf` itself, and metrics available, worst `CHRL` at `9499/10000`, inside Watch: a row dated on `asOf` decides whether the note is live (F36) |
+| `g03-live` at `2028-01-14` with every member's close on `2028-01-13`, then `ALFA`'s also on `2028-01-14` | metrics dated `2028-01-13`; then `unavailable` (`close-missing`): a complete earlier date does not restore metrics once any member has a later close (F37) |
+| `g02-called-second` with both listed dates `primary` and `call.level` at `document` (`9500`), at `2026-11-30`; then `call.level` `5000` | `live`, row `2026-09-01` `not-called`, `next` a call on `2026-12-01`; at `5000`, `called` on `2026-09-01` with `next` null: the reminder rests on the earlier row's call level (F38) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F18 | Medium | accept, carried | Unchanged: idea 50 carries it, and Codex marks it for the build brief. | The S05 build brief gates the demo check on a demo entry point. |
+| F29 | High | accept | Reproduced: the first probe above. | The return rule exempts `a10.schedule`'s outer list, as the shape rule already did. The frozen list has an `unknown` entry at `[1]`, whose empty snapshot entry moves under any sort, and the trace asserts the whole returned `a10.schedule` on each run. |
+| F36 | High | accept | Reproduced: the second probe above. | Decision 10 says each row is on or before `asOf`, not before it. S1 gains a same-day variant: the earlier row dated `2027-01-05`, and each firing from that day on is Info. |
+| F37 | Medium | accept | Reproduced: the third probe above. | The pause copy says "on the latest close date", defined in the Text table as the latest date, on or before `asOf`, on which any underlying has a close. Frozen: the complete earlier date plus one later close, a third staggered-closes row. |
+| F38 | High | accept | Reproduced: the fourth probe above. | Decision 10 and A3: a reminder rests on each row's inputs, its date's own term and the terms that decided its outcome, not only its date. Frozen: the `call.level` T−1 at Info under Later rows on earlier unverified terms. |
+
+### What happens next
+
+By R80.4 no re-read 10 follows. Beni decides the merge. The S05 build brief carries F18, and the build's own review checks the implementation against this spec.
