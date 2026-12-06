@@ -287,3 +287,32 @@ Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-rea
 ### What re-read 8 gets
 
 Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
+
+## After re-read 8
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 8, [7465852749](https://github.com/BeniCheni/keel/pull/80#issuecomment-7465852749), at head `92f7200e80081fef0039be67dacbd6263340493a`. It found thirty-two findings fixed (F1 to F16, F19 to F28, F30 to F35); F17 and F29 open in part; F18 open; and two new findings, F36 (High) and F37 (Medium). The PM reproduced each and accepts all of them. The fixes are in one Claude commit, the one that adds this section.
+
+### Probes
+
+`node reread8-probes.mts <clone>`, run on Node 24.22.2 and 26.13.0 at `92f7200` with the same output on both.
+
+| Probe | Result |
+| --- | --- |
+| `g02-called-second`'s listed entries at `2027-03-01` and `2027-06-01` both replaced by a conflict between `2027-03-01` and `2027-03-02`, through `loadTerms` | the terms load; slots `[2]` and `[3]` hold equal entries; of 19 snapshot entries, sorting and removing duplicates leaves 18 and loses the order, so the state's sorted-and-unique list rule breaks Decision 19 (F29) |
+| `g02-called-second` with `dates.observation_schedule[0]` at `document`, `evaluateNote` at `2026-11-30`; then that date at `2026-09-02` | `live`, `next` a call on `2026-12-01`, `scheduleIndex` 1, evidenced; corrected, `called` with `next` null: the T−1 High rests on the earlier date (F36) |
+| `g03-live` at `2028-01-14` with `ALFA`'s close on `2028-01-14` and the others' on `2028-01-13`; then all on `2028-01-13` | every member fresh, yet metrics `unavailable` (`close-missing`) and the evaluation `unknown`; all on one date, metrics available, dated `2028-01-13`: S03 needs every member's close on the latest date any has one (F37) |
+| `rg -n 'prints the engine facts behind every row' pr-body.md` on body r9, and the spec's Frozen values intro | the golden-terms probe is said to print every row on golden terms, but F33's and the `g03-live` stale rows come from the re-read 7 probe; the spec says "both scripts" (F17) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F17 | Medium | accept | Reproduced: the last probe above. | The body says which probe prints which golden rows; the spec's Frozen values intro names the four scripts. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F29 | High | accept | Reproduced: the first probe above. | Decision 19 and the state's shape: `a10.schedule`'s outer list keeps the terms' order and its equal entries, and only each entry's candidates are sorted. Frozen: a second run on `2026-11-03` passed the five-entry state with `[2]` and `[3]` equal fires nothing and passes the shape check. |
+| F36 | High | accept | Reproduced: the second probe above. The PM had kept reminders on their own date's term; Codex's case shows the reminder itself would not exist. | Decision 10 and A3: a reminder's inputs include the own term of each row's date, and a capped reminder says ` Unverified: <paths>.` in place of "The date is not yet verified". A1 rests on the same dates, for the same reason, with its own variant in S1. Frozen: the `2026-11-30` T−1 at Info on `g02-called-second`. |
+| F37 | Medium | accept | Reproduced: the third probe above. | Text: the pause copy says until every underlying has a current close on the same date. Frozen: the staggered-closes rows on `g03-live`, A8 silent and A1 skipped `metrics-unavailable`, then metrics available on one date. |
+
+### What re-read 9 gets
+
+Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
