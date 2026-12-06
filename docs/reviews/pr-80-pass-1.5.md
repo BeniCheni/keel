@@ -227,3 +227,32 @@ Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-rea
 ### What re-read 6 gets
 
 Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
+
+## After re-read 6
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 6, [7461691826](https://github.com/BeniCheni/keel/pull/80#issuecomment-7461691826), at head `cf4ab1dfd33d7bd2a2da2fb7b1978edb5531381e`. It found twenty-six findings fixed (F1 to F16, F19 to F28); F17, F29 and F30 open in part; F18 open; and two new findings, F31 (High) and F32 (Medium). The PM reproduced each and accepts all of them. The fixes are in one Claude commit, the one that adds this section.
+
+### Probes
+
+| Probe | Result |
+| --- | --- |
+| The frozen-values script's percentage rule on `1000000/1` at `cf4ab1d` | `100000000.0%`, a nine-digit run in `happened` for a valid call, which the honesty test forbids; with the grouping added, `100,000,000.0%` (F31) |
+| `formatRatio(levelRatio(6000))` and `"barrier" in noteMetrics(...)` on `g03-live` | `3/5`; `false`: `noteMetrics` has no barrier field, so AC8's field-by-field copy could not cover `barrier` (F32) |
+| Decision 19 at `cf4ab1d`, with an entry inserted before a conflicted one and holding the same candidates | the new `[2]` matched the remembered `[2]` and was suppressed, and the shifted `[3]` fired as new; a deletion could likewise let a shifted conflict inherit an index (F29) |
+| `sed -n 231p docs/specs/s05-alert-evaluator.md` at `cf4ab1d` | "No text contains ... the issuer's name": an issuer named `Observation` makes the required g02 title break the rule (F30) |
+| `rg -n 'neither script runs' pr-body.md` and the frozen-values script's `A10` lines | the script prints the dated `dates.maturity` trace, so the body's "neither script runs the A10 cases" was too broad (F17) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F17 | Medium | accept | Reproduced: the last probe above. | The body says the frozen-values script prints the dated A10 trace and the grouped percentages, and that the A10 member, change-of-length and counter cases are tests built from the spec. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F29 | Medium | accept | Reproduced: the third probe above. | Decision 19: a listed entry's fact path carries the list's length, `dates.observation_schedule[<i>]@<n>`, so any insertion or removal makes every listed conflict new for one run, and the counter carries on. Frozen: insertion of an equal conflict (both fire) and removal (fires again). |
+| F30 | Medium | accept | Reproduced: the fourth probe above. | Text: the rule is about what is substituted. The issuer, an identifier, or a ticker equal to either is never substituted, and fixed copy equal to such a value is not a substitution. |
+| F31 | High | accept | Reproduced: the first probe above. | Text: percentages group their whole part in threes with commas, as amounts do, keeping exact truncation. Frozen: `12345/100` and `1000000/1`, and the A4 row at `1000000/1`; the honesty test adds a ticker with a nine-digit run as the untrusted control. |
+| F32 | Medium | accept | Reproduced: the second probe above. | `alertView`'s `barrier` is `formatRatio(levelRatio(terms.barrier.level.value))`, the projection `solveMetrics` uses, and AC8 asserts it separately (`3/5` for `g03-live`). |
+
+### What re-read 7 gets
+
+Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
