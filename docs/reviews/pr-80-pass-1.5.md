@@ -346,3 +346,13 @@ Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-rea
 ### What happens next
 
 By R80.4 no re-read 10 follows. Beni decides the merge. The S05 build brief carries F18, and the build's own review checks the implementation against this spec.
+
+## After the merge
+
+Added by the PM on 2026-12-06 (America/New_York), after Beni merged #80.
+
+- Beni merged #80 at 18:27:10 EST on 2026-12-06 (23:27:10Z) as squash `9146e38`, from reviewed head `585f0e2` (`gh pr view 80 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`). The squash's tree equals the reviewed head's, `db32db2` (`git fetch origin pull/80/head && git rev-parse '9146e38^{tree}' '585f0e2^{tree}'`; the commits below need the same fetch).
+- `verify` and the five other checks passed on `9146e38` (`gh api repos/BeniCheni/keel/commits/9146e38f6cc5af8b008843b9f89401608d8c1178/check-runs`), as they had on `585f0e2`.
+- The squash message carries `Co-authored-by: Claude <noreply@anthropic.com>` and no other trailer (`git log -1 --format=%B 9146e38`). `AGENTS.md` (Merge gate) asks for a trailer for every vendor that wrote or reviewed, and Codex gave Pass 1 and nine re-reads, so `Co-authored-by: Codex <noreply@openai.com>` is missing. A merged commit is not rewritten; this line records it.
+- In all: thirteen commits, all Claude's, one a merge of `main` (`git log --format='%h %an' 01d4c03..585f0e2`). Codex's Pass 1 and nine re-reads found F1 to F38, 21 High and 17 Medium at their latest severity, F29 raised from Medium to High in re-read 7. The PM accepted all of them and fixed all but F18 in the spec. Beni's rulings R80.1 to R80.4 shaped the review; by R80.4, re-read 9 was the last.
+- Owed: the S05 build brief, which carries F18 (idea 50: the demo check waits for a demo entry point), and, before a Fable build, the PM's check of the Fable share. The PM's working clone was removed after the merge.
