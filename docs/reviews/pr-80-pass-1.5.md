@@ -167,3 +167,36 @@ Each ran in this session in the PM's clone of PR #80 at `177fcd3`. The golden-te
 ### What re-read 4 gets
 
 Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
+
+## After re-read 4
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 4, [7460501005](https://github.com/BeniCheni/keel/pull/80#issuecomment-7460501005), at head `1b3ff80dd532aa3036234b7f200dcd036b11227a`. It found F1 to F16 and F19 to F22 fixed, twenty in all; F17 open in part; F18 open; and five new findings, F23 to F27 (one High, four Medium). The PM reproduced each and accepts all of them. The fixes are in one Claude commit, the one that adds this section.
+
+### Probes
+
+Each ran in this session in the PM's clone of PR #80 at `1b3ff80`. The two scripts the PR body prints gain the cases below; each prints the same output on both Nodes.
+
+| Probe | Result |
+| --- | --- |
+| The frozen-values script's A1 simulation with `b` `3/5` on `2027-03-15` and `7/10` on `2027-03-16` | `79/100` is None at `3/5`; `4/5` is Watch at `7/10` (lines `7/8` and `77/100`) and fires. At `1b3ff80` the honesty test forbade any A1 firing on a rise, so a correct build would fail it (F25) |
+| `evaluateNote` on `g05-final-fixed-par` with maturity moved to `2031-03-10`, at `2031-03-05`; its latest closes | `final-fixed`, `next` the maturity; every member's latest close `2031-02-27`, 4 trading days back. At `1b3ff80` A8's stale check ran there and its text promised that barrier alerts resume, though A1 had stopped for good (F26) |
+| Sorting `members` after appending `TSAA` to `TSTA`, `TSTB`, `TSTC` | `TSAA` would take `m1`, whose `2027-01-22:m1` is already in `a8.missing`, so its Critical would be suppressed. At `1b3ff80` the frozen rows only appended tickers that sort last (F27) |
+| A10 at `1b3ff80` with `TSTB`'s `initial` in conflict, before and after a reorder | the state remembered `underlyings.members[1].initial`; after the reorder the same conflict sits at `underlyings.members[0].initial`, an unseen path, and fires again (F23) |
+| A10's `candidates` at `1b3ff80` | values from the terms file as strings; an `issuer` conflict can hold a value equal to a ticker, which Decision 17 said the state held only in `a8.members` (F24) |
+| The golden-terms probe at `1b3ff80` | it printed no evaluation or metrics for `g01-called-first` at its golden `asOf`, nor for `g12-listed-after-final` with its built closes, though the body said it covered every row and AC8 case (F17) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F17 | Medium | accept | Reproduced: the last probe above. | The probe prints `g01-called-first` at `2026-09-01` (`called`; metrics dated `2026-09-01`) and the `g12-listed-after-final` row with every member at its initial level on `2031-02-26` (`unavailable`; metrics dated `2031-02-26`, worst `1/1`), and the `g05` case. The body says it omits the gate's run times, and that the clock times it does give are when Beni ruled. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F23 | Medium | accept | Reproduced by reading A10 at `1b3ff80`. | The member list moves to the state's top level, `members`, extended on every run before the rules. A10 remembers a conflict by its fact path, with a member's index replaced by its token (`underlyings.members.m2.initial`); keys and threads use it, text the current path. Frozen: the member conflict across a reorder. |
+| F24 | Medium | accept | Reproduced by reading. | Decision 17: the state names members only by token outside `members`, and A10's `candidates` are terms values, whatever they hold; S06 stores the state beside the terms. |
+| F25 | High | accept | Reproduced: the first probe above. | The honesty test's rise rule applies only when `b` is the same on both runs. Frozen: S1e, a verified barrier change that enters Watch on a rise; the mutation floor names band lines kept at the old barrier. |
+| F26 | Medium | accept | Reproduced: the second probe above. | Decision 15 and A8: the stale check stops at `final-fixed` too; the missing-close check still runs. Frozen: the `g05-final-fixed-par` row under A8 stale; the mutation floor names the mutant. |
+| F27 | Medium | accept | Reproduced: the third probe above. | A fourth row of A8 after a reorder appends `TSAA`, which sorts first, and asserts it takes `m4` while `m1` to `m3` keep their missing keys; the mutation floor names sorting. |
+
+### What re-read 5 gets
+
+Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
