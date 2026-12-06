@@ -138,3 +138,32 @@ Each ran in this session in the PM's clone of PR #80, after `pnpm install --froz
 ### What re-read 3 gets
 
 Codex re-reads the two commits after `55a8044` (the merge of `main` and the fix commit that adds this section), by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
+
+## After re-read 3
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 3, [7460155308](https://github.com/BeniCheni/keel/pull/80#issuecomment-7460155308), at head `177fcd39de854be377d8763e673cf0d53f9f0e39`. It found F1 to F3, F5 to F12, F14 to F16 and F19 to F21 fixed; F4, F13 and F17 open in part; F18 open; and one new finding, F22 (High). The PM reproduced each and accepts all of them. The fixes are in one Claude commit, the one that adds this section.
+
+### Probes
+
+Each ran in this session in the PM's clone of PR #80 at `177fcd3`. The golden-terms probe the PR body prints (`reread2-probes.mts`) gains the cases below; its output on both Nodes is identical.
+
+| Probe | Result |
+| --- | --- |
+| Codex's F4 reproduction: `g12-listed-after-final` with its final valuation date at `2031-03-05` and its last listed date at `2031-03-04`, `evaluateNote` and `noteMetrics` at `2031-03-04` with no closes | index 18 `2031-03-04` `primary`, maturity `2031-03-03`; `unavailable`, `final-valuation-after-maturity`, `listed-after-maturity` (index 18) and `final-valuation-off-cycle`; metrics `unavailable` (`no-close`); no critical term unverified. At `177fcd3` a listed date needed only to be on or before the final valuation date when one was stated, so A8 would raise a Critical for each member on a date after maturity (F4) |
+| `node -p '/^[A-Z][A-Z0-9.]{0,9}$/.test("A8") && "A8:stale:m1:2027-01-22".includes("A8")'` | `true`: a valid ticker can equal fixed key syntax, so `177fcd3`'s substring assertion would fail a correct build (F13) |
+| `g01-called-first` with its second ticker changed to the first | `loadTerms` refuses it (`duplicate-ticker`), so a ticker names one member within a note. At `177fcd3` A8's token was the member's place in the terms, which a reorder hands to another member (F22) |
+| `evaluateNote` on `g03-live`, `g08-unknown-missing`, and `g02-called-second` with no final valuation term, each at its golden `asOf` | `live`, six `not-called` rows, `next` a call at `2028-03-01`; `unknown`, `close-missing` for `BRVO` on its fourth row; `called` on `2026-12-01`. The probe printed none of these at `177fcd3`, though the body said it covered every row on golden terms (F17) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F4 | High | accept | Reproduced: the first probe above. | A8: a schedule date must be on or before both the final valuation date and maturity when each is stated. Frozen: a fifth row of A8's observation dates, Codex's case, with no A8 missing; the mutation floor names the mutant. |
+| F13 | High | accept | Reproduced: the second probe above. | The honesty test parses each member slot in A8's keys, threads and state by its grammar as `m<k>`, instead of searching for the ticker as a substring. Adversarial tickers `A8`, `M1` and `OBS` join the generated check-digit controls. |
+| F17 | Medium | accept | Reproduced: the fourth probe above, and the body's F4 line said A8 never checks "a date S03 refuses", which is broader than its bounds. | The probe prints every AC8 golden case, and the body's F4 summary names the bounds A8 applies instead of S03's refusals. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F22 | High | accept | Reproduced: the third probe above, and by reading A8's `m<i>` at `177fcd3`. | Decision 16 and A8: a member's token is `m<k>`, its ticker's place in the state's `a8.members`, the tickers in first-listed order, appended and never removed, so a token stays with its ticker. Decision 17: the state holds tickers only there. The state's shape and order rules cover the list. Frozen: "A8 after a reorder", three runs; the mutation floor names the position mutant. |
+
+### What re-read 4 gets
+
+Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
