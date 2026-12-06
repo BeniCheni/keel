@@ -10,6 +10,7 @@ Both were given on 2026-12-05 at about 15:40 EST in the PM's session, on the que
 
 - **R80.1, "Codex re-reads (Recommended)"**, to the review depth Pass 0 asked about: Codex re-reads each fix commit until one finds the spec mergeable, with no Pass 2 or Pass 2.5, as R60.3 gave PR #60.
 - **R80.2, "First call observation (Recommended)"**, to which observation A9's two Highs count from: `dates.first_call_observation`, as story 6.5 says, rather than the first observation whose date is still a planning date. The spec records it as Decision 14.
+- **R80.3, "Post as is (Recommended)"**, given on 2026-12-06 at about 10:08 EST on the same card, after Codex stopped re-read 2 unposted because `main` moved from `fa49e2f` to `01d4c03` (PR #81, records only). Codex posted its review of `55a8044` against `fa49e2f` with a note on the move, and the PM merges `main` into #80 with the next fix commit.
 
 ## How this brief adjudicated
 
@@ -100,3 +101,40 @@ Each ran in this session in the PM's clone of PR #80 at `1dc09c4`, after `pnpm i
 ### What re-read 2 gets
 
 Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`.
+
+## After re-read 2
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 2, [7459630613](https://github.com/BeniCheni/keel/pull/80#issuecomment-7459630613), at head `55a804430aecf4b6d28f576f2e52e5f3286794d1`. It found F1 to F3, F5, F6, F8 to F10, F14, F16, F19 and F20 fixed; F4, F7, F11 to F13, F15 and F17 open in part; F18 open; and one new finding, F21 (High). The PM reproduced each open and new finding and accepts all of them. By R80.3 the PM first merged `main` (`01d4c03`) into the branch in its own Claude commit; the one conflict, a `docs/README.md` row, keeps `main`'s PR #78 row and adds the S05 row. The spec fixes are in the next Claude commit, the one that adds this section.
+
+### Probes
+
+Each ran in this session in the PM's clone of PR #80, after `pnpm install --frozen-lockfile --offline`, with a script in the PM's receipts (`reread2-probes.mts`) that imports `@keel/core` and `@keel/plugin-mln` from the clone. Its output on both Nodes is identical.
+
+| Probe | Result |
+| --- | --- |
+| `g01-called-first`'s members, and its latest close on or before `2031-02-26` | 4 members, `ALFA`, `BRVO`, `CHRL` and `DLTA`, each with its latest close on `2026-09-02`; the frozen row said three (F4, F15) |
+| `observationSchedule` on `g01-called-first`, and with `call.frequency` `unknown` | estimated (no `dates.observation_schedule`); `unavailable`. `noteMetrics` stays available, dated `2026-09-02`, so A1 is suppressed as stale, not skipped |
+| `evaluateNote` on `g01-called-first` with `dates.final_valuation` `2031-03-04`, after maturity `2031-03-03`, at that date | `unavailable`, `final-valuation-after-maturity` and `final-valuation-off-cycle`. At `55a8044` A8 took the evidenced final date with no bound, so it would raise a Critical for each member on a date S03 refuses (F4) |
+| `evaluateNote` on `g02-called-second` with its first two listed dates and no final valuation term, at `2026-11-30` | `live`, `next` kind `observation`, `scheduleIndex` 1, `2026-12-01`, evidenced. At `55a8044` the Text section named `Observation <k>` only for kind `call`, so this T−1 reminder had no title (F12) |
+| `evaluateNote` and core's `verificationSummary` on `g11-estimated-stop` at `2026-12-15` | `unknown`, `estimated-date` at index 1, `2026-12-01`; first call observation `2026-09-01` `primary`. `verificationSummary` names only `dates.observation_schedule`, which `55a8044`'s A9 list left out when absent, so A9 sent nothing for a note A8 said A9 covers (F21) |
+| `g03-live`'s `barrier.observation`, and A1's copy at `55a8044` | `final`, `primary`. The `notMeaning` sentence read the value whatever its status, and the term is not among A1's cap inputs (F7) |
+| `node -p 'Number.isSafeInteger(2**53 - 1) && !Number.isSafeInteger(2**53) && 2**53 + 1 === 2**53'` | `true`. At `55a8044` `a10.fired` only had to be a whole number, so at 2^53 the next number repeated a key (F11) |
+| A8's keys, threads and state at `55a8044` | `A8:stale:<ticker>:<asOf>`, `A8:missing:<d>:<ticker>` and `<d>:<ticker>` carried the raw ticker, which the safe-ticker test screens only in text (F13) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F4 | High | accept | Reproduced: the member count and the after-maturity probe above. | A8: the final valuation candidate takes the same bounds, on or after the first call observation and on or before maturity, and an after-maturity date is not a candidate. Decision 13 now names A8's date sources: `observationSchedule` and the terms' own `dates`, inside A8's bounds. Frozen: the unknown-frequency row names four members with their keys, and a new row puts the final date after maturity. |
+| F7 | High | accept | Reproduced: the `barrier.observation` probe above. | Text: A1's `notMeaning` prints the final-only sentence only when `barrier.observation` is `final` and `primary`. Frozen: S1's `barrier.observation` variant; AC6 asserts both statuses; the mutation floor names the mutant. |
+| F11 | Medium | accept | Reproduced: the safe-integer probe above. | Decision 16, Evaluation and A10: `a10.fired` must be a safe integer, and when the next number would pass 2^53 − 1 A10 fires nothing, lists `counter-exhausted` and returns `a10` unchanged. Frozen: a prior count of `9007199254740991` and the `state-invalid` row at `9007199254740992`. |
+| F12 | Medium | accept | Reproduced: the two-date `g02-called-second` probe above. | Text: `Observation <k>` covers kinds `call` and `observation`. Frozen: "Observation names on golden terms", asserted in AC6 and AC8. |
+| F13 | High | accept | Reproduced by reading A8's grammar at `55a8044`. | Decision 17 and A8: keys, threads and the state name a member by its 1-based position, `m<i>`, never its ticker; the state's shape checks the position. The honesty test asserts no key, thread or state string holds a member's ticker, with the adversarial members made to fire both stale and missing. |
+| F15 | High | accept | Reproduced: the unmutated row was wrong (F4). | The row is corrected, and the Mutation floor says each named test passes on the unmutated build before its mutant counts as killed. New mutants: the final candidate unbounded by maturity, a ticker in A8's keys, the counter bound removed, an estimated schedule counted as verified, the observation name, and A1's `notMeaning` on an unverified term. |
+| F17 | Medium | accept | Reproduced: the body's claim covered values its arithmetic script does not compute. | The body prints two scripts and says which values each computes: the arithmetic script for bands, percentages, trading days and the built sequences, and the engine probe for every row on golden terms. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F21 | High | accept | Reproduced: the `g11-estimated-stop` probe above. | New Decision 18: for A9, `dates.observation_schedule` is verified only when listed, not empty and all `primary`, as `verificationSummary` counts it, so a note on an estimated schedule gets the weekly Notice until its schedule is listed. A9's critical terms say so; A8 says A9 covers planning dates for that reason. Frozen: `g11-estimated-stop` fires the weekly Notice with no escalation; the unknown-frequency `g01` row's Notice names two paths. S2 now says AC4 compares A3, A4 and A8 only, and test-built terms default to a listed, all-`primary` schedule. Decision 14's first-call anchor is unchanged. |
+
+### What re-read 3 gets
+
+Codex re-reads the two commits after `55a8044` (the merge of `main` and the fix commit that adds this section), by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
