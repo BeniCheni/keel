@@ -200,3 +200,30 @@ Each ran in this session in the PM's clone of PR #80 at `1b3ff80`. The two scrip
 ### What re-read 5 gets
 
 Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
+
+## After re-read 5
+
+Written by the PM on 2026-12-06 (America/New_York), after reading Codex's re-read 5, [7460936219](https://github.com/BeniCheni/keel/pull/80#issuecomment-7460936219), at head `8acc501909fc10a0f259b802c8faf8751436f65b`. It found twenty-five findings fixed (F1 to F16 and F19 to F27); F17 open in part; F18 open; and three new findings, F28 (High), F29 and F30 (Medium). The PM reproduced each and accepts all of them. The fixes are in one Claude commit, the one that adds this section; F29's is a new PM decision, Decision 19, open to challenge.
+
+### Probes
+
+| Probe | Result |
+| --- | --- |
+| `node -e 'const n=99999999+1; console.log(Number.isSafeInteger(n), /\d{9,}/.test("A10:dates.maturity:"+n))'` | `true true`: a valid count reaches nine digits, and at `8acc501` the honesty test forbade a nine-digit run in every field, keys included (F28) |
+| `Term<string>[]` for `dates.observation_schedule` in `packages/core/src/terms/types.ts` | a listed entry carries only its value, status and source: nothing outside the value in conflict identifies it, so an insertion moves its index (F29) |
+| `node -p '"Observation 2 on 2026-12-01".toLowerCase().includes("observation")'` | `true`: an issuer named `Observation` matches fixed copy, which `8acc501`'s rule "no field contains the issuer's value" would flag (F30) |
+| `rg -n 'five day-by-day\|Both scripts print' pr-body.md` on body r6 | the opening list left out S1e, and "Both scripts print the new cases" covered the reorder cases, which neither script runs: they are tests built from the spec (F17) |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F17 | Medium | accept | Reproduced: the last probe above. | The body's opening list names six sequences with S1e, and the body says which new case each script prints, and that the reorder and A10 cases are tests built from the spec. |
+| F18 | Medium | accept, no change here | Unchanged: idea 50 carries it. | Nothing in this PR. |
+| F28 | High | accept | Reproduced: the first probe above. | The honesty test checks text fields and threads for long digit runs and parses each key by its grammar (real dates, member tokens, a decimal A10 number). Frozen: a prior count of `99999999` fires key `A10:dates.maturity:100000000`. |
+| F29 | Medium | accept, with a decision | Reproduced: the second probe above. | New Decision 19: a listed entry is known by its index, so an insertion before a conflicted entry repeats its conflict once. Matching by candidates could merge two dates' conflicts and lose one, and the spec prefers one repeat to a lost alert. Frozen: the listed entry across an insertion, which fires twice. |
+| F30 | Medium | accept | Reproduced: the third probe above. | The honesty test asserts the formatter never reads `issuer` or `identifiers`: a run-time marker appears in no field, and an issuer equal to the fixed word `Observation` gives firings identical to the marker run's. |
+
+### What re-read 6 gets
+
+Codex re-reads the commit that adds this section, by R80.1, and checks each fix above against its finding, at the head that `git ls-remote` shows for `docs/s05-spec`. A move of `main` after the read starts is a note, not a reason to stop.
