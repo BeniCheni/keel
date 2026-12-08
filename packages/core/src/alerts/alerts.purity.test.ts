@@ -17,7 +17,7 @@ import {
   unknownTerm,
   without,
 } from "./types.test.ts";
-import type { AlertState } from "./types.ts";
+import type { AlertResult, AlertState } from "./types.ts";
 
 // On the pattern of schedule/schedule.purity.test.ts, part for part: the discovery of the sources,
 // the checker's negative and positive snippets, the counted runtime stubs, and the repeat
@@ -418,8 +418,15 @@ test("each runtime stub counts only its own call", () => {
   }
 });
 
-function exercise(calendar: ExchangeCalendar): unknown {
-  const results: unknown[] = [];
+/** What one pass over the public functions returns: the trading-day answers, and each evaluator result. */
+interface Exercise {
+  days: unknown[];
+  results: AlertResult[];
+}
+
+function exercise(calendar: ExchangeCalendar): Exercise {
+  const days: unknown[] = [];
+  const results: AlertResult[] = [];
 
   // The trading-day table's rows, and the window's.
   for (const [from, to] of [
@@ -430,7 +437,7 @@ function exercise(calendar: ExchangeCalendar): unknown {
     ["2027-02-30", "2027-03-01"],
     ["2060-12-29", "2061-01-03"],
   ] as const) {
-    results.push(tradingDaysAfter(from, to, calendar), inWindow(from, to, calendar));
+    days.push(tradingDaysAfter(from, to, calendar), inWindow(from, to, calendar));
   }
 
   // A band entry, then a stale run on its state, with a reordered basket and shuffled closes.
@@ -473,16 +480,39 @@ function exercise(calendar: ExchangeCalendar): unknown {
   // Refused inputs.
   results.push(evaluateAlerts(inputOf(terms, buildView("2027-02-30"), []), null, calendar));
   results.push(evaluateAlerts({ terms, view: buildView("2061-01-05"), closes: [], asOf: "2061-01-04" }, carried, calendar));
-  return results;
+  return { days, results };
 }
+
+/** The rules that fired in an exercise, read from its firings: a rule that was only skipped or suppressed is not one. */
+function firedRules(reached: Exercise): string[] {
+  const rules = new Set<string>();
+  for (const result of reached.results) {
+    if (result.kind !== "alerts") continue;
+    for (const firing of result.firings) rules.add(firing.rule);
+  }
+  return [...rules].sort();
+}
+
+test("the rules an exercise reached are read from its firings, so a skipped or suppressed rule does not count", () => {
+  const calendar = nyseRulesCalendar();
+  const terms = buildTerms();
+  // A day that is not a trading day: A1 is skipped by name and fires nothing.
+  const weekend = evaluateAlerts(inputOf(terms, buildView("2027-01-16", { worst: "3/4" }), closesThrough(["TSTA", "TSTB"], "2027-01-15")), null, calendar);
+  expect(JSON.stringify(weekend)).toContain('"rule":"A1"');
+  expect(firedRules({ days: [], results: [weekend] })).not.toContain("A1");
+  // The same level on a trading day fires it.
+  const weekday = evaluateAlerts(inputOf(terms, buildView("2027-01-15", { worst: "3/4" }), closesThrough(["TSTA", "TSTB"], "2027-01-15")), null, calendar);
+  expect(firedRules({ days: [], results: [weekday] })).toContain("A1");
+});
 
 test("public alert functions are stable and do not touch the stubs", () => {
   const nyse = nyseRulesCalendar();
   const narrow: ExchangeCalendar = { id: "test-2027", fromYear: 2027, toYear: 2027, closures: [] };
-  // The exercise reaches firings of every rule, so a stub a formatter or a rule called would count.
-  const reached = JSON.stringify(exercise(nyse));
-  for (const rule of ["A1", "A3", "A4", "A8", "A9", "A10"]) expect(reached, rule).toContain(`"rule":"${rule}"`);
-  expect(reached).toContain('"kind":"invalid"');
+  // The exercise reaches a firing of every rule, so a stub a formatter or a rule called would count.
+  const reached = exercise(nyse);
+  expect(firedRules(reached)).toEqual(["A1", "A10", "A3", "A4", "A8", "A9"]);
+  expect([...new Set(reached.results.map((result) => result.kind))].sort()).toEqual(["alerts", "invalid"]);
+  expect(reached.days).toHaveLength(12);
   const installed = installStubs();
   let equal = false;
   try {
