@@ -1,4 +1,4 @@
-/** Load terms, flag dates, summarize verification, and build an observation schedule. */
+/** Load terms, flag dates, summarize verification, build an observation schedule, and evaluate alerts. */
 export { dateFlags } from "./terms/dates.ts";
 export { loadTerms } from "./terms/load.ts";
 export { verificationSummary } from "./terms/summary.ts";
@@ -29,3 +29,22 @@ export type {
   UnavailableReason,
   UnavailableSchedule,
 } from "./schedule/types.ts";
+export { evaluateAlerts } from "./alerts/evaluate.ts";
+export { inWindow, tradingDaysAfter } from "./alerts/trading.ts";
+export type {
+  AlertInput,
+  AlertResult,
+  AlertState,
+  AlertText,
+  Band,
+  Firing,
+  InvalidReason,
+  NextView,
+  NoteView,
+  Outcome,
+  Ratio,
+  RowView,
+  Rule,
+  Severity,
+  SkipReason,
+} from "./alerts/types.ts";

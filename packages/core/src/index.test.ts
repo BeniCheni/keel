@@ -11,5 +11,8 @@ test("public API lists the terms and schedule functions", () => {
     "termDateFlags",
     "observationSchedule",
     "scheduleDiff",
+    "evaluateAlerts",
+    "inWindow",
+    "tradingDaysAfter",
   ]);
 });
