@@ -882,3 +882,796 @@ describe("AC4: sequence S2", () => {
     expect(firingsOf(run(dated, FINAL, null, view), "A3")[0]?.text.happened).toBe(`Worst TSTB at 50.0% on ${FINAL}. Unverified: dates.final_valuation.`);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// AC5: A8
+// ---------------------------------------------------------------------------------------------
+
+describe("AC5: A8 after a reorder", () => {
+  const OBS = "2027-01-22";
+  const termsWith = (tickers: string[]): Terms => buildTerms({ members: tickers, schedule: [OBS, "2027-06-01"], firstCall: OBS });
+  const view: ViewOptions = { status: "unknown", rows: [closeMissing(0, OBS)], next: null, worst: null };
+  /** Every member current through 2027-01-21, and on the observation date all but `absent`. */
+  const closesFor = (tickers: string[], absent: string): Close[] => without(closesThrough(tickers, OBS), absent, OBS);
+  const missingKeys = (result: Alerts): string[] => brief(firingsOf(result, "A8"));
+
+  test("each member keeps its token through a reorder, and a new member takes the next one", () => {
+    const first = run(termsWith(["TSTA", "TSTB"]), OBS, null, view, closesFor(["TSTA", "TSTB"], "TSTB"));
+    expect(missingKeys(first)).toEqual([`A8 A8:missing:${OBS}:m2 obs:${OBS} critical`]);
+    expect(first.state.members).toEqual(["TSTA", "TSTB"]);
+    expect(first.state.a8).toEqual({ stale: [], missing: [`${OBS}:m2`] });
+
+    const second = run(termsWith(["TSTB", "TSTA"]), OBS, first.state, view, closesFor(["TSTA", "TSTB"], "TSTA"));
+    expect(missingKeys(second)).toEqual([`A8 A8:missing:${OBS}:m1 obs:${OBS} critical`]);
+    expect(second.firings[0]?.text.happened).toBe(`No close for TSTA on ${OBS}, an observation date.`);
+    expect(second.state.members).toEqual(["TSTA", "TSTB"]);
+    expect(second.state.a8).toEqual({ stale: [], missing: [`${OBS}:m1`, `${OBS}:m2`] });
+
+    const third = run(termsWith(["TSTB", "TSTC", "TSTA"]), OBS, second.state, view, closesFor(["TSTA", "TSTB", "TSTC"], "TSTC"));
+    expect(missingKeys(third)).toEqual([`A8 A8:missing:${OBS}:m3 obs:${OBS} critical`]);
+    expect(third.state.members).toEqual(["TSTA", "TSTB", "TSTC"]);
+    expect(third.state.a8).toEqual({ stale: [], missing: [`${OBS}:m1`, `${OBS}:m2`, `${OBS}:m3`] });
+
+    const fourth = run(termsWith(["TSTB", "TSAA", "TSTC", "TSTA"]), OBS, third.state, view, closesFor(["TSTA", "TSTB", "TSTC", "TSAA"], "TSAA"));
+    expect(missingKeys(fourth)).toEqual([`A8 A8:missing:${OBS}:m4 obs:${OBS} critical`]);
+    expect(fourth.firings[0]?.text.happened).toBe(`No close for TSAA on ${OBS}, an observation date.`);
+    expect(fourth.state.members).toEqual(["TSTA", "TSTB", "TSTC", "TSAA"]);
+    expect(fourth.state.a8).toEqual({ stale: [], missing: [`${OBS}:m1`, `${OBS}:m2`, `${OBS}:m3`, `${OBS}:m4`] });
+
+    // The fourth state goes back in as it came out, and nothing fires again.
+    const again = run(termsWith(["TSTB", "TSAA", "TSTC", "TSTA"]), OBS, fourth.state, view, closesFor(["TSTA", "TSTB", "TSTC", "TSAA"], "TSAA"));
+    expect(again.firings).toEqual([]);
+    expect(again.state).toEqual(fourth.state);
+  });
+
+  test("a ticker that leaves the terms keeps its place, on a day that is not a trading day too", () => {
+    const first = run(termsWith(["TSTA", "TSTB"]), "2027-01-21", null, { worst: "4/5" });
+    const weekend = run(termsWith(["TSTB", "TSTC"]), "2027-01-23", first.state, { worst: "4/5" });
+    expect(weekend.state.members).toEqual(["TSTA", "TSTB", "TSTC"]);
+    expect(weekend.skipped.map((entry) => entry.reason)).toEqual(["not-a-trading-day", "not-a-trading-day", "not-a-trading-day", "not-a-trading-day"]);
+  });
+});
+
+describe("AC5: A8 stale", () => {
+  const terms = buildTerms();
+  const staleFiring = (asOf: string, latest: string): Firing => ({
+    rule: "A8",
+    key: `A8:stale:m2:${asOf}`,
+    thread: "A8:stale:m2",
+    severity: "notice",
+    text: { title: "No recent close for TSTB", happened: `The latest close for TSTB is ${latest}.`, notMeaning: PAUSE, detail: "", footer: FOOTER },
+  });
+  const closesAt = (asOf: string, latestB: string): Close[] => [...closesThrough(["TSTA"], asOf), ...closesThrough(["TSTB"], latestB)];
+
+  test("latest close 2027-01-14: fresh at 3 trading days, stale at 4, and nothing more at 5", () => {
+    const three = run(terms, "2027-01-20", null, {}, closesAt("2027-01-20", "2027-01-14"));
+    expect(three.firings).toEqual([]);
+    expect(three.suppressed).toEqual([]);
+    expect(three.state).toEqual(stateOf(terms, "2027-01-20"));
+
+    const four = run(terms, "2027-01-21", three.state, {}, closesAt("2027-01-21", "2027-01-14"));
+    expect(four.firings).toEqual([staleFiring("2027-01-21", "2027-01-14")]);
+    expect(four.suppressed).toEqual([{ rule: "A1", key: "A1", reason: "stale" }]);
+    expect(four.state).toEqual(stateOf(terms, "2027-01-21", { a8: { stale: ["m2"], missing: [] } }));
+
+    const five = run(terms, "2027-01-22", four.state, {}, closesAt("2027-01-22", "2027-01-14"));
+    expect(five.firings).toEqual([]);
+    expect(five.suppressed).toEqual([{ rule: "A1", key: "A1", reason: "stale" }]);
+    expect(five.state).toEqual(stateOf(terms, "2027-01-22", { a8: { stale: ["m2"], missing: [] } }));
+
+    // Fresh again: it leaves the list silently, and a later stale spell fires again.
+    const fresh = run(terms, "2027-01-25", five.state, {});
+    expect(fresh.firings).toEqual([]);
+    expect(fresh.suppressed).toEqual([]);
+    expect(fresh.state).toEqual(stateOf(terms, "2027-01-25"));
+    const again = run(terms, "2027-01-29", fresh.state, {}, closesAt("2027-01-29", "2027-01-25"));
+    expect(again.firings).toEqual([staleFiring("2027-01-29", "2027-01-25")]);
+  });
+
+  test("a latest close before the calendar is stale: its count is null, not a number", () => {
+    const closes: Close[] = [...closesThrough(["TSTA"], "2026-01-05"), { ticker: "TSTB", date: "2025-12-31" }];
+    const result = run(terms, "2026-01-05", null, {}, closes);
+    expect(result.firings).toEqual([staleFiring("2026-01-05", "2025-12-31")]);
+    expect(result.state.a8.stale).toEqual(["m2"]);
+  });
+
+  test("a ticker with no close at all is stale on any date", () => {
+    for (const asOf of ["2027-01-20", "2026-01-05", "2060-12-29"]) {
+      const result = run(terms, asOf, null, {}, closesThrough(["TSTA"], asOf));
+      expect(firingsOf(result, "A8"), asOf).toEqual([{ ...staleFiring(asOf, "none") }]);
+      expect(result.state.a8.stale, asOf).toEqual(["m2"]);
+    }
+  });
+
+  test("a close after the run's day is not the latest close", () => {
+    const closes: Close[] = [...closesThrough(["TSTA"], "2027-01-21"), ...closesThrough(["TSTB"], "2027-01-14"), { ticker: "TSTB", date: "2027-01-22" }];
+    expect(run(terms, "2027-01-21", null, {}, closes).firings).toEqual([staleFiring("2027-01-21", "2027-01-14")]);
+  });
+
+  test("the stale check stops when the note has ended, and carries its list", () => {
+    const stale = run(terms, "2027-01-21", null, {}, closesAt("2027-01-21", "2027-01-14")).state;
+    for (const status of ["called", "final-fixed", "matured"] as const) {
+      const fromNone = run(terms, "2027-01-21", null, { status }, closesAt("2027-01-21", "2027-01-14"));
+      expect(firingsOf(fromNone, "A8"), status).toEqual([]);
+      expect(fromNone.state.a8.stale, status).toEqual([]);
+      expect(fromNone.suppressed, status).toEqual([]);
+      const carried = run(terms, "2027-01-22", stale, { status }, closesAt("2027-01-22", "2027-01-14"));
+      expect(firingsOf(carried, "A8"), status).toEqual([]);
+      expect(carried.state.a8.stale, status).toEqual(["m2"]);
+    }
+  });
+
+  test("the stale text promises barrier alerts only when nothing but the closes keeps A1 from running", () => {
+    const none = closesThrough(["TSTA"], "2027-01-21");
+    const text = (options: ViewOptions, unsupported = false): string => {
+      const view = buildView("2027-01-21", options);
+      if (unsupported) view.evaluation = { kind: "unsupported", reasons: [{ code: "barrier-continuous" }] };
+      const result = alertsOf(evaluateAlerts(inputOf(terms, view, none), null, calendar));
+      return firingsOf(result, "A8")[0]?.text.notMeaning ?? "no firing";
+    };
+    expect(text({})).toBe(PAUSE);
+    expect(text({ worst: null, metricsReasons: [{ code: "no-close" }] })).toBe(PAUSE);
+    expect(text({ worst: null, metricsReasons: [{ code: "close-missing" }] })).toBe(PAUSE);
+    expect(text({ worst: null, metricsReasons: [{ code: "close-missing" }, { code: "no-close" }] })).toBe(PAUSE);
+    expect(text({ worst: null, metricsReasons: [{ code: "term-unknown", path: "barrier.level" }] })).toBe("");
+    expect(text({ worst: null, metricsReasons: [{ code: "no-close" }, { code: "term-unknown", path: "barrier.level" }] })).toBe("");
+    expect(text({ worst: null, metricsReasons: [] })).toBe("");
+    expect(text({}, true)).toBe("");
+    expect(text({ worst: null, metricsReasons: [{ code: "no-close" }] }, true)).toBe("");
+  });
+});
+
+describe("AC5: A8's observation dates", () => {
+  const OBS = "2027-01-22";
+  const FINAL = "2027-02-24";
+  const view: ViewOptions = { status: "unknown", rows: [], next: null, worst: null };
+  /** No close for TSTB on `date`; both members current otherwise. */
+  const closes = (asOf: string, date: string): Close[] => without(closesThrough(["TSTA", "TSTB"], asOf), "TSTB", date);
+  const missingOn = (terms: Terms, asOf: string, date: string, options: ViewOptions = view): string[] =>
+    firingsOf(run(terms, asOf, null, options, closes(asOf, date)), "A8").map((firing) => firing.key);
+
+  test("a listed date and the final valuation date are observation dates", () => {
+    const terms = buildTerms({ maturity: "2027-03-01", schedule: ["2026-10-22", OBS], finalValuation: FINAL });
+    expect(missingOn(terms, OBS, OBS)).toEqual([`A8:missing:${OBS}:m2`]);
+    expect(missingOn(terms, FINAL, FINAL)).toEqual([`A8:missing:${FINAL}:m2`]);
+    // A day that is neither is not checked.
+    expect(missingOn(terms, "2027-01-21", "2027-01-21")).toEqual([]);
+  });
+
+  test("a listed date needs an evidenced term of its own", () => {
+    for (const [term, expected] of [
+      [documented(OBS), [`A8:missing:${OBS}:m2`]],
+      [{ value: OBS, status: "user" } as const, [`A8:missing:${OBS}:m2`]],
+      [estimated(OBS), []],
+      [{ value: OBS, status: "assumed", note: "built in a test" } as const, []],
+      [unknownTerm(), []],
+      [conflict(OBS, "2027-01-25"), []],
+    ] as const) {
+      const terms = buildTerms({ maturity: "2027-03-01", schedule: ["2026-10-22", OBS], finalValuation: FINAL });
+      terms.dates.observation_schedule?.splice(1, 1, term);
+      expect(missingOn(terms, OBS, OBS), term.status).toEqual(expected);
+    }
+  });
+
+  test("on an estimated schedule only the stated first date is an observation date", () => {
+    const terms = buildTerms({ maturity: "2028-03-01", schedule: null, firstCall: OBS, finalValuation: "2028-02-24" });
+    expect(missingOn(terms, OBS, OBS)).toEqual([`A8:missing:${OBS}:m2`]);
+    // 2027-04-22 is a generated date, three months on: a planning date, which A9 covers.
+    expect(missingOn(terms, "2027-04-22", "2027-04-22")).toEqual([]);
+    const estimatedFirst = buildTerms({ maturity: "2028-03-01", schedule: null, firstCall: OBS, finalValuation: "2028-02-24" });
+    estimatedFirst.dates.first_call_observation = estimated(OBS);
+    expect(missingOn(estimatedFirst, OBS, OBS)).toEqual([]);
+  });
+
+  test("a listed date outside the terms' own bounds is not an observation date", () => {
+    // Before the first call observation.
+    const early = buildTerms({ maturity: "2027-03-01", schedule: [OBS, "2027-02-01"], firstCall: "2027-01-25", finalValuation: FINAL });
+    expect(missingOn(early, OBS, OBS)).toEqual([]);
+    // After the final valuation date, though before maturity.
+    const late = buildTerms({ maturity: "2027-03-01", schedule: ["2026-10-22", "2027-02-25"], finalValuation: FINAL });
+    expect(missingOn(late, "2027-02-25", "2027-02-25")).toEqual([]);
+    // After maturity, though before a final valuation date stated later still.
+    const past = buildTerms({ maturity: "2027-02-24", schedule: ["2026-10-22", "2027-02-25"], finalValuation: "2027-02-26" });
+    expect(missingOn(past, "2027-02-25", "2027-02-25")).toEqual([]);
+    // On each bound it is one.
+    const onBounds = buildTerms({ maturity: FINAL, schedule: [OBS, FINAL], firstCall: OBS, finalValuation: FINAL });
+    expect(missingOn(onBounds, OBS, OBS)).toEqual([`A8:missing:${OBS}:m2`]);
+    expect(missingOn(onBounds, FINAL, FINAL)).toEqual([`A8:missing:${FINAL}:m2`]);
+  });
+
+  test("the final valuation date is a candidate only when evidenced and inside its bounds", () => {
+    const base = (): Terms => buildTerms({ maturity: "2027-03-01", schedule: ["2026-10-22", OBS], finalValuation: FINAL });
+    const estimate = base();
+    estimate.dates.final_valuation = estimated(FINAL);
+    expect(missingOn(estimate, FINAL, FINAL)).toEqual([]);
+    const afterMaturity = buildTerms({ maturity: "2027-02-23", schedule: ["2026-10-22", OBS], finalValuation: FINAL });
+    expect(missingOn(afterMaturity, FINAL, FINAL)).toEqual([]);
+    const beforeFirst = buildTerms({ maturity: "2027-03-01", schedule: ["2027-02-25"], firstCall: "2027-02-25", finalValuation: FINAL });
+    expect(missingOn(beforeFirst, FINAL, FINAL)).toEqual([]);
+    // A bound applies only when its term has a value that is a real date.
+    const noMaturity = base();
+    noMaturity.dates.maturity = unknownTerm();
+    expect(missingOn(noMaturity, FINAL, FINAL)).toEqual([`A8:missing:${FINAL}:m2`]);
+  });
+
+  test("with the schedule unavailable A8 says so and still checks the final valuation date", () => {
+    const terms = buildTerms({ maturity: "2027-03-01", schedule: null, firstCall: "2026-10-22", finalValuation: FINAL });
+    terms.call.frequency = unknownTerm();
+    const result = run(terms, FINAL, null, view, closes(FINAL, FINAL));
+    expect(firingsOf(result, "A8").map((firing) => firing.key)).toEqual([`A8:missing:${FINAL}:m2`]);
+    expect(result.skipped).toEqual([
+      { rule: "A1", reason: "metrics-unavailable" },
+      { rule: "A8", reason: "schedule-unavailable" },
+    ]);
+  });
+
+  test("after a call no date past the called row's is an observation date; the called row's own date still is", () => {
+    const terms = buildTerms({ maturity: "2027-03-01", schedule: ["2026-10-22", OBS], finalValuation: FINAL });
+    const wasCalled: ViewOptions = { status: "called", rows: [called(0, "2026-10-22", 105000)], next: null };
+    expect(missingOn(terms, OBS, OBS, wasCalled)).toEqual([]);
+    expect(missingOn(terms, FINAL, FINAL, wasCalled)).toEqual([]);
+    const calledOnDay: ViewOptions = { status: "called", rows: [notCalled(0, "2026-10-22"), called(1, OBS, 105000)], next: null };
+    expect(missingOn(terms, OBS, OBS, calledOnDay)).toEqual([`A8:missing:${OBS}:m2`]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// AC5: A9
+// ---------------------------------------------------------------------------------------------
+
+describe("AC5: A9, first call observation 2027-03-01, one critical term unverified", () => {
+  const F = "2027-03-01";
+  const unverifiedTerms = (): Terms => {
+    const terms = buildTerms({ firstCall: F, schedule: [F, "2027-06-01", "2027-09-01"] });
+    terms.barrier.below_barrier = documented("one-for-one-worst");
+    return terms;
+  };
+  const HAPPENED = "1 critical term is not verified: barrier.below_barrier.";
+  const weekly = (asOf: string): Firing => ({
+    rule: "A9",
+    key: `A9:weekly:${asOf}`,
+    thread: "A9",
+    severity: "notice",
+    text: { title: "Terms not yet verified", happened: HAPPENED, notMeaning: "", detail: "", footer: FOOTER },
+  });
+  const escalation = (part: "t30" | "t7"): Firing => ({
+    rule: "A9",
+    key: `A9:${part}`,
+    thread: "A9",
+    severity: "high",
+    text: { title: `Terms not yet verified, first observation on ${F}`, happened: HAPPENED, notMeaning: "", detail: "", footer: FOOTER },
+  });
+  const folded = (asOf: string) => ({ rule: "A9", key: `A9:weekly:${asOf}`, reason: "folded" });
+  const snoozed = (asOf: string) => ({ rule: "A9", key: `A9:weekly:${asOf}`, reason: "snoozed" });
+  const a9Suppressed = (result: Alerts) => result.suppressed.filter((entry) => entry.rule === "A9");
+
+  type Day = [asOf: string, fires: Firing[], suppressed: unknown[], a9: AlertState["a9"]];
+
+  function runDays(days: Day[], start: AlertState | null = null, termsFor: (asOf: string) => Terms = unverifiedTerms): AlertState | null {
+    let state = start;
+    for (const [asOf, fires, suppressed, a9] of days) {
+      const result = run(termsFor(asOf), asOf, state, {});
+      expect(firingsOf(result, "A9"), asOf).toEqual(fires);
+      expect(a9Suppressed(result), asOf).toEqual(suppressed);
+      expect(result.state.a9, asOf).toEqual(a9);
+      // Nothing else is unverified here, so A9's firings are the run's.
+      expect(result.firings, asOf).toEqual(fires);
+      state = result.state;
+    }
+    return state;
+  }
+
+  test("F minus 30 days is 2027-01-30 and F minus 7 days is 2027-02-22", () => {
+    const high = (asOf: string): string[] => brief(firingsOf(run(unverifiedTerms(), asOf, null, {}), "A9").filter((firing) => firing.severity === "high"));
+    expect(high("2027-01-29")).toEqual([]);
+    expect(high("2027-01-30")).toEqual(["A9 A9:t30 A9 high"]);
+    expect(high("2027-02-21")).toEqual(["A9 A9:t30 A9 high"]);
+    expect(high("2027-02-22")).toEqual(["A9 A9:t7 A9 high"]);
+    expect(high("2027-02-28")).toEqual(["A9 A9:t7 A9 high"]);
+    // On the first call observation date itself, and after it, only the weekly line remains.
+    expect(high(F)).toEqual([]);
+    expect(high("2027-03-02")).toEqual([]);
+  });
+
+  test("the frozen runs: weekly on a seven-day rhythm, each High once, the Notice folded into it", () => {
+    const none = { high30: false, high7: false, snooze: null };
+    runDays([
+      ["2027-01-04", [weekly("2027-01-04")], [], { lastNotice: "2027-01-04", ...none }],
+      ["2027-01-10", [], [], { lastNotice: "2027-01-04", ...none }],
+      ["2027-01-11", [weekly("2027-01-11")], [], { lastNotice: "2027-01-11", ...none }],
+      ["2027-01-30", [escalation("t30")], [folded("2027-01-30")], { lastNotice: "2027-01-30", high30: true, high7: false, snooze: null }],
+      ["2027-02-06", [weekly("2027-02-06")], [], { lastNotice: "2027-02-06", high30: true, high7: false, snooze: null }],
+      ["2027-02-22", [escalation("t7")], [folded("2027-02-22")], { lastNotice: "2027-02-22", high30: true, high7: true, snooze: null }],
+      ["2027-02-23", [], [], { lastNotice: "2027-02-22", high30: true, high7: true, snooze: null }],
+    ]);
+  });
+
+  test("a first run on 2027-02-23 fires the T-7 High only, folds the Notice and sets both flags", () => {
+    runDays([["2027-02-23", [escalation("t7")], [folded("2027-02-23")], { lastNotice: "2027-02-23", high30: true, high7: true, snooze: null }]]);
+  });
+
+  test("an escalation with no Notice due folds nothing", () => {
+    const state = runDays([["2027-01-25", [weekly("2027-01-25")], [], { lastNotice: "2027-01-25", high30: false, high7: false, snooze: null }]]);
+    runDays([["2027-01-30", [escalation("t30")], [], { lastNotice: "2027-01-25", high30: true, high7: false, snooze: null }]], state);
+  });
+
+  test("a snooze set on 2027-01-05 until 2027-02-28 ends on 2027-01-19, and does not slide", () => {
+    const none = { high30: false, high7: false };
+    const first = runDays([["2027-01-04", [weekly("2027-01-04")], [], { lastNotice: "2027-01-04", ...none, snooze: null }]]);
+    if (first === null) throw new Error("no state");
+    const withSnooze: AlertState = { ...first, a9: { ...first.a9, snooze: { setOn: "2027-01-05", until: "2027-02-28" } } };
+    const capped = { setOn: "2027-01-05", until: "2027-01-19" };
+    runDays(
+      [
+        ["2027-01-11", [], [snoozed("2027-01-11")], { lastNotice: "2027-01-04", ...none, snooze: capped }],
+        ["2027-01-19", [], [snoozed("2027-01-19")], { lastNotice: "2027-01-04", ...none, snooze: capped }],
+        ["2027-01-20", [weekly("2027-01-20")], [], { lastNotice: "2027-01-20", ...none, snooze: null }],
+      ],
+      withSnooze,
+    );
+  });
+
+  test("a snooze shorter than fourteen days keeps its own end, and its first and last days are inside it", () => {
+    const base = stateOf(unverifiedTerms(), "2027-01-05", { a9: { lastNotice: null, high30: false, high7: false, snooze: { setOn: "2027-01-05", until: "2027-01-08" } } });
+    const kept = { setOn: "2027-01-05", until: "2027-01-08" };
+    const none = { high30: false, high7: false };
+    runDays([["2027-01-05", [], [snoozed("2027-01-05")], { lastNotice: null, ...none, snooze: kept }]], base);
+    runDays([["2027-01-08", [], [snoozed("2027-01-08")], { lastNotice: null, ...none, snooze: kept }]], base);
+    runDays([["2027-01-09", [weekly("2027-01-09")], [], { lastNotice: "2027-01-09", ...none, snooze: null }]], base);
+  });
+
+  test("an escalation High fires whatever the snooze", () => {
+    const base = stateOf(unverifiedTerms(), "2027-01-25", { a9: { lastNotice: "2027-01-25", high30: false, high7: false, snooze: { setOn: "2027-01-25", until: "2027-02-08" } } });
+    runDays(
+      [
+        ["2027-01-30", [escalation("t30")], [], { lastNotice: "2027-01-25", high30: true, high7: false, snooze: { setOn: "2027-01-25", until: "2027-02-08" } }],
+        ["2027-02-01", [], [snoozed("2027-02-01")], { lastNotice: "2027-01-25", high30: true, high7: false, snooze: { setOn: "2027-01-25", until: "2027-02-08" } }],
+      ],
+      base,
+    );
+  });
+
+  test("verified, then regressed: no second T-30 High, and the Notice resumes on its rhythm", () => {
+    const verified = (): Terms => buildTerms({ firstCall: F, schedule: [F, "2027-06-01", "2027-09-01"] });
+    runDays(
+      [
+        ["2027-01-30", [escalation("t30")], [folded("2027-01-30")], { lastNotice: "2027-01-30", high30: true, high7: false, snooze: null }],
+        ["2027-02-01", [], [], { lastNotice: "2027-01-30", high30: true, high7: false, snooze: null }],
+        ["2027-02-03", [], [], { lastNotice: "2027-01-30", high30: true, high7: false, snooze: null }],
+        ["2027-02-06", [weekly("2027-02-06")], [], { lastNotice: "2027-02-06", high30: true, high7: false, snooze: null }],
+        ["2027-02-22", [escalation("t7")], [folded("2027-02-22")], { lastNotice: "2027-02-22", high30: true, high7: true, snooze: null }],
+      ],
+      null,
+      (asOf) => (asOf === "2027-02-01" ? verified() : unverifiedTerms()),
+    );
+  });
+
+  test("verified terms clear a snooze", () => {
+    const terms = buildTerms({ firstCall: F, schedule: [F, "2027-06-01", "2027-09-01"] });
+    const base = stateOf(terms, "2027-01-05", { a9: { lastNotice: "2027-01-04", high30: false, high7: false, snooze: { setOn: "2027-01-05", until: "2027-01-12" } } });
+    const result = run(terms, "2027-01-06", base, {});
+    expect(result.firings).toEqual([]);
+    expect(result.state.a9).toEqual({ lastNotice: "2027-01-04", high30: false, high7: false, snooze: null });
+  });
+
+  test("A9 runs on a day that is not a trading day, and stops at a call or at maturity", () => {
+    const sunday = run(unverifiedTerms(), "2027-01-10", null, {});
+    expect(sunday.firings).toEqual([weekly("2027-01-10")]);
+    for (const status of ["called", "matured"] as const) {
+      const ended = run(unverifiedTerms(), "2027-01-04", null, { status });
+      expect(firingsOf(ended, "A9"), status).toEqual([]);
+      expect(ended.skipped.filter((entry) => entry.rule === "A9"), status).toEqual([{ rule: "A9", reason: "note-ended" }]);
+      expect(ended.state.a9, status).toEqual({ lastNotice: null, high30: false, high7: false, snooze: null });
+    }
+    // A fixed final payoff has not matured yet: A9 still runs.
+    expect(firingsOf(run(unverifiedTerms(), "2027-01-04", null, { status: "final-fixed" }), "A9")).toEqual([weekly("2027-01-04")]);
+  });
+
+  test("each critical term counts, and a term that is not critical does not", () => {
+    const base = (): Terms => buildTerms({ firstCall: F, schedule: [F, "2027-06-01", "2027-09-01"] });
+    const critical: Array<[path: string, change: (terms: Terms) => void]> = [
+      ["underlyings.members[1].initial", (terms) => terms.underlyings.members.forEach((member, index) => index === 1 && (member.initial = documented("100")))],
+      ["dates.maturity", (terms) => (terms.dates.maturity = documented("2030-06-28"))],
+      ["dates.first_call_observation", (terms) => (terms.dates.first_call_observation = documented(F))],
+      ["dates.final_valuation", (terms) => (terms.dates.final_valuation = documented("2030-06-25"))],
+      ["call.frequency", (terms) => (terms.call.frequency = documented("quarterly"))],
+      ["dates.observation_schedule", (terms) => terms.dates.observation_schedule?.splice(1, 1, documented("2027-06-01"))],
+      ["dates.observation_schedule", (terms) => (terms.dates.observation_schedule = [])],
+      ["dates.observation_schedule", (terms) => delete terms.dates.observation_schedule],
+      ["call.level", (terms) => (terms.call.level = unknownTerm())],
+      ["barrier.observation", (terms) => (terms.barrier.observation = conflict("final", "daily-close"))],
+      ["barrier.below_barrier", (terms) => (terms.barrier.below_barrier = estimated("one-for-one-worst"))],
+    ];
+    for (const [path, change] of critical) {
+      const terms = base();
+      change(terms);
+      const fired = firingsOf(run(terms, "2027-01-04", null, {}), "A9");
+      expect(fired.map((firing) => firing.text.happened), path).toEqual([`1 critical term is not verified: ${path}.`]);
+    }
+    const other = base();
+    other.premium.rate_per_year = documented(1000);
+    other.premium.accrual = documented("simple");
+    other.call.non_call_months = documented(6);
+    other.barrier.level = documented(6000);
+    other.underlyings.performance_rounding = documented("half-up-4dp");
+    other.issuer = documented("Synthetic Issuer");
+    other.dates.trade = documented("2026-06-01");
+    other.economics.issue_price = documented(10000);
+    expect(firingsOf(run(other, "2027-01-04", null, {}), "A9")).toEqual([]);
+    const noFinal = buildTerms({ firstCall: F, schedule: [F, "2027-06-01"], finalValuation: null });
+    expect(firingsOf(run(noFinal, "2027-01-04", null, {}), "A9")).toEqual([]);
+  });
+
+  test("several unverified terms are counted and listed in code-unit order", () => {
+    const terms = unverifiedTerms();
+    terms.call.level = documented(10000);
+    terms.dates.maturity = documented("2030-06-28");
+    const fired = firingsOf(run(terms, "2027-01-04", null, {}), "A9");
+    expect(fired[0]?.text.happened).toBe("3 critical terms are not verified: barrier.below_barrier, call.level, dates.maturity.");
+  });
+
+  test("with no first call observation date there is no escalation", () => {
+    const terms = unverifiedTerms();
+    terms.dates.first_call_observation = unknownTerm();
+    const result = run(terms, "2027-02-23", null, {});
+    expect(brief(firingsOf(result, "A9"))).toEqual(["A9 A9:weekly:2027-02-23 A9 notice"]);
+    expect(result.state.a9).toEqual({ lastNotice: "2027-02-23", high30: false, high7: false, snooze: null });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// AC5: A10
+// ---------------------------------------------------------------------------------------------
+
+describe("AC5: A10", () => {
+  const maturityIn = (...dates: string[]): Terms => {
+    const terms = buildTerms();
+    terms.dates.maturity = conflict(...dates);
+    return terms;
+  };
+  const a10Firing = (path: string, fact: string, number: number, severity: "info" | "high", count = 2): Firing => ({
+    rule: "A10",
+    key: `A10:${fact}:${String(number)}`,
+    thread: `A10:${fact}`,
+    severity,
+    text: {
+      title: `Conflicting values for ${path}`,
+      happened: `The terms file has ${String(count)} values for ${path}.${severity === "high" ? " A date in conflict is within 60 days." : ""}`,
+      notMeaning: "",
+      detail: "",
+      footer: FOOTER,
+    },
+  });
+  const maturityFiring = (number: number, severity: "info" | "high"): Firing => a10Firing("dates.maturity", "dates.maturity", number, severity);
+  const SCHEDULE = [["2026-12-01"], ["2027-06-01"], ["2027-12-01"]];
+
+  test("dates.maturity in conflict: Info, one upgrade to High at 60 days, and a new conflict fires again", () => {
+    const first = maturityIn("2027-02-15", "2027-02-16");
+    const steps: Array<[asOf: string, terms: Terms, fires: Firing[], a10: AlertState["a10"]]> = [
+      ["2026-11-01", first, [maturityFiring(1, "info")], { fired: 1, conflicts: [{ path: "dates.maturity", candidates: ["2027-02-15", "2027-02-16"], severity: "info" }], schedule: SCHEDULE }],
+      ["2026-12-16", first, [], { fired: 1, conflicts: [{ path: "dates.maturity", candidates: ["2027-02-15", "2027-02-16"], severity: "info" }], schedule: SCHEDULE }],
+      ["2026-12-17", first, [maturityFiring(2, "high")], { fired: 2, conflicts: [{ path: "dates.maturity", candidates: ["2027-02-15", "2027-02-16"], severity: "high" }], schedule: SCHEDULE }],
+      ["2026-12-18", first, [], { fired: 2, conflicts: [{ path: "dates.maturity", candidates: ["2027-02-15", "2027-02-16"], severity: "high" }], schedule: SCHEDULE }],
+      [
+        "2026-12-20",
+        maturityIn("2027-02-15", "2027-02-20"),
+        [maturityFiring(3, "high")],
+        { fired: 3, conflicts: [{ path: "dates.maturity", candidates: ["2027-02-15", "2027-02-20"], severity: "high" }], schedule: SCHEDULE },
+      ],
+      [
+        "2026-12-20",
+        maturityIn("2027-02-15", "2027-02-21"),
+        [maturityFiring(4, "high")],
+        { fired: 4, conflicts: [{ path: "dates.maturity", candidates: ["2027-02-15", "2027-02-21"], severity: "high" }], schedule: SCHEDULE },
+      ],
+    ];
+    let state: AlertState | null = null;
+    for (const [asOf, terms, fires, a10] of steps) {
+      const result = run(terms, asOf, state, {});
+      expect(firingsOf(result, "A10"), asOf).toEqual(fires);
+      expect(result.state.a10, asOf).toEqual(a10);
+      state = result.state;
+    }
+  });
+
+  test("a first run at 61 days is Info and at 60 days is High; the window starts on asOf and ends 60 days on", () => {
+    const terms = maturityIn("2027-02-15", "2027-02-16");
+    expect(firingsOf(run(terms, "2026-12-16", null, {}), "A10")).toEqual([maturityFiring(1, "info")]);
+    expect(firingsOf(run(terms, "2026-12-17", null, {}), "A10")).toEqual([maturityFiring(1, "high")]);
+    expect(firingsOf(run(terms, "2027-02-16", null, {}), "A10")).toEqual([maturityFiring(1, "high")]);
+    // Both candidates in the past: nothing lies from asOf on.
+    expect(firingsOf(run(terms, "2027-02-17", null, {}), "A10")).toEqual([maturityFiring(1, "info")]);
+  });
+
+  test("a conflict never fires a downgrade, and the state keeps the highest severity delivered", () => {
+    const terms = maturityIn("2027-02-15", "2027-02-16");
+    const high = run(terms, "2027-02-16", null, {});
+    const later = run(terms, "2027-02-17", high.state, {});
+    expect(firingsOf(later, "A10")).toEqual([]);
+    expect(later.state.a10.conflicts).toEqual([{ path: "dates.maturity", candidates: ["2027-02-15", "2027-02-16"], severity: "high" }]);
+  });
+
+  test("a conflict that is resolved leaves the state silently, and one that returns is new", () => {
+    const first = run(maturityIn("2027-02-15", "2027-02-16"), "2026-11-01", null, {});
+    const resolved = run(buildTerms(), "2026-11-02", first.state, {});
+    expect(resolved.firings).toEqual([]);
+    expect(resolved.state.a10).toEqual({ fired: 1, conflicts: [], schedule: SCHEDULE });
+    const back = run(maturityIn("2027-02-15", "2027-02-16"), "2026-11-03", resolved.state, {});
+    expect(firingsOf(back, "A10")).toEqual([maturityFiring(2, "info")]);
+  });
+
+  test("call.level in conflict on its own: Info, once", () => {
+    const terms = buildTerms();
+    terms.call.level = conflict(9500, 10000);
+    const first = run(terms, "2026-11-01", null, {});
+    expect(firingsOf(first, "A10")).toEqual([a10Firing("call.level", "call.level", 1, "info")]);
+    expect(first.state.a10).toEqual({ fired: 1, conflicts: [{ path: "call.level", candidates: ["10000", "9500"], severity: "info" }], schedule: SCHEDULE });
+    const second = run(terms, "2026-11-02", first.state, {});
+    expect(firingsOf(second, "A10")).toEqual([]);
+    expect(second.state.a10).toEqual(first.state.a10);
+  });
+
+  test("a term that is not a date is Info however near its candidates read as dates", () => {
+    const terms = buildTerms();
+    terms.issuer = conflict("2026-11-02", "2026-11-03");
+    expect(firingsOf(run(terms, "2026-11-01", null, {}), "A10")).toEqual([a10Firing("issuer", "issuer", 1, "info")]);
+    // Every term that is not a date, each alone, with candidates that read as dates a day away.
+    const near = <T,>(): Term<T> => conflict("2026-11-02", "2026-11-03") as unknown as Term<T>;
+    const NOT_DATES: Array<[path: string, set: (terms: Terms) => void]> = [
+      ["identifiers.cusip", (t) => (t.identifiers = { cusip: near() })],
+      ["identifiers.isin", (t) => (t.identifiers = { isin: near() })],
+      ["underlyings.performance_rounding", (t) => (t.underlyings.performance_rounding = near())],
+      ["call.level", (t) => (t.call.level = near())],
+      ["call.non_call_months", (t) => (t.call.non_call_months = near())],
+      ["call.frequency", (t) => (t.call.frequency = near())],
+      ["premium.rate_per_year", (t) => (t.premium.rate_per_year = near())],
+      ["premium.accrual", (t) => (t.premium.accrual = near())],
+      ["barrier.level", (t) => (t.barrier.level = near())],
+      ["barrier.observation", (t) => (t.barrier.observation = near())],
+      ["barrier.below_barrier", (t) => (t.barrier.below_barrier = near())],
+      ["economics.issue_price", (t) => (t.economics.issue_price = near())],
+      ["economics.estimated_value", (t) => (t.economics.estimated_value = near())],
+      ["economics.fees", (t) => (t.economics.fees = near())],
+    ];
+    for (const [path, set] of NOT_DATES) {
+      const changed = buildTerms();
+      set(changed);
+      const fired = firingsOf(run(changed, "2026-11-01", null, { worst: null }), "A10");
+      expect(brief(fired), path).toEqual([`A10 A10:${path}:1 A10:${path} info`]);
+    }
+    const member = buildTerms();
+    const first = member.underlyings.members[0];
+    if (first !== undefined) first.initial = near();
+    expect(brief(firingsOf(run(member, "2026-11-01", null, { worst: null }), "A10"))).toEqual([
+      "A10 A10:underlyings.members.m1.initial:1 A10:underlyings.members.m1.initial info",
+    ]);
+    // And every date term is High there.
+    const DATES: Array<[path: string, set: (terms: Terms) => void]> = [
+      ["dates.trade", (t) => (t.dates.trade = near())],
+      ["dates.settlement", (t) => (t.dates.settlement = near())],
+      ["dates.maturity", (t) => (t.dates.maturity = near())],
+      ["dates.first_call_observation", (t) => (t.dates.first_call_observation = near())],
+      ["dates.final_valuation", (t) => (t.dates.final_valuation = near())],
+      ["dates.observation_schedule[1]", (t) => ((t.dates.observation_schedule ?? [])[1] = near())],
+    ];
+    for (const [path, set] of DATES) {
+      const changed = buildTerms();
+      set(changed);
+      const fired = firingsOf(run(changed, "2026-11-01", null, { worst: null }), "A10");
+      expect(brief(fired), path).toEqual([`A10 A10:${path}:1 A10:${path} high`]);
+    }
+  });
+
+  test("several conflicts on one run are numbered in code-unit order of their fact paths", () => {
+    const terms = buildTerms();
+    terms.premium.accrual = conflict("simple", "compound");
+    terms.call.level = conflict(9500, 10000, 9500);
+    terms.dates.trade = conflict("2026-06-01", "2026-06-02", "2026-06-03");
+    const result = run(terms, "2026-11-01", null, {});
+    expect(firingsOf(result, "A10")).toEqual([
+      a10Firing("call.level", "call.level", 1, "info"),
+      a10Firing("dates.trade", "dates.trade", 2, "info", 3),
+      a10Firing("premium.accrual", "premium.accrual", 3, "info"),
+    ]);
+    expect(result.state.a10.conflicts.map((entry) => entry.path)).toEqual(["call.level", "dates.trade", "premium.accrual"]);
+    expect(result.state.a10.conflicts[0]?.candidates).toEqual(["10000", "9500"]);
+  });
+
+  test("with no number left A10 fires nothing, says so, and returns a10 unchanged", () => {
+    const terms = maturityIn("2027-02-15", "2027-02-16");
+    const a10 = { fired: Number.MAX_SAFE_INTEGER, conflicts: [], schedule: SCHEDULE };
+    const result = run(terms, "2026-11-01", stateOf(terms, "2026-11-01", { a10 }), {});
+    expect(firingsOf(result, "A10")).toEqual([]);
+    // 2026-11-01 is a Sunday, so the market rules are skipped too; A10 runs every day.
+    expect(result.skipped.filter((entry) => entry.rule === "A10")).toEqual([{ rule: "A10", reason: "counter-exhausted" }]);
+    expect(result.state.a10).toEqual(a10);
+    // One below the last number, one conflict still fits, and two do not.
+    const oneLeft = { fired: Number.MAX_SAFE_INTEGER - 1, conflicts: [], schedule: SCHEDULE };
+    const fits = run(terms, "2026-11-01", stateOf(terms, "2026-11-01", { a10: oneLeft }), {});
+    expect(firingsOf(fits, "A10").map((firing) => firing.key)).toEqual([`A10:dates.maturity:${String(Number.MAX_SAFE_INTEGER)}`]);
+    expect(fits.state.a10.fired).toBe(Number.MAX_SAFE_INTEGER);
+    const two = maturityIn("2027-02-15", "2027-02-16");
+    two.call.level = conflict(9500, 10000);
+    const full = run(two, "2026-11-01", stateOf(two, "2026-11-01", { a10: oneLeft }), {});
+    expect(firingsOf(full, "A10")).toEqual([]);
+    expect(full.skipped.filter((entry) => entry.rule === "A10")).toEqual([{ rule: "A10", reason: "counter-exhausted" }]);
+    expect(full.state.a10).toEqual(oneLeft);
+  });
+
+  test("a count past the last safe integer is refused as a state", () => {
+    const terms = maturityIn("2027-02-15", "2027-02-16");
+    const a10 = { fired: Number.MAX_SAFE_INTEGER + 1, conflicts: [], schedule: SCHEDULE };
+    const view = buildView("2026-11-01", {});
+    expect(evaluateAlerts(inputOf(terms, view, []), stateOf(terms, "2026-11-01", { a10 }), calendar)).toEqual({
+      kind: "invalid",
+      reasons: [{ code: "state-invalid", field: "a10.fired" }],
+    });
+  });
+
+  test("the first nine-digit number is a key like any other", () => {
+    const terms = maturityIn("2027-02-15", "2027-02-16");
+    const eightNines = 10 ** 8 - 1;
+    const a10 = { fired: eightNines, conflicts: [], schedule: SCHEDULE };
+    const result = run(terms, "2026-11-01", stateOf(terms, "2026-11-01", { a10 }), {});
+    const number = String(10 ** 8);
+    expect(number).toHaveLength(9);
+    expect(firingsOf(result, "A10")).toEqual([maturityFiring(10 ** 8, "info")]);
+    expect(firingsOf(result, "A10")[0]?.key).toBe(`A10:dates.maturity:${number}`);
+    expect(result.state.a10.fired).toBe(10 ** 8);
+  });
+
+  describe("a listed entry's conflict across changes to the list", () => {
+    const pair = (): ReturnType<typeof conflict<string>> => conflict("2027-03-02", "2027-03-01");
+    const PAIR = ["2027-03-01", "2027-03-02"];
+    const listed = (entries: Term<string>[]): Terms => {
+      const terms = buildTerms({ firstCall: "2027-01-04" });
+      terms.dates.observation_schedule = entries;
+      return terms;
+    };
+    const four = (): Terms => listed([primary("2027-01-04"), unknownTerm(), pair(), primary("2027-06-01")]);
+    const five = (): Terms => listed([primary("2027-01-04"), unknownTerm(), pair(), pair(), primary("2027-06-01")]);
+    const sameLength = (): Terms => listed([primary("2027-01-04"), unknownTerm(), pair(), pair()]);
+    const entry = (index: number, number: number): Firing => {
+      const path = `dates.observation_schedule[${String(index)}]`;
+      return a10Firing(path, path, number, "info");
+    };
+    const remembered = (...indexes: number[]) =>
+      indexes.map((index) => ({ path: `dates.observation_schedule[${String(index)}]`, candidates: PAIR, severity: "info" }));
+    const FOUR = [["2027-01-04"], [], PAIR, ["2027-06-01"]];
+    const FIVE = [["2027-01-04"], [], PAIR, PAIR, ["2027-06-01"]];
+
+    test("an insertion, a second run, a removal and an unchanged run", () => {
+      const first = run(four(), "2026-11-02", null, {});
+      expect(firingsOf(first, "A10")).toEqual([entry(2, 1)]);
+      expect(first.state.a10).toEqual({ fired: 1, conflicts: remembered(2), schedule: FOUR });
+
+      const inserted = run(five(), "2026-11-03", first.state, {});
+      expect(firingsOf(inserted, "A10")).toEqual([entry(2, 2), entry(3, 3)]);
+      expect(inserted.state.a10).toEqual({ fired: 3, conflicts: remembered(2, 3), schedule: FIVE });
+
+      // The state passes the shape check, and with it nothing fires again.
+      const again = run(five(), "2026-11-03", inserted.state, {});
+      expect(firingsOf(again, "A10")).toEqual([]);
+      expect(again.state).toEqual(inserted.state);
+
+      const removed = run(four(), "2026-11-04", again.state, {});
+      expect(firingsOf(removed, "A10")).toEqual([entry(2, 4)]);
+      expect(removed.state.a10).toEqual({ fired: 4, conflicts: remembered(2), schedule: FOUR });
+      expect(removed.state.a10.schedule).toEqual(first.state.a10.schedule);
+
+      const unchanged = run(four(), "2026-11-05", removed.state, {});
+      expect(firingsOf(unchanged, "A10")).toEqual([]);
+      expect(unchanged.state.a10).toEqual(removed.state.a10);
+    });
+
+    test("an insertion and a removal at once: the same length, and both entries fire", () => {
+      const first = run(four(), "2026-11-02", null, {});
+      const swapped = run(sameLength(), "2026-11-03", first.state, {});
+      expect(firingsOf(swapped, "A10")).toEqual([entry(2, 2), entry(3, 3)]);
+      expect(swapped.state.a10).toEqual({ fired: 3, conflicts: remembered(2, 3), schedule: [["2027-01-04"], [], PAIR, PAIR] });
+    });
+
+    test("a changed date anywhere in the list repeats the listed conflict once; a changed status does not", () => {
+      const first = run(four(), "2026-11-02", null, {});
+      const moved = listed([primary("2027-01-05"), unknownTerm(), pair(), primary("2027-06-01")]);
+      moved.dates.first_call_observation = primary("2027-01-05");
+      expect(firingsOf(run(moved, "2026-11-03", first.state, {}), "A10")).toEqual([entry(2, 2)]);
+      const restated = listed([documented("2027-01-04"), unknownTerm(), pair(), documented("2027-06-01")]);
+      expect(firingsOf(run(restated, "2026-11-03", first.state, {}), "A10")).toEqual([]);
+      // The order of a conflict's candidates is not a change either.
+      const reversed = listed([primary("2027-01-04"), unknownTerm(), conflict("2027-03-01", "2027-03-02"), primary("2027-06-01")]);
+      const same = run(reversed, "2026-11-03", first.state, {});
+      expect(firingsOf(same, "A10")).toEqual([]);
+      expect(same.state.a10).toEqual(first.state.a10);
+    });
+
+    test("a conflict outside the list is not repeated when the list changes", () => {
+      const withLevel = (terms: Terms): Terms => {
+        terms.call.level = conflict(9500, 10000);
+        return terms;
+      };
+      const first = run(withLevel(four()), "2026-11-02", null, {});
+      expect(firingsOf(first, "A10").map((firing) => firing.key)).toEqual(["A10:call.level:1", "A10:dates.observation_schedule[2]:2"]);
+      const inserted = run(withLevel(five()), "2026-11-03", first.state, {});
+      expect(firingsOf(inserted, "A10").map((firing) => firing.key)).toEqual(["A10:dates.observation_schedule[2]:3", "A10:dates.observation_schedule[3]:4"]);
+    });
+
+    test("a schedule that stops being listed is remembered as null, and listing it again repeats its conflicts", () => {
+      const first = run(four(), "2026-11-02", null, {});
+      const unlisted = buildTerms({ firstCall: "2027-01-04", schedule: null });
+      const gone = run(unlisted, "2026-11-03", first.state, {});
+      expect(gone.state.a10).toEqual({ fired: 1, conflicts: [], schedule: null });
+      expect(firingsOf(run(four(), "2026-11-04", gone.state, {}), "A10")).toEqual([entry(2, 2)]);
+    });
+  });
+
+  test("a member's conflict is remembered by its token, so a reorder does not make it new", () => {
+    const withConflict = (tickers: string[]): Terms => {
+      const terms = buildTerms({ members: tickers });
+      for (const member of terms.underlyings.members) {
+        if (member.ticker === "TSTB") member.initial = conflict("100", "101");
+      }
+      return terms;
+    };
+    const first = run(withConflict(["TSTA", "TSTB"]), "2026-11-02", null, {});
+    expect(firingsOf(first, "A10")).toEqual([a10Firing("underlyings.members[1].initial", "underlyings.members.m2.initial", 1, "info")]);
+    expect(first.firings.find((firing) => firing.rule === "A10")?.text.title).toBe("Conflicting values for underlyings.members[1].initial");
+    expect(first.state.a10.conflicts).toEqual([{ path: "underlyings.members.m2.initial", candidates: ["100", "101"], severity: "info" }]);
+
+    const reordered = run(withConflict(["TSTB", "TSTA"]), "2026-11-03", first.state, {});
+    expect(firingsOf(reordered, "A10")).toEqual([]);
+    expect(reordered.state.a10).toEqual(first.state.a10);
+    expect(reordered.state.members).toEqual(["TSTA", "TSTB"]);
+
+    // A new conflict after the reorder prints the current path and keeps the token.
+    const changed = withConflict(["TSTB", "TSTA"]);
+    const moved = changed.underlyings.members[0];
+    if (moved !== undefined) moved.initial = conflict("100", "102");
+    const third = run(changed, "2026-11-04", reordered.state, {});
+    expect(firingsOf(third, "A10")).toEqual([a10Firing("underlyings.members[0].initial", "underlyings.members.m2.initial", 2, "info")]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The result's order, and the same run twice
+// ---------------------------------------------------------------------------------------------
+
+describe("the result's order", () => {
+  test("firings sort by severity, then rule, then key; suppressed and skipped by rule", () => {
+    const OBS = "2027-01-22";
+    const terms = buildTerms({ members: ["TSTB", "TSTA", "TSTC"], maturity: "2027-03-01", schedule: ["2026-10-22", OBS], finalValuation: "2027-02-24" });
+    terms.call.level = conflict(9500, 10000);
+    terms.dates.maturity = conflict("2027-02-26", "2027-03-01");
+    // TSTA and TSTC have no close on the observation date; TSTC's latest is five trading days back.
+    const closes = [
+      ...closesThrough(["TSTB"], OBS),
+      ...closesThrough(["TSTA"], "2027-01-21"),
+      ...closesThrough(["TSTC"], "2027-01-14"),
+    ];
+    const result = run(terms, OBS, null, { status: "unknown", rows: [notCalled(0, "2026-10-22"), closeMissing(1, OBS)], next: null, worst: "1/2" }, closes);
+    expect(brief(result.firings)).toEqual([
+      `A8 A8:missing:${OBS}:m2 obs:${OBS} critical`,
+      `A8 A8:missing:${OBS}:m3 obs:${OBS} critical`,
+      "A10 A10:dates.maturity:2 A10:dates.maturity high",
+      `A8 A8:stale:m3:${OBS} A8:stale:m3 notice`,
+      `A9 A9:weekly:${OBS} A9 notice`,
+      "A10 A10:call.level:1 A10:call.level info",
+    ]);
+    expect(result.suppressed).toEqual([{ rule: "A1", key: "A1", reason: "stale" }]);
+    expect(result.skipped).toEqual([]);
+    expect(result.state.members).toEqual(["TSTB", "TSTA", "TSTC"]);
+  });
+
+  test("A10 sorts before A3 by code unit, inside one severity", () => {
+    const OBS = "2027-01-22";
+    const terms = buildTerms({ maturity: "2027-03-01", schedule: ["2026-10-22", OBS], finalValuation: "2027-02-24" });
+    terms.call.level = documented(10000);
+    terms.premium.accrual = conflict("simple", "compound");
+    const result = run(terms, OBS, null, { rows: [notCalled(0, "2026-10-22"), notCalled(1, OBS)], next: null });
+    expect(brief(result.firings)).toEqual([
+      `A9 A9:weekly:${OBS} A9 notice`,
+      "A10 A10:premium.accrual:1 A10:premium.accrual info",
+      `A3 A3:${OBS}:result obs:${OBS} info`,
+    ]);
+  });
+});
