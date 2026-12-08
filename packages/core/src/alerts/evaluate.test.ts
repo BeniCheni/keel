@@ -585,3 +585,300 @@ describe("AC3: when A1 runs", () => {
     expect(brief(run(terms, "2027-01-06", worse, { worst: "33/50" }).firings)).toEqual(["A1 A1:elevated:2027-01-06 A1 notice"]);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// AC4: sequence S2, around one observation
+// ---------------------------------------------------------------------------------------------
+
+describe("AC4: sequence S2", () => {
+  const OBS = "2027-01-22";
+  const s2Terms = (): Terms => buildTerms({ maturity: "2027-03-01", schedule: ["2026-07-22", "2026-10-22", OBS], finalValuation: "2027-02-24" });
+  const earlier: RowView[] = [notCalled(0, "2026-07-22"), notCalled(1, "2026-10-22")];
+  const nextCall: NextView = { kind: "call", scheduleIndex: 2, date: OBS, evidenced: true };
+  const nextFinal: NextView = { kind: "final", scheduleIndex: null, date: "2027-02-24", evidenced: true };
+
+  const live: ViewOptions = { rows: earlier, next: nextCall };
+  const result: ViewOptions = { rows: [...earlier, notCalled(2, OBS)], next: nextFinal };
+  const wasCalled: ViewOptions = { status: "called", rows: [...earlier, called(2, OBS, 105000)], next: null };
+  const missing: ViewOptions = { status: "unknown", rows: [...earlier, closeMissing(2, OBS)], next: null };
+
+  const reminder = (part: "t5" | "t1", severity: Severity, happened: string): Firing => ({
+    rule: "A3",
+    key: `A3:${OBS}:${part}`,
+    thread: `obs:${OBS}`,
+    severity,
+    text: { title: `Observation 3 on ${OBS}`, happened, notMeaning: "", detail: "", footer: FOOTER },
+  });
+  const resultFiring: Firing = {
+    rule: "A3",
+    key: `A3:${OBS}:result`,
+    thread: `obs:${OBS}`,
+    severity: "notice",
+    text: { title: "Observation 3: not called", happened: `Worst TSTA at 90.0% on ${OBS}.`, notMeaning: "", detail: "", footer: FOOTER },
+  };
+  const callFiring = (title: string, happened: string, detail: string): Firing => ({
+    rule: "A4",
+    key: `A4:${OBS}`,
+    thread: `obs:${OBS}`,
+    severity: "high",
+    text: { title, happened, notMeaning: "keel does not wait for a mailed notice.", detail, footer: FOOTER },
+  });
+  const plainCall = callFiring(`Call condition met on ${OBS}`, "Worst TSTA at 101.0%, at or above the call level.", "Expected payout: $1,050.00 per $1,000.00.");
+  const missingFiring: Firing = {
+    rule: "A8",
+    key: `A8:missing:${OBS}:m2`,
+    thread: `obs:${OBS}`,
+    severity: "critical",
+    text: {
+      title: "Missing close on an observation date",
+      happened: `No close for TSTB on ${OBS}, an observation date.`,
+      notMeaning: "The outcome of this observation cannot be computed without it.",
+      detail: "",
+      footer: FOOTER,
+    },
+  };
+  const ended = [
+    { rule: "A1", reason: "note-ended" },
+    { rule: "A9", reason: "note-ended" },
+  ];
+
+  test("the reminders: nothing at n = 6, T-5 once at n = 5, nothing more until T-1", () => {
+    const terms = s2Terms();
+    const t5 = reminder("t5", "notice", "Observation 3 is in 5 trading days.");
+    const t1 = reminder("t1", "high", "Observation 3 is in 1 trading day.");
+    const days: Array<[asOf: string, fires: Firing[], a3: string[]]> = [
+      ["2027-01-13", [], []],
+      ["2027-01-14", [t5], [`${OBS}:t5`]],
+      ["2027-01-15", [], [`${OBS}:t5`]],
+      ["2027-01-20", [], [`${OBS}:t5`]],
+      ["2027-01-21", [t1], [`${OBS}:t1`, `${OBS}:t5`]],
+    ];
+    let state: AlertState | null = null;
+    for (const [asOf, fires, a3] of days) {
+      const day = run(terms, asOf, state, live);
+      expect(day.firings, asOf).toEqual(fires);
+      expect(day.suppressed, asOf).toEqual([]);
+      expect(day.skipped, asOf).toEqual([]);
+      expect(day.state, asOf).toEqual(stateOf(terms, asOf, { a3 }));
+      state = day.state;
+    }
+    // Carried on to the observation day: the result joins its reminders' thread.
+    const onDay = run(terms, OBS, state, result);
+    expect(onDay.firings).toEqual([resultFiring]);
+    expect(onDay.state).toEqual(stateOf(terms, OBS, { a3: [`${OBS}:result`, `${OBS}:t1`, `${OBS}:t5`] }));
+  });
+
+  test("a first run between T-5 and T-2 fires the T-5 reminder once", () => {
+    const terms = s2Terms();
+    for (const asOf of ["2027-01-15", "2027-01-19", "2027-01-20"]) {
+      expect(brief(run(terms, asOf, null, live).firings), asOf).toEqual([`A3 A3:${OBS}:t5 obs:${OBS} notice`]);
+    }
+    const twoDays = run(terms, "2027-01-20", null, live);
+    expect(twoDays.firings[0]?.text.happened).toBe("Observation 3 is in 2 trading days.");
+    // On the day itself the event is no longer ahead: n = 0 fires no reminder.
+    expect(run(terms, OBS, null, live).firings).toEqual([]);
+  });
+
+  test("with the date's term at estimate and next not evidenced: the reminders are Info and say the date is estimated", () => {
+    const terms = s2Terms();
+    terms.dates.observation_schedule = [primary("2026-07-22"), primary("2026-10-22"), estimated(OBS)];
+    const view: ViewOptions = { rows: earlier, next: { ...nextCall, evidenced: false } };
+    const first = run(terms, "2027-01-14", null, view);
+    expect(firingsOf(first, "A3", "A4", "A8")).toEqual([reminder("t5", "info", "Observation 3 is in 5 trading days. The date is estimated.")]);
+    expect(first.state.a3).toEqual([`${OBS}:t5`]);
+    const second = run(terms, "2027-01-21", first.state, view);
+    expect(firingsOf(second, "A3", "A4", "A8")).toEqual([reminder("t1", "info", "Observation 3 is in 1 trading day. The date is estimated.")]);
+    expect(second.state.a3).toEqual([`${OBS}:t1`, `${OBS}:t5`]);
+    expect(second.state.a4).toEqual([]);
+    expect(second.state.a8).toEqual({ stale: [], missing: [] });
+  });
+
+  test("with the date's term at document: the reminders are Info and name the term", () => {
+    const terms = s2Terms();
+    terms.dates.observation_schedule = [primary("2026-07-22"), primary("2026-10-22"), documented(OBS)];
+    const suffix = " Unverified: dates.observation_schedule[2].";
+    expect(firingsOf(run(terms, "2027-01-14", null, live), "A3")).toEqual([reminder("t5", "info", `Observation 3 is in 5 trading days.${suffix}`)]);
+    expect(firingsOf(run(terms, "2027-01-21", null, live), "A3")).toEqual([reminder("t1", "info", `Observation 3 is in 1 trading day.${suffix}`)]);
+  });
+
+  test("the result: a Notice on the day, in the window through 5 trading days, and not at 6", () => {
+    const terms = s2Terms();
+    const onDay = run(terms, OBS, null, result);
+    expect(onDay.firings).toEqual([resultFiring]);
+    expect(onDay.skipped).toEqual([]);
+    expect(onDay.state).toEqual(stateOf(terms, OBS, { a3: [`${OBS}:result`] }));
+    const atFive = run(terms, "2027-01-29", null, result);
+    expect(atFive.firings).toEqual([resultFiring]);
+    expect(atFive.state).toEqual(stateOf(terms, "2027-01-29", { a3: [`${OBS}:result`] }));
+    const atSix = run(terms, "2027-02-01", null, result);
+    expect(atSix.firings).toEqual([]);
+    expect(atSix.state).toEqual(stateOf(terms, "2027-02-01"));
+    // Once fired it is not fired again.
+    expect(run(terms, "2027-01-25", onDay.state, result).firings).toEqual([]);
+  });
+
+  test("a call: A4 at High with the expected payout, and no A3 result", () => {
+    const terms = s2Terms();
+    const onDay = run(terms, OBS, null, wasCalled);
+    expect(onDay.firings).toEqual([plainCall]);
+    expect(onDay.skipped).toEqual(ended);
+    expect(onDay.state).toEqual(stateOf(terms, OBS, { a4: [OBS] }));
+    const atFive = run(terms, "2027-01-29", null, wasCalled);
+    expect(atFive.firings).toEqual([plainCall]);
+    expect(atFive.state).toEqual(stateOf(terms, "2027-01-29", { a4: [OBS] }));
+    const atSix = run(terms, "2027-02-01", null, wasCalled);
+    expect(atSix.firings).toEqual([]);
+    expect(atSix.state).toEqual(stateOf(terms, "2027-02-01"));
+    expect(run(terms, "2027-01-25", onDay.state, wasCalled).firings).toEqual([]);
+  });
+
+  test("after a call next is null: no reminder on 2027-02-22, two trading days before the final valuation date", () => {
+    const terms = s2Terms();
+    const late = run(terms, "2027-02-22", null, wasCalled);
+    expect(late.firings).toEqual([]);
+    expect(late.skipped).toEqual(ended);
+    expect(late.state).toEqual(stateOf(terms, "2027-02-22"));
+    // The same day on a live view, with next the final valuation: the reminder does fire.
+    const liveLate = run(terms, "2027-02-22", null, { rows: [...earlier, notCalled(2, OBS)], next: nextFinal });
+    expect(brief(liveLate.firings)).toEqual(["A3 A3:2027-02-24:t5 obs:2027-02-24 notice"]);
+    expect(liveLate.firings[0]?.text.title).toBe("Final valuation on 2027-02-24");
+  });
+
+  test("a call on a date at document: still High, and the text says the condition appears met", () => {
+    const terms = s2Terms();
+    terms.dates.observation_schedule = [primary("2026-07-22"), primary("2026-10-22"), documented(OBS)];
+    const onDay = run(terms, OBS, null, wasCalled);
+    expect(firingsOf(onDay, "A3", "A4", "A8")).toEqual([
+      callFiring(
+        `Call condition appears met on ${OBS}`,
+        "Worst TSTA at 101.0%, at or above the call level. Unverified: dates.observation_schedule[2].",
+        "Expected payout: $1,050.00 per $1,000.00.",
+      ),
+    ]);
+    expect(onDay.state.a4).toEqual([OBS]);
+  });
+
+  test("a call with premium.rate_per_year at document: High, condition met, and the amount is provisional", () => {
+    const terms = s2Terms();
+    terms.premium.rate_per_year = documented(1000);
+    const onDay = run(terms, OBS, null, wasCalled);
+    expect(onDay.firings).toEqual([
+      callFiring(
+        `Call condition met on ${OBS}`,
+        "Worst TSTA at 101.0%, at or above the call level.",
+        "Expected payout (provisional): $1,050.00 per $1,000.00. Unverified: premium.rate_per_year.",
+      ),
+    ]);
+  });
+
+  test("an evaluation stopped at a planning date has no row for it: no result, no call, no missing close", () => {
+    const terms = s2Terms();
+    terms.dates.observation_schedule = [primary("2026-07-22"), primary("2026-10-22"), estimated(OBS)];
+    const stopped: ViewOptions = { status: "unknown", rows: earlier, next: null };
+    const onDay = run(terms, OBS, null, stopped);
+    expect(firingsOf(onDay, "A3", "A4", "A8")).toEqual([]);
+    expect(onDay.state.a3).toEqual([]);
+    expect(onDay.state.a4).toEqual([]);
+    expect(onDay.state.a8).toEqual({ stale: [], missing: [] });
+    // Even with no close on it: a planning date is not an observation date.
+    const closes = without(closesThrough(members(terms), OBS), "TSTB", OBS);
+    const bare = run(terms, OBS, null, stopped, closes);
+    expect(firingsOf(bare, "A3", "A4", "A8")).toEqual([]);
+    expect(bare.state.a8).toEqual({ stale: [], missing: [] });
+  });
+
+  test("a missing close on the observation date: A8 Critical on its thread, and no A3 result", () => {
+    const terms = s2Terms();
+    const closes = without(closesThrough(members(terms), OBS), "TSTB", OBS);
+    const onDay = run(terms, OBS, null, { ...missing, worst: null }, closes);
+    expect(onDay.firings).toEqual([missingFiring]);
+    expect(onDay.skipped).toEqual([{ rule: "A1", reason: "metrics-unavailable" }]);
+    expect(onDay.state).toEqual(stateOf(terms, OBS, { a8: { stale: [], missing: [`${OBS}:m2`] } }));
+    // Fired once: the same run again, and the next day, add nothing.
+    expect(run(terms, OBS, onDay.state, { ...missing, worst: null }, closes).firings).toEqual([]);
+    expect(run(terms, "2027-01-25", onDay.state, missing, without(closesThrough(members(terms), "2027-01-25"), "TSTB", OBS)).firings).toEqual([]);
+  });
+
+  test("a later close does not stand in for the missing one, through 5 trading days and not at 6", () => {
+    const terms = s2Terms();
+    // TSTB has closes from 2027-01-25 on, and before the observation date, but none on it.
+    const atFive = run(terms, "2027-01-29", null, missing, without(closesThrough(members(terms), "2027-01-29"), "TSTB", OBS));
+    expect(atFive.firings).toEqual([missingFiring]);
+    expect(atFive.state).toEqual(stateOf(terms, "2027-01-29", { a8: { stale: [], missing: [`${OBS}:m2`] } }));
+    const atSix = run(terms, "2027-02-01", null, missing, without(closesThrough(members(terms), "2027-02-01"), "TSTB", OBS));
+    expect(atSix.firings).toEqual([]);
+    expect(atSix.state).toEqual(stateOf(terms, "2027-02-01"));
+  });
+
+  test("a next event past the calendar's years fires no reminder", () => {
+    const terms = s2Terms();
+    const far = run(terms, "2060-12-29", null, { rows: earlier, next: { kind: "observation", scheduleIndex: 2, date: "2061-01-03", evidenced: true } });
+    expect(far.firings).toEqual([]);
+    expect(far.state).toEqual(stateOf(terms, "2060-12-29"));
+    // Two trading days ahead inside the calendar, the same view does fire.
+    const near = run(terms, "2060-12-29", null, { rows: earlier, next: { kind: "observation", scheduleIndex: 2, date: "2060-12-31", evidenced: true } });
+    expect(brief(near.firings)).toEqual(["A3 A3:2060-12-31:t5 obs:2060-12-31 notice"]);
+  });
+
+  test("a next event that is the maturity, or has no date, fires no reminder", () => {
+    const terms = s2Terms();
+    const rows = [...earlier, notCalled(2, OBS)];
+    expect(run(terms, "2027-02-26", null, { rows, next: { kind: "maturity", scheduleIndex: null, date: "2027-03-01", evidenced: true } }).firings).toEqual([]);
+    expect(run(terms, "2027-02-26", null, { rows, next: { kind: "call", scheduleIndex: 3, date: null, evidenced: false } }).firings).toEqual([]);
+  });
+
+  test("an unverified term that is not an input of the observation does not cap its result", () => {
+    const terms = s2Terms();
+    terms.premium.rate_per_year = documented(1000);
+    terms.barrier.level = documented(6000);
+    terms.dates.maturity = documented("2027-03-01");
+    expect(firingsOf(run(terms, OBS, null, result), "A3")).toEqual([resultFiring]);
+  });
+
+  test("each input of the observation caps its result at Info and is named", () => {
+    const cases: Array<[path: string, change: (terms: Terms) => void]> = [
+      ["call.level", (terms) => (terms.call.level = documented(10000))],
+      ["underlyings.performance_rounding", (terms) => (terms.underlyings.performance_rounding = documented("half-up-4dp"))],
+      ["underlyings.members[1].initial", (terms) => terms.underlyings.members.forEach((member, index) => index === 1 && (member.initial = documented("100")))],
+      ["dates.observation_schedule[2]", (terms) => terms.dates.observation_schedule?.splice(2, 1, documented(OBS))],
+      ["dates.observation_schedule[0]", (terms) => terms.dates.observation_schedule?.splice(0, 1, documented("2026-07-22"))],
+    ];
+    for (const [path, change] of cases) {
+      const terms = s2Terms();
+      change(terms);
+      const fired = firingsOf(run(terms, OBS, null, result), "A3");
+      expect(fired, path).toEqual([
+        { ...resultFiring, severity: "info", text: { ...resultFiring.text, happened: `Worst TSTA at 90.0% on ${OBS}. Unverified: ${path}.` } },
+      ]);
+    }
+  });
+
+  test("a final row also rests on the barrier's level and on what happens below it", () => {
+    const FINAL = "2027-02-24";
+    const rows: RowView[] = [
+      ...earlier,
+      notCalled(2, OBS),
+      { kind: "final", scheduleIndex: null, date: FINAL, outcome: "final-below-barrier", worst: { ticker: "TSTB", ratio: "1/2" }, payoutCents: 50000 },
+    ];
+    const view: ViewOptions = { status: "final-fixed", rows, next: { kind: "maturity", scheduleIndex: null, date: "2027-03-01", evidenced: true } };
+    const plain = run(s2Terms(), FINAL, null, view);
+    expect(plain.firings).toEqual([
+      {
+        rule: "A3",
+        key: `A3:${FINAL}:result`,
+        thread: `obs:${FINAL}`,
+        severity: "notice",
+        text: { title: "Final valuation: below barrier", happened: `Worst TSTB at 50.0% on ${FINAL}.`, notMeaning: "", detail: "", footer: FOOTER },
+      },
+    ]);
+    const terms = s2Terms();
+    terms.barrier.level = documented(6000);
+    terms.barrier.below_barrier = documented("one-for-one-worst");
+    const capped = firingsOf(run(terms, FINAL, null, view), "A3");
+    expect(capped.map((firing) => firing.severity)).toEqual(["info"]);
+    expect(capped[0]?.text.happened).toBe(`Worst TSTB at 50.0% on ${FINAL}. Unverified: barrier.below_barrier, barrier.level.`);
+    const dated = s2Terms();
+    dated.dates.final_valuation = documented(FINAL);
+    expect(firingsOf(run(dated, FINAL, null, view), "A3")[0]?.text.happened).toBe(`Worst TSTB at 50.0% on ${FINAL}. Unverified: dates.final_valuation.`);
+  });
+});
