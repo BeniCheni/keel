@@ -133,6 +133,189 @@ function mathMisuse(text: string): boolean {
   return /(?<![A-Za-z0-9_$])Math(?![A-Za-z0-9_$])(?!\.(?:floor|ceil|min|max|abs|trunc)(?![A-Za-z0-9_$]))/.test(text);
 }
 
+/**
+ * Names a browser, a worker or another runtime puts in scope, whether or not Node does. The list is
+ * written out here, so what the check refuses does not depend on the host the test happens to run on.
+ */
+const HOST_NAMES = [
+  "Audio",
+  "Bun",
+  "Deno",
+  "FileReader",
+  "Image",
+  "Notification",
+  "SharedWorker",
+  "Worker",
+  "XMLHttpRequest",
+  "alert",
+  "caches",
+  "confirm",
+  "cookieStore",
+  "crossOriginIsolated",
+  "devicePixelRatio",
+  "document",
+  "event",
+  "external",
+  "frames",
+  "getComputedStyle",
+  "getSelection",
+  "history",
+  "importScripts",
+  "indexedDB",
+  "innerHeight",
+  "innerWidth",
+  "isSecureContext",
+  "length",
+  "localStorage",
+  "location",
+  "matchMedia",
+  "name",
+  "navigator",
+  "opener",
+  "origin",
+  "outerHeight",
+  "outerWidth",
+  "pageXOffset",
+  "pageYOffset",
+  "parent",
+  "performance",
+  "postMessage",
+  "prompt",
+  "requestAnimationFrame",
+  "requestIdleCallback",
+  "screen",
+  "screenLeft",
+  "screenTop",
+  "screenX",
+  "screenY",
+  "scrollX",
+  "scrollY",
+  "self",
+  "sessionStorage",
+  "speechSynthesis",
+  "visualViewport",
+  "window",
+] as const;
+
+/**
+ * Host names the alert sources also use for bindings of their own (`close`, `closed`, `status`,
+ * `top`). The source check cannot tell a free read of one from the binding without a parser, so
+ * these are counted when read at run time instead: see `installStubs`.
+ */
+const BOUND_HOST_NAMES = ["close", "closed", "status", "top"] as const;
+
+/** After one of these a `/` opens a regular expression; after anything else it divides. */
+const BEFORE_REGEX = "(,=:[!&|?{};+-*%<>~^";
+const WORDS_BEFORE_REGEX = ["return", "typeof", "case", "in", "of", "void", "delete", "do", "else", "throw", "new", "instanceof"];
+
+function regexFollows(code: string): boolean {
+  const before = code.trimEnd();
+  if (before === "") return true;
+  const last = before[before.length - 1] ?? "";
+  if (BEFORE_REGEX.includes(last)) return true;
+  const word = /[A-Za-z_$][A-Za-z0-9_$]*$/.exec(before);
+  return word !== null && WORDS_BEFORE_REGEX.includes(word[0]);
+}
+
+/**
+ * A source with every comment, string, template text and regular expression taken out, so what is
+ * left is code; the code inside a template's `${}` is kept. `closed` is false when the text ends
+ * inside one of them or with a brace open: the reading went wrong, and the check must not pass on it.
+ */
+function codeOnly(text: string): { code: string; closed: boolean } {
+  let code = "";
+  let at = 0;
+  let depth = 0;
+  let closed = true;
+  /** The brace depth each open `${` comes back to. */
+  const holes: number[] = [];
+  const templateText = (from: number): number => {
+    let cursor = from;
+    while (cursor < text.length) {
+      const ch = text[cursor];
+      if (ch === "\\") cursor += 2;
+      else if (ch === "`") return cursor + 1;
+      else if (ch === "$" && text[cursor + 1] === "{") {
+        holes.push(depth);
+        depth += 1;
+        return cursor + 2;
+      } else cursor += 1;
+    }
+    closed = false;
+    return cursor;
+  };
+  while (at < text.length) {
+    const ch = text[at] ?? "";
+    const next = text[at + 1];
+    if (ch === "/" && next === "/") {
+      while (at < text.length && !LINE_END.test(text[at] ?? "")) at += 1;
+      code += " ";
+    } else if (ch === "/" && next === "*") {
+      const end = text.indexOf("*/", at + 2);
+      if (end === -1) closed = false;
+      at = end === -1 ? text.length : end + 2;
+      code += " ";
+    } else if (ch === '"' || ch === "'") {
+      at += 1;
+      while (at < text.length && text[at] !== ch && !LINE_END.test(text[at] ?? "")) at += text[at] === "\\" ? 2 : 1;
+      if (text[at] !== ch) closed = false;
+      at += 1;
+      code += '""';
+    } else if (ch === "`") {
+      at = templateText(at + 1);
+      code += '"" ';
+    } else if (ch === "/" && regexFollows(code)) {
+      let inClass = false;
+      at += 1;
+      while (at < text.length && !LINE_END.test(text[at] ?? "")) {
+        const here = text[at];
+        if (here === "\\") {
+          at += 2;
+          continue;
+        }
+        if (here === "[") inClass = true;
+        else if (here === "]") inClass = false;
+        else if (here === "/" && !inClass) break;
+        at += 1;
+      }
+      if (text[at] !== "/") closed = false;
+      at += 1;
+      while (at < text.length && /[a-z]/.test(text[at] ?? "")) at += 1;
+      code += '""';
+    } else if (ch === "}" && holes.length > 0 && holes[holes.length - 1] === depth - 1) {
+      holes.pop();
+      depth -= 1;
+      at = templateText(at + 1);
+      code += " ";
+    } else {
+      if (ch === "{") depth += 1;
+      if (ch === "}") depth -= 1;
+      code += ch;
+      at += 1;
+    }
+  }
+  return { code, closed: closed && depth === 0 && holes.length === 0 };
+}
+
+/**
+ * The host names a source reads as free identifiers: a name in code that is not a property after a
+ * dot. A name inside a string, a comment or a regular expression is not a read, and neither is
+ * `x.document`. A binding of the same name counts as a read too, so no source can hide one behind it.
+ */
+function hostReads(text: string): string[] {
+  const { code, closed } = codeOnly(text);
+  if (!closed) return ["unreadable"];
+  const hosts = new Set<string>(HOST_NAMES);
+  const found = new Set<string>();
+  for (const match of code.matchAll(/[A-Za-z_$][A-Za-z0-9_$]*/g)) {
+    if (!hosts.has(match[0])) continue;
+    const before = code.slice(0, match.index).trimEnd();
+    const property = before.endsWith(".") && !before.endsWith("...");
+    if (!property) found.add(match[0]);
+  }
+  return [...found].sort();
+}
+
 function purityHits(text: string): string[] {
   const hits: string[] = [];
   for (const spec of specifiers(text)) {
@@ -148,6 +331,7 @@ function purityHits(text: string): string[] {
   for (const name of ambientNames()) {
     if (wholeWord(text, name)) hits.push(`ambient:${name}`);
   }
+  for (const name of hostReads(text)) hits.push(`host:${name}`);
   return hits;
 }
 
@@ -207,6 +391,37 @@ const NEGATIVES: Array<{ snippet: string; rule: string; label?: string }> = [
   { snippet: "import\u2028.meta.url", rule: "import-punctuation", label: "import, U+2028, .meta.url" },
   { snippet: "import\ufeff.meta.url", rule: "import-punctuation", label: "import, U+FEFF, .meta.url" },
   { snippet: 'import // c\r("fs")', rule: "import-punctuation", label: 'import, a line comment ended by U+000D, ("fs")' },
+  // Found at Pass 1 of PR #83: a host global Node lacks, read as a free identifier. The first is the read as found.
+  { snippet: 'if (typeof document !== "undefined" && document.hidden) return false;', rule: "host:document" },
+  { snippet: "document.hidden", rule: "host:document" },
+  { snippet: "window.innerWidth", rule: "host:window" },
+  { snippet: "navigator.language", rule: "host:navigator" },
+  { snippet: "location.href", rule: "host:location" },
+  { snippet: "performance.now()", rule: "host:performance" },
+  { snippet: "self.name", rule: "host:self" },
+  { snippet: "localStorage.getItem(key)", rule: "host:localStorage" },
+  { snippet: "history.length", rule: "host:history" },
+  { snippet: "const wide = innerWidth > 600", rule: "host:innerWidth" },
+  { snippet: "Deno.env", rule: "host:Deno" },
+  { snippet: "return name", rule: "host:name" },
+  { snippet: "return length", rule: "host:length" },
+  { snippet: "[...frames]", rule: "host:frames" },
+  { snippet: "ok ? document : null", rule: "host:document" },
+  { snippet: "({ document })", rule: "host:document" },
+  { snippet: "const { hidden } = document", rule: "host:document" },
+  { snippet: "const document = 1", rule: "host:document" },
+  { snippet: "`on ${location.href}`", rule: "host:location", label: "location.href inside a template's ${}" },
+  { snippet: '"a" + window.name', rule: "host:window" },
+  { snippet: "total / window.innerWidth / 2", rule: "host:window" },
+  { snippet: "(total) / document.title.length / 2", rule: "host:document" },
+  { snippet: "return /x/.test(document.title)", rule: "host:document" },
+  { snippet: "const half = x / 2; document; const third = x / 3", rule: "host:document" },
+  { snippet: "/* a comment */ window /* another */", rule: "host:window" },
+  { snippet: "window // the window", rule: "host:window" },
+  { snippet: "`an open template", rule: "host:unreadable" },
+  { snippet: "/* an open comment", rule: "host:unreadable" },
+  { snippet: 'const open = "a string', rule: "host:unreadable" },
+  { snippet: "function open() {", rule: "host:unreadable" },
 ];
 
 const POSITIVES = [
@@ -218,6 +433,22 @@ const POSITIVES = [
   'new Error("x")',
   "/^(\\d{4})$/.exec(s)",
   "scheduleDateFlags",
+  // A host name that is not a read: inside a string, a comment, a template's text or a regular
+  // expression, or as a property after a dot.
+  'term.status === "document"',
+  'new Set(["primary", "document", "advisor", "user"])',
+  "'window'",
+  "`the window and the ${kind} document`",
+  "x.document",
+  "x?.location",
+  "list.length - 1",
+  "a\n  .history",
+  "// window.location\nconst x = 1",
+  "/* document */ const x = 1",
+  "inWindow(day, run)",
+  "/document|window/.test(s)",
+  'entry.origin === "stated"',
+  "const braces = `{` + '}' + /[{}]/.source",
 ];
 
 test("ambient names come from the running global object", () => {
@@ -241,6 +472,28 @@ for (const snippet of POSITIVES) {
     expect(purityHits(snippet), snippet).toEqual([]);
   });
 }
+
+test("the host names are a fixed list, whatever the running host defines", () => {
+  expect([...HOST_NAMES]).toEqual([...HOST_NAMES].sort());
+  expect(new Set<string>(HOST_NAMES).size).toBe(HOST_NAMES.length);
+  for (const name of ["document", "window", "navigator", "location", "performance"]) expect(HOST_NAMES, name).toContain(name);
+  // Node lacks most of them, which is why the names read from the running global object are not enough.
+  for (const name of ["document", "window", "location"]) expect(ambientNames(), name).not.toContain(name);
+  // No pure name is among them, and no name the sources bind for themselves.
+  for (const name of [...PURE_NAMES, ...BOUND_HOST_NAMES]) expect(HOST_NAMES, name).not.toContain(name);
+});
+
+test("only code is read for host names: strings, comments, template text and regular expressions are taken out", () => {
+  expect(codeOnly('a = "document"; // window\nb = `x ${c} y`; d = /self/g.test(e) /* name */')).toEqual({
+    code: 'a = "";  \nb = "" c ; d = "".test(e)  ',
+    closed: true,
+  });
+  expect(codeOnly("`a ${`b ${c} d`} e`").code).toBe('"" "" c  ');
+  expect(codeOnly("x = { y: `${{ z: 1 }.z}` }")).toEqual({ code: 'x = { y: "" { z: 1 }.z  }', closed: true });
+  expect(codeOnly("a = b / c / d").code).toBe("a = b / c / d");
+  expect(codeOnly("{").closed).toBe(false);
+  expect(codeOnly("}").closed).toBe(false);
+});
 
 function alertsRoot(): string {
   const url = import.meta.url;
@@ -277,10 +530,22 @@ test("alerts sources pass the purity checker", () => {
   expect(joined).toContain("export function tradingDaysAfter");
   expect(joined).toContain("export function inWindow");
   expect(joined).toContain("export function formatAlert");
+  let declarations = 0;
   for (const [file, text] of files) {
     expect(file.endsWith(".test.ts"), file).toBe(false);
     expect(purityHits(text), `${file} ${purityHits(text).join(" ")}`).toEqual([]);
+    // Each source was read to its end as code, and every function it declares is still in that code.
+    const read = codeOnly(text);
+    expect(read.closed, file).toBe(true);
+    for (const declared of text.matchAll(/^(?:export )?function ([A-Za-z0-9_$]+)/gm)) {
+      expect(wholeWord(read.code, `function ${declared[1] ?? ""}`), `${file} ${declared[0]}`).toBe(true);
+      declarations += 1;
+    }
   }
+  expect(declarations).toBeGreaterThan(50);
+  // The names left to the counted stubs are the ones a source binds itself: as code, each is there.
+  const code = codeOnly(joined).code;
+  for (const name of BOUND_HOST_NAMES) expect(wholeWord(code, name), name).toBe(true);
 });
 
 test("the alerts sources import only relative files inside packages/core/src", () => {
@@ -361,6 +626,23 @@ function installStubs(): { counts: Map<string, number>; restore: () => void } {
   hook("String.prototype.localeCompare", String.prototype, "localeCompare", () => 0);
   hook("Number.prototype.toLocaleString", Number.prototype, "toLocaleString", () => "");
   for (const method of consoleMethods()) hook(`console.${method}`, console, method, () => undefined);
+  // A host name the sources also bind: a free read of it finds this getter on the global object.
+  for (const name of BOUND_HOST_NAMES) {
+    const key = `host:${name}`;
+    counts.set(key, 0);
+    if (Object.getOwnPropertyDescriptor(globalThis, name) !== undefined) throw new Error(`the host defines ${name}`);
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      enumerable: false,
+      get: () => {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        return undefined;
+      },
+    });
+    restores.push(() => {
+      Reflect.deleteProperty(globalThis, name);
+    });
+  }
   return {
     counts,
     restore: () => {
@@ -399,8 +681,24 @@ function calls(): Array<{ key: string; run: () => void }> {
         if (fn !== undefined) fn();
       },
     })),
+    // Read as a free identifier, the way a source would read it.
+    { key: "host:close", run: () => void freeRead("close") },
+    { key: "host:closed", run: () => void freeRead("closed") },
+    { key: "host:status", run: () => void freeRead("status") },
+    { key: "host:top", run: () => void freeRead("top") },
   ];
 }
+
+/** Reads `name` once as a free identifier, in code built here: what a free read in a source does. */
+function freeRead(name: string): unknown {
+  return new Function(`return typeof ${name};`)();
+}
+
+test("the counted host names are restored: none is left on the global object", () => {
+  expect(calls().map((item) => item.key)).toEqual(expect.arrayContaining(BOUND_HOST_NAMES.map((name) => `host:${name}`)));
+  withStubs(() => undefined);
+  for (const name of BOUND_HOST_NAMES) expect(Object.getOwnPropertyDescriptor(globalThis, name), name).toBeUndefined();
+});
 
 test("console methods include the printing methods", () => {
   expect(consoleMethods()).toEqual(expect.arrayContaining(["log", "info", "warn", "error", "debug"]));
