@@ -1,5 +1,5 @@
 import { evaluateAlerts, loadTerms, type AlertResult, type Firing, type NoteView, type Term, type Terms } from "@keel/core";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { alertView } from "./alerts.ts";
 import { evaluateNote, noteMetrics } from "./engine.ts";
 import { formatRatio, levelRatio } from "./fraction.ts";
@@ -10,6 +10,25 @@ import type { Close } from "./types.ts";
 
 // The spec's rows on golden terms: the adapter against the engine it copies (AC8), and the alert
 // rules run on the adapter's view of real golden terms (AC5). Golden terms are read as they are.
+
+// Each call made to the engine's two functions, with its arguments, from the adapter and from this
+// file alike. The real functions still run: the mock only keeps the calls.
+const ENGINE = vi.hoisted(() => ({ evaluateNote: [] as unknown[][], noteMetrics: [] as unknown[][] }));
+
+vi.mock("./engine.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./engine.ts")>();
+  return {
+    ...actual,
+    evaluateNote: (...given: Parameters<typeof actual.evaluateNote>) => {
+      ENGINE.evaluateNote.push(given);
+      return actual.evaluateNote(...given);
+    },
+    noteMetrics: (...given: Parameters<typeof actual.noteMetrics>) => {
+      ENGINE.noteMetrics.push(given);
+      return actual.noteMetrics(...given);
+    },
+  };
+});
 
 const cal = calendar();
 const FOOTER = "Information only, not advice. Your offering documents govern.";
@@ -191,6 +210,72 @@ describe("AC8: alertView copies the engine's results", () => {
       expect(view.metrics.barrier).toBe(formatRatio(levelRatio(level.value)));
     });
   }
+
+  /** The engine calls one `alertView` call makes: each function's argument lists, in order. */
+  const engineCalls = (terms: Terms, closes: Close[], asOf: string): { evaluateNote: unknown[][]; noteMetrics: unknown[][] } => {
+    const from = { evaluateNote: ENGINE.evaluateNote.length, noteMetrics: ENGINE.noteMetrics.length };
+    alertView(terms, closes, asOf, cal);
+    return { evaluateNote: ENGINE.evaluateNote.slice(from.evaluateNote), noteMetrics: ENGINE.noteMetrics.slice(from.noteMetrics) };
+  };
+  const unavailable = (): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g03 = golden("g03-live");
+    const terms = clone(g03.terms);
+    terms.call.frequency = unknownTerm();
+    return { terms, closes: g03.closes, asOf: g03.asOf };
+  };
+  const unsupported = (): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g03 = golden("g03-live");
+    const terms = clone(g03.terms);
+    terms.barrier.observation = revalued(terms.barrier.observation, "continuous");
+    return { terms, closes: g03.closes, asOf: g03.asOf };
+  };
+  const ONCE: typeof CASES = [
+    ...CASES,
+    // The branches the cases above do not take: no evaluation, an unsupported one, and no metrics.
+    ["g03-live with call.frequency unknown", unavailable],
+    ["g03-live with barrier.observation continuous", unsupported],
+    ["g03-live with no closes", () => ({ ...golden("g03-live"), closes: [] })],
+  ];
+
+  for (const [name, input] of ONCE) {
+    test(`${name}: one alertView call runs evaluateNote once and noteMetrics once, each on what it was given`, () => {
+      const { terms, closes, asOf } = input();
+      const calls = engineCalls(terms, closes, asOf);
+      expect(calls.evaluateNote).toHaveLength(1);
+      expect(calls.noteMetrics).toHaveLength(1);
+      // The same terms, calendar, closes and day, not copies of them: both calls see one snapshot.
+      const evaluated = calls.evaluateNote[0] ?? [];
+      expect(evaluated).toHaveLength(4);
+      expect(evaluated[0]).toBe(terms);
+      expect(evaluated[1]).toBe(cal);
+      expect(evaluated[2]).toBe(closes);
+      expect(evaluated[3]).toBe(asOf);
+      const measured = calls.noteMetrics[0] ?? [];
+      expect(measured).toHaveLength(3);
+      expect(measured[0]).toBe(terms);
+      expect(measured[1]).toBe(closes);
+      expect(measured[2]).toBe(asOf);
+    });
+  }
+
+  test("the engine's calls are counted: a call made here adds one to its own count and none to the other", () => {
+    const { terms, closes, asOf } = golden("g03-live");
+    const from = { evaluateNote: ENGINE.evaluateNote.length, noteMetrics: ENGINE.noteMetrics.length };
+    evaluateNote(terms, cal, closes, asOf);
+    expect([ENGINE.evaluateNote.length - from.evaluateNote, ENGINE.noteMetrics.length - from.noteMetrics]).toEqual([1, 0]);
+    noteMetrics(terms, closes, asOf);
+    noteMetrics(terms, closes, asOf);
+    expect([ENGINE.evaluateNote.length - from.evaluateNote, ENGINE.noteMetrics.length - from.noteMetrics]).toEqual([1, 2]);
+    // And the kinds the three added inputs reach are the ones they were added for.
+    const kinds = [unavailable, unsupported, () => ({ ...golden("g03-live"), closes: [] as Close[] })].map((input) => {
+      const given = input();
+      const view = alertView(given.terms, given.closes, given.asOf, cal);
+      return `${view.evaluation.kind} ${view.metrics.kind}`;
+    });
+    expect(kinds[0]).toMatch(/^unavailable /);
+    expect(kinds[1]).toMatch(/^unsupported /);
+    expect(kinds[2]).toMatch(/ unavailable$/);
+  });
 
   test("the cases reach every kind of evaluation the engine gives these terms", () => {
     const kinds = CASES.map(([, input]) => {
