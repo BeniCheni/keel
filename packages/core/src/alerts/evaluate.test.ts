@@ -1675,3 +1675,266 @@ describe("the result's order", () => {
     ]);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// AC7: invalid input is refused whole
+// ---------------------------------------------------------------------------------------------
+
+describe("AC7: invalid input", () => {
+  const terms = buildTerms();
+  const DAY = "2027-01-05";
+  const closes = closesThrough(["TSTA", "TSTB"], DAY);
+  /** A valid state from the day before, for a case to break in one place. */
+  const good = (): AlertState => stateOf(terms, "2027-01-04");
+  const refuse = (prior: AlertState | null, asOf = DAY, viewAsOf = asOf): unknown =>
+    evaluateAlerts({ terms, view: buildView(viewAsOf, { worst: "3/4" }), closes, asOf }, prior, calendar);
+  const invalid = (...reasons: unknown[]): unknown => ({ kind: "invalid", reasons });
+  const field = (name: string): unknown => ({ code: "state-invalid", field: name });
+
+  test("the valid state the cases start from is accepted", () => {
+    expect(alertsOf(evaluateAlerts(inputOf(terms, buildView(DAY, { worst: "3/4" }), closes), good(), calendar)).firings).toHaveLength(1);
+  });
+
+  test("as-of-invalid, alone", () => {
+    for (const asOf of ["2027-02-30", "2027-1-25", "", "2027-01-05T00:00:00", "20270105"]) {
+      expect(refuse(null, asOf), asOf).toEqual(invalid({ code: "as-of-invalid" }));
+    }
+  });
+
+  test("outside-calendar, alone", () => {
+    expect(refuse(null, "2061-01-04")).toEqual(invalid({ code: "outside-calendar", date: "2061-01-04" }));
+    expect(refuse(null, "2025-12-31")).toEqual(invalid({ code: "outside-calendar", date: "2025-12-31" }));
+    // The calendar's first and last days are inside it.
+    expect(alertsOf(evaluateAlerts(inputOf(terms, buildView("2026-01-01"), []), null, calendar)).asOf).toBe("2026-01-01");
+    expect(alertsOf(evaluateAlerts(inputOf(terms, buildView("2060-12-31"), []), null, calendar)).asOf).toBe("2060-12-31");
+  });
+
+  test("view-as-of-mismatch, alone", () => {
+    expect(refuse(null, DAY, "2027-01-06")).toEqual(invalid({ code: "view-as-of-mismatch" }));
+    expect(refuse(null, DAY, "2027-01-04")).toEqual(invalid({ code: "view-as-of-mismatch" }));
+  });
+
+  test("state-other-note, alone", () => {
+    expect(refuse({ ...good(), note: "another-note" })).toEqual(invalid({ code: "state-other-note" }));
+  });
+
+  test("state-other-calendar, alone", () => {
+    expect(refuse({ ...good(), calendar: "another-calendar" })).toEqual(invalid({ code: "state-other-calendar" }));
+  });
+
+  test("as-of-before-state, alone; the state's own day is not before it", () => {
+    expect(refuse({ ...good(), asOf: "2027-01-06" })).toEqual(invalid({ code: "as-of-before-state", stateAsOf: "2027-01-06" }));
+    expect(alertsOf(evaluateAlerts(inputOf(terms, buildView(DAY, { worst: "3/4" }), closes), { ...good(), asOf: DAY }, calendar)).asOf).toBe(DAY);
+  });
+
+  test("state-invalid, alone", () => {
+    expect(refuse({ ...good(), version: 2 } as unknown as AlertState)).toEqual(invalid(field("version")));
+  });
+
+  test("the first of the two largest sets, in order", () => {
+    const prior = { ...stateOf(terms, "2062-01-02"), note: "another-note", calendar: "another-calendar", version: 2 } as unknown as AlertState;
+    expect(refuse(prior, "2061-01-04", "2061-01-05")).toEqual(
+      invalid(
+        { code: "outside-calendar", date: "2061-01-04" },
+        { code: "view-as-of-mismatch" },
+        { code: "state-other-note" },
+        { code: "state-other-calendar" },
+        { code: "as-of-before-state", stateAsOf: "2062-01-02" },
+        field("version"),
+      ),
+    );
+  });
+
+  test("the second: an asOf that is not a date skips the checks that read it", () => {
+    const prior = { ...stateOf(terms, "2062-01-02"), note: "another-note", calendar: "another-calendar", version: 2 } as unknown as AlertState;
+    expect(refuse(prior, "2027-02-30", "2061-01-05")).toEqual(
+      invalid({ code: "as-of-invalid" }, { code: "state-other-note" }, { code: "state-other-calendar" }, field("version")),
+    );
+  });
+
+  test("an invalid result carries no firing and no state", () => {
+    const result = refuse({ ...good(), version: 2 } as unknown as AlertState);
+    expect(Object.keys(result as object).sort()).toEqual(["kind", "reasons"]);
+  });
+
+  // One case, or more, for each rule of the state's shape. Each breaks one field of a valid state.
+  const SHAPE: Array<[rule: string, fieldName: string, change: (state: AlertState) => unknown]> = [
+    ["version is 1", "version", (s) => ({ ...s, version: 0 })],
+    ["version is 1, not a string", "version", (s) => ({ ...s, version: "1" })],
+    ["asOf is a real date", "asOf", (s) => ({ ...s, asOf: "2027-02-30" })],
+    ["a1.band is a band", "a1.band", (s) => ({ ...s, a1: { band: "low", lastFired: null } })],
+    ["a1.lastFired names a band that fired", "a1.lastFired", (s) => ({ ...s, a1: { band: "none", lastFired: { band: "none", date: "2027-01-04" } } })],
+    ["a1.lastFired's date is real", "a1.lastFired", (s) => ({ ...s, a1: { band: "watch", lastFired: { band: "watch", date: "2027-02-30" } } })],
+    ["a1.lastFired's date is on or before the state's", "a1.lastFired", (s) => ({ ...s, a1: { band: "watch", lastFired: { band: "watch", date: "2027-01-05" } } })],
+    ["an a3 key matches its grammar", "a3", (s) => ({ ...s, a3: ["2027-01-22:t9"] })],
+    ["an a3 key has no ticker in it", "a3", (s) => ({ ...s, a3: ["2027-01-22:TSTA:result"] })],
+    ["an a3 key's date is real", "a3", (s) => ({ ...s, a3: ["2027-02-30:t5"] })],
+    ["a3 is in code-unit order", "a3", (s) => ({ ...s, a3: ["2027-01-22:t5", "2027-01-22:t1"] })],
+    ["a3 has no duplicate", "a3", (s) => ({ ...s, a3: ["2027-01-22:t5", "2027-01-22:t5"] })],
+    ["a3 is a list of strings", "a3", (s) => ({ ...s, a3: [20270122] })],
+    ["an a4 date is real", "a4", (s) => ({ ...s, a4: ["2026-02-30"] })],
+    ["an a4 date is on or before the state's", "a4", (s) => ({ ...s, a4: ["2027-01-05"] })],
+    ["a4 is in code-unit order", "a4", (s) => ({ ...s, a4: ["2026-12-01", "2026-09-01"] })],
+    ["a4 has no duplicate", "a4", (s) => ({ ...s, a4: ["2026-12-01", "2026-12-01"] })],
+    ["an a8.stale entry is a token", "a8.stale", (s) => ({ ...s, a8: { stale: ["TSTA"], missing: [] } })],
+    ["a token counts from 1", "a8.stale", (s) => ({ ...s, a8: { stale: ["m0"], missing: [] } })],
+    ["a token has no leading zero", "a8.stale", (s) => ({ ...s, a8: { stale: ["m01"], missing: [] } })],
+    ["a token is within members", "a8.stale", (s) => ({ ...s, a8: { stale: ["m3"], missing: [] } })],
+    ["a8.stale is in code-unit order", "a8.stale", (s) => ({ ...s, a8: { stale: ["m2", "m1"], missing: [] } })],
+    ["a8.stale has no duplicate", "a8.stale", (s) => ({ ...s, a8: { stale: ["m1", "m1"], missing: [] } })],
+    ["an a8.missing key matches its grammar", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04"] } })],
+    ["an a8.missing key's date is real", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-02-30:m1"] } })],
+    ["an a8.missing key's token is within members", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04:m3"] } })],
+    ["an a8.missing key holds a token, not a ticker", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04:TSTA"] } })],
+    ["a8.missing is in code-unit order", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04:m2", "2027-01-04:m1"] } })],
+    ["members are distinct", "members", (s) => ({ ...s, members: ["TSTA", "TSTA"] })],
+    ["members are not empty strings", "members", (s) => ({ ...s, members: ["TSTA", ""] })],
+    ["members is a list of strings", "members", (s) => ({ ...s, members: "TSTA" })],
+    ["a9.lastNotice is a real date", "a9.lastNotice", (s) => ({ ...s, a9: { ...s.a9, lastNotice: "2027-02-30" } })],
+    ["a9.lastNotice is on or before the state's date", "a9.lastNotice", (s) => ({ ...s, a9: { ...s.a9, lastNotice: "2027-01-05" } })],
+    ["a9.high30 is a flag", "a9.high30", (s) => ({ ...s, a9: { ...s.a9, high30: 1 } })],
+    ["a9.high7 implies a9.high30", "a9.high7", (s) => ({ ...s, a9: { ...s.a9, high7: true } })],
+    ["a snooze has real dates", "a9.snooze", (s) => ({ ...s, a9: { ...s.a9, snooze: { setOn: "2027-02-30", until: "2027-03-05" } } })],
+    ["a snooze's end is a real date", "a9.snooze", (s) => ({ ...s, a9: { ...s.a9, snooze: { setOn: "2027-01-04", until: "soon" } } })],
+    ["a snooze is set on or before its end", "a9.snooze", (s) => ({ ...s, a9: { ...s.a9, snooze: { setOn: "2027-01-04", until: "2027-01-03" } } })],
+    ["a snooze is set on or before the run's day", "a9.snooze", (s) => ({ ...s, a9: { ...s.a9, snooze: { setOn: "2027-01-06", until: "2027-01-10" } } })],
+    ["a10.fired is a whole number", "a10.fired", (s) => ({ ...s, a10: { ...s.a10, fired: 1.5 } })],
+    ["a10.fired is not negative", "a10.fired", (s) => ({ ...s, a10: { ...s.a10, fired: -1 } })],
+    ["a10.fired is a safe integer", "a10.fired", (s) => ({ ...s, a10: { ...s.a10, fired: 2 ** 53 } })],
+    [
+      "a10.fired is no smaller than the number of conflicts",
+      "a10.fired",
+      (s) => ({ ...s, a10: { ...s.a10, fired: 0, conflicts: [{ path: "call.level", candidates: ["10000", "9500"], severity: "info" }] } }),
+    ],
+    [
+      "a10.conflicts is in code-unit order of path",
+      "a10.conflicts",
+      (s) => ({
+        ...s,
+        a10: {
+          ...s.a10,
+          fired: 2,
+          conflicts: [
+            { path: "dates.maturity", candidates: ["2027-02-15", "2027-02-16"], severity: "info" },
+            { path: "call.level", candidates: ["10000", "9500"], severity: "info" },
+          ],
+        },
+      }),
+    ],
+    [
+      "a conflict's path is there once",
+      "a10.conflicts",
+      (s) => ({
+        ...s,
+        a10: {
+          ...s.a10,
+          fired: 2,
+          conflicts: [
+            { path: "call.level", candidates: ["10000", "9500"], severity: "info" },
+            { path: "call.level", candidates: ["10000", "9500"], severity: "info" },
+          ],
+        },
+      }),
+    ],
+    ["a conflict has candidates", "a10.conflicts", (s) => ({ ...s, a10: { ...s.a10, fired: 1, conflicts: [{ path: "call.level", candidates: [], severity: "info" }] } })],
+    [
+      "a conflict's candidates are sorted",
+      "a10.conflicts",
+      (s) => ({ ...s, a10: { ...s.a10, fired: 1, conflicts: [{ path: "call.level", candidates: ["9500", "10000"], severity: "info" }] } }),
+    ],
+    [
+      "a conflict's severity is one A10 gives",
+      "a10.conflicts",
+      (s) => ({ ...s, a10: { ...s.a10, fired: 1, conflicts: [{ path: "call.level", candidates: ["10000", "9500"], severity: "notice" }] } }),
+    ],
+    [
+      "a member's fact path holds a token within members",
+      "a10.conflicts",
+      (s) => ({ ...s, a10: { ...s.a10, fired: 1, conflicts: [{ path: "underlyings.members.m3.initial", candidates: ["100", "101"], severity: "info" }] } }),
+    ],
+    [
+      "a member's fact path holds a token, not an index",
+      "a10.conflicts",
+      (s) => ({ ...s, a10: { ...s.a10, fired: 1, conflicts: [{ path: "underlyings.members[1].initial", candidates: ["100", "101"], severity: "info" }] } }),
+    ],
+    [
+      "a listed entry's path names an index below the schedule's length",
+      "a10.conflicts",
+      (s) => ({
+        ...s,
+        a10: { ...s.a10, fired: 1, conflicts: [{ path: "dates.observation_schedule[3]", candidates: ["2027-03-01", "2027-03-02"], severity: "info" }] },
+      }),
+    ],
+    [
+      "a listed entry's path needs a remembered schedule",
+      "a10.conflicts",
+      (s) => ({
+        ...s,
+        a10: { fired: 1, conflicts: [{ path: "dates.observation_schedule[0]", candidates: ["2027-03-01", "2027-03-02"], severity: "info" }], schedule: null },
+      }),
+    ],
+    ["a10.schedule is null or a list of lists of strings", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: ["2026-12-01"] } })],
+    ["an entry of a10.schedule is sorted", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: [["2027-03-02", "2027-03-01"]] } })],
+    ["an entry of a10.schedule has no duplicate", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: [["2027-03-01", "2027-03-01"]] } })],
+  ];
+
+  for (const [rule, fieldName, change] of SHAPE) {
+    test(`shape: ${rule} (${fieldName})`, () => {
+      expect(refuse(change(good()) as AlertState)).toEqual(invalid(field(fieldName)));
+    });
+  }
+
+  test("the shape cases name every field of the state that has a rule", () => {
+    expect([...new Set(SHAPE.map(([, fieldName]) => fieldName))].sort()).toEqual([
+      "a1.band",
+      "a1.lastFired",
+      "a10.conflicts",
+      "a10.fired",
+      "a10.schedule",
+      "a3",
+      "a4",
+      "a8.missing",
+      "a8.stale",
+      "a9.high30",
+      "a9.high7",
+      "a9.lastNotice",
+      "a9.snooze",
+      "asOf",
+      "members",
+      "version",
+    ]);
+  });
+
+  test("several failing fields are listed once each, in code-unit order", () => {
+    const prior = { ...good(), version: 3, a4: ["2026-02-30", "2026-02-31"], a3: ["x"], members: [""] } as unknown as AlertState;
+    expect(refuse(prior)).toEqual(invalid(field("a3"), field("a4"), field("members"), field("version")));
+  });
+
+  test("the shape allows what the evaluator returns", () => {
+    // A reminder's key holds the observation's date, which is after the state's own.
+    const future = { ...good(), a3: ["2027-01-22:t5"] };
+    expect(alertsOf(refuse(future) as never).state.a3).toEqual(["2027-01-22:t5"]);
+    // The outer list of a10.schedule keeps the terms' order and its equal entries.
+    const listed = buildTerms({ firstCall: "2027-06-01", schedule: ["2027-06-01", "2027-03-01", "2027-06-01"] });
+    const state = stateOf(listed, "2027-01-04");
+    expect(state.a10.schedule).toEqual([["2027-06-01"], ["2027-03-01"], ["2027-06-01"]]);
+    const result = evaluateAlerts(inputOf(listed, buildView(DAY), closes), state, calendar);
+    expect(alertsOf(result).state.a10.schedule).toEqual(state.a10.schedule);
+    // A snooze may end after the state's day and after the run's.
+    const snoozed = { ...good(), a9: { ...good().a9, snooze: { setOn: DAY, until: "2027-03-01" } } };
+    expect(alertsOf(refuse(snoozed) as never).kind).toBe("alerts");
+  });
+
+  test("with an asOf that is not a date, the snooze's bound on it is skipped", () => {
+    const prior = { ...good(), a9: { ...good().a9, snooze: { setOn: "2027-06-01", until: "2027-06-10" } } };
+    expect(refuse(prior, "2027-02-30")).toEqual(invalid({ code: "as-of-invalid" }));
+    expect(refuse(prior)).toEqual(invalid(field("a9.snooze")));
+  });
+
+  test("a state that is not an object is refused field by field, never thrown on", () => {
+    const result = refuse("state" as unknown as AlertState) as { kind: string; reasons: Array<{ code: string }> };
+    expect(result.kind).toBe("invalid");
+    expect(result.reasons.map((reason) => reason.code)).toContain("state-invalid");
+    expect(result.reasons.map((reason) => reason.code)).toContain("state-other-note");
+  });
+});
