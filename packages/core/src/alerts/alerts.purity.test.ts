@@ -1,0 +1,495 @@
+import { expect, test } from "vitest";
+import { nyseRulesCalendar } from "../schedule/calendar.ts";
+import { sameTwice } from "../schedule/test-support/same-twice.ts";
+import type { ExchangeCalendar } from "../schedule/types.ts";
+import { evaluateAlerts } from "./evaluate.ts";
+import { inWindow, tradingDaysAfter } from "./trading.ts";
+import {
+  buildTerms,
+  buildView,
+  called,
+  closeMissing,
+  closesThrough,
+  conflict,
+  documented,
+  inputOf,
+  notCalled,
+  unknownTerm,
+  without,
+} from "./types.test.ts";
+import type { AlertState } from "./types.ts";
+
+// On the pattern of schedule/schedule.purity.test.ts, part for part: the discovery of the sources,
+// the checker's negative and positive snippets, the counted runtime stubs, and the repeat
+// comparison on each public function.
+
+interface ListedDirent {
+  name: string;
+  isDirectory(): boolean;
+  isFile(): boolean;
+}
+
+// packages/core keeps `types` empty, so the node builtin has no declarations. The call is the recursive listing.
+// @ts-expect-error TS2591
+import { readdirSync as readDirectory } from "node:fs";
+
+const readdirSync = readDirectory as (path: string, options: { withFileTypes: true }) => ListedDirent[];
+
+declare const performance: { now: () => number };
+declare const crypto: { getRandomValues: (value: unknown) => unknown; randomUUID: () => string };
+declare const console: Record<string, (...args: unknown[]) => unknown>;
+
+const PURE_NAMES = [
+  "Array",
+  "Boolean",
+  "Error",
+  "Infinity",
+  "JSON",
+  "Map",
+  "Math",
+  "NaN",
+  "Number",
+  "Object",
+  "RangeError",
+  "Set",
+  "String",
+  "TypeError",
+  "isFinite",
+  "isNaN",
+  "parseFloat",
+  "parseInt",
+  "undefined",
+] as const;
+
+const sources = import.meta.glob("./**/*.ts", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
+function ambientNames(): string[] {
+  const pure = new Set<string>(PURE_NAMES);
+  return Object.getOwnPropertyNames(globalThis).filter((name) => !pure.has(name));
+}
+
+function wholeWord(text: string, word: string): boolean {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(text);
+}
+
+const LINE_END = /[\n\r\u2028\u2029]/;
+
+/** Skips what JavaScript allows between two tokens: any whitespace or line terminator it accepts (`\s` is that set), and comments. */
+function skipGap(text: string, index: number): number {
+  let cursor = index;
+  while (cursor < text.length) {
+    const ch = text[cursor] ?? "";
+    if (/\s/.test(ch)) {
+      cursor += 1;
+      continue;
+    }
+    if (ch === "/" && text[cursor + 1] === "/") {
+      cursor += 2;
+      while (cursor < text.length && !LINE_END.test(text[cursor] ?? "")) cursor += 1;
+      continue;
+    }
+    if (ch === "/" && text[cursor + 1] === "*") {
+      cursor += 2;
+      while (cursor < text.length && !(text[cursor] === "*" && text[cursor + 1] === "/")) cursor += 1;
+      if (cursor < text.length) cursor += 2;
+      continue;
+    }
+    break;
+  }
+  return cursor;
+}
+
+function importPunctuation(text: string): boolean {
+  for (const match of text.matchAll(/(?<![A-Za-z0-9_$])import/g)) {
+    const at = match.index;
+    if (at === undefined) continue;
+    const next = text[skipGap(text, at + "import".length)];
+    if (next === "(" || next === ".") return true;
+  }
+  return false;
+}
+
+/** Every string that follows the word `from` or `import`, whatever stands before the word and across any gap after it. */
+function specifiers(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(/(?<![A-Za-z0-9_$])(?:from|import)(?![A-Za-z0-9_$])/g)) {
+    const at = match.index;
+    if (at === undefined) continue;
+    const open = skipGap(text, at + match[0].length);
+    const quote = text[open];
+    if (quote !== '"' && quote !== "'") continue;
+    const close = text.indexOf(quote, open + 1);
+    found.push(close === -1 ? text.slice(open + 1) : text.slice(open + 1, close));
+  }
+  return found;
+}
+
+function mathMisuse(text: string): boolean {
+  return /(?<![A-Za-z0-9_$])Math(?![A-Za-z0-9_$])(?!\.(?:floor|ceil|min|max|abs|trunc)(?![A-Za-z0-9_$]))/.test(text);
+}
+
+function purityHits(text: string): string[] {
+  const hits: string[] = [];
+  for (const spec of specifiers(text)) {
+    if (!spec.startsWith("./") && !spec.startsWith("../")) hits.push(`specifier:${spec}`);
+  }
+  if (importPunctuation(text)) hits.push("import-punctuation");
+  for (const word of ["constructor", "require", "__dirname", "__filename"]) {
+    if (wholeWord(text, word)) hits.push(`word:${word}`);
+  }
+  if (/locale/i.test(text)) hits.push("locale");
+  if (/stack/i.test(text)) hits.push("stack");
+  if (mathMisuse(text)) hits.push("math");
+  for (const name of ambientNames()) {
+    if (wholeWord(text, name)) hits.push(`ambient:${name}`);
+  }
+  return hits;
+}
+
+const NEGATIVES: Array<{ snippet: string; rule: string; label?: string }> = [
+  { snippet: "import { readFileSync } from 'node:fs'", rule: "specifier:node:fs" },
+  { snippet: 'import { readFileSync } from "node:fs"', rule: "specifier:node:fs" },
+  { snippet: "import fs from 'fs'", rule: "specifier:fs" },
+  { snippet: 'export * from "ajv"', rule: "specifier:ajv" },
+  { snippet: "Date.UTC(2026, 0, 1)", rule: "ambient:Date" },
+  { snippet: "new Date()", rule: "ambient:Date" },
+  { snippet: "Date.now()", rule: "ambient:Date" },
+  { snippet: "Intl.Collator()", rule: "ambient:Intl" },
+  { snippet: "a.localeCompare(b)", rule: "locale" },
+  { snippet: "performance.now()", rule: "ambient:performance" },
+  { snippet: "process.env", rule: "ambient:process" },
+  { snippet: "globalThis.x", rule: "ambient:globalThis" },
+  { snippet: 'console.log("x")', rule: "ambient:console" },
+  { snippet: 'fetch("x")', rule: "ambient:fetch" },
+  { snippet: 'eval("1")', rule: "ambient:eval" },
+  { snippet: 'new Function("return 1")', rule: "ambient:Function" },
+  { snippet: "x.constructor", rule: "word:constructor" },
+  { snippet: 'Reflect.get(a, "b")', rule: "ambient:Reflect" },
+  { snippet: 'require("fs")', rule: "word:require" },
+  { snippet: 'require("./x.ts")', rule: "word:require" },
+  { snippet: "require(name)", rule: "word:require" },
+  { snippet: 'import("fs")', rule: "import-punctuation" },
+  { snippet: 'import("./x.ts")', rule: "import-punctuation" },
+  { snippet: "Math.random()", rule: "math" },
+  { snippet: 'Math["random"]()', rule: "math" },
+  { snippet: "const m = Math", rule: "math" },
+  { snippet: "crypto.getRandomValues(new Uint32Array(1))", rule: "ambient:crypto" },
+  { snippet: '"i".toLocaleUpperCase()', rule: "locale" },
+  { snippet: "x.toLocaleString()", rule: "locale" },
+  { snippet: "setTimeout(f, 0)", rule: "ambient:setTimeout" },
+  { snippet: "navigator.language", rule: "ambient:navigator" },
+  { snippet: 'new WebSocket("x")', rule: "ambient:WebSocket" },
+  { snippet: "RegExp.$1", rule: "ambient:RegExp" },
+  { snippet: 'new Error("x").stack', rule: "stack" },
+  { snippet: "Error.captureStackTrace(x)", rule: "stack" },
+  { snippet: "import.meta.url", rule: "import-punctuation" },
+  { snippet: "__dirname", rule: "word:__dirname" },
+  { snippet: "__filename", rule: "word:__filename" },
+  { snippet: "import /* module source */ .meta.url", rule: "import-punctuation" },
+  { snippet: "BigInt(1)", rule: "ambient:BigInt" },
+  { snippet: "Symbol(1)", rule: "ambient:Symbol" },
+  { snippet: "new WeakMap()", rule: "ambient:WeakMap" },
+  { snippet: "new WeakSet()", rule: "ambient:WeakSet" },
+  // Forms found at Pass 1 of PR #30. AC10: "A form found later is added here as a new control".
+  { snippet: 'import{readFileSync}from"node:fs"', rule: "specifier:node:fs" },
+  { snippet: 'export*from"fs"', rule: "specifier:fs" },
+  { snippet: 'export{x}from"fs"', rule: "specifier:fs" },
+  { snippet: ';import"fs"', rule: "specifier:fs" },
+  { snippet: 'import /* c */ "node:fs"', rule: "specifier:node:fs" },
+  { snippet: 'import x from /* c */ "node:fs"', rule: "specifier:node:fs" },
+  { snippet: 'import x from // c\n"node:fs"', rule: "specifier:node:fs", label: 'import x from, a line comment, "node:fs"' },
+  { snippet: 'import\u00a0("fs")', rule: "import-punctuation", label: 'import, U+00A0, ("fs")' },
+  { snippet: "import\u2028.meta.url", rule: "import-punctuation", label: "import, U+2028, .meta.url" },
+  { snippet: "import\ufeff.meta.url", rule: "import-punctuation", label: "import, U+FEFF, .meta.url" },
+  { snippet: 'import // c\r("fs")', rule: "import-punctuation", label: 'import, a line comment ended by U+000D, ("fs")' },
+];
+
+const POSITIVES = [
+  'import { dayOfWeek } from "../terms/dates.ts"',
+  "Math.floor(x / 4)",
+  "Object.keys(x)",
+  "Number.isInteger(x)",
+  "new Map()",
+  'new Error("x")',
+  "/^(\\d{4})$/.exec(s)",
+  "scheduleDateFlags",
+];
+
+test("ambient names come from the running global object", () => {
+  const names = ambientNames();
+  expect(names).toContain("crypto");
+  expect(names).toContain("setTimeout");
+  expect(names).toContain("console");
+  expect(names).toContain("Date");
+  expect(names).not.toContain("Array");
+  for (const name of ["BigInt", "Symbol", "WeakMap", "WeakSet"]) expect(names, name).toContain(name);
+});
+
+for (const item of NEGATIVES) {
+  test(`purity rejects ${item.label ?? item.snippet}`, () => {
+    expect(purityHits(item.snippet), item.snippet).toContain(item.rule);
+  });
+}
+
+for (const snippet of POSITIVES) {
+  test(`purity accepts ${snippet}`, () => {
+    expect(purityHits(snippet), snippet).toEqual([]);
+  });
+}
+
+function alertsRoot(): string {
+  const url = import.meta.url;
+  if (!url.startsWith("file://")) throw new Error("alerts purity test is not a file URL");
+  const file = decodeURIComponent(url.slice("file://".length));
+  const slash = file.lastIndexOf("/");
+  if (slash < 0) throw new Error("alerts purity test has no directory");
+  return file.slice(0, slash);
+}
+
+/** Non-test .ts files under alerts/, including folders below the first level. */
+function listedProductSources(dir: string, prefix: string): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) found.push(...listedProductSources(`${dir}/${entry.name}`, rel));
+    else if (entry.isFile() && rel.endsWith(".ts") && !rel.endsWith(".test.ts")) found.push(`./${rel}`);
+  }
+  return found;
+}
+
+const ALERT_SOURCES = ["./evaluate.ts", "./text.ts", "./trading.ts", "./types.ts"];
+
+test("alerts sources pass the purity checker", () => {
+  const files = Object.entries(sources).filter(([file]) => !file.endsWith(".test.ts"));
+  // Discovery fails when it finds none, and when the folder holds a source the glob did not see.
+  expect(files.length).toBeGreaterThan(0);
+  const listed = listedProductSources(alertsRoot(), "").sort();
+  const globbed = files.map(([file]) => file).sort();
+  expect(globbed).toEqual(listed);
+  expect(listed).toEqual(ALERT_SOURCES);
+  const joined = files.map(([, text]) => text).join("\n");
+  expect(joined).toContain("export function evaluateAlerts");
+  expect(joined).toContain("export function tradingDaysAfter");
+  expect(joined).toContain("export function inWindow");
+  expect(joined).toContain("export function formatAlert");
+  for (const [file, text] of files) {
+    expect(file.endsWith(".test.ts"), file).toBe(false);
+    expect(purityHits(text), `${file} ${purityHits(text).join(" ")}`).toEqual([]);
+  }
+});
+
+test("the alerts sources import only relative files inside packages/core/src", () => {
+  const files = Object.entries(sources).filter(([file]) => !file.endsWith(".test.ts"));
+  const seen: string[] = [];
+  for (const [file, text] of files) {
+    for (const spec of specifiers(text)) {
+      seen.push(spec);
+      // "./x.ts" stays in alerts/; "../<folder>/x.ts" stays in src/. Nothing climbs out of src.
+      expect(/^\.\/[a-z-]+\.ts$/.test(spec) || /^\.\.\/(schedule|terms)\/[a-z-]+\.ts$/.test(spec), `${file} imports ${spec}`).toBe(true);
+    }
+  }
+  expect(seen).toContain("../schedule/civil.ts");
+  expect(seen).toContain("./text.ts");
+});
+
+test("the repeat comparison rejects a lastIndex stand-in", () => {
+  const pattern = /x/g;
+  expect(
+    sameTwice(() => {
+      const found = pattern.exec("x");
+      return found === null ? -1 : found.index;
+    }),
+  ).toBe(false);
+});
+
+function consoleMethods(): string[] {
+  const names: string[] = [];
+  for (const name of Object.getOwnPropertyNames(console)) {
+    const desc = Object.getOwnPropertyDescriptor(console, name);
+    if (desc !== undefined && "value" in desc && typeof desc.value === "function") names.push(name);
+  }
+  return names;
+}
+
+function replace(target: object, key: string, value: unknown): () => void {
+  let owner: object | null = target;
+  while (owner !== null) {
+    const desc = Object.getOwnPropertyDescriptor(owner, key);
+    if (desc !== undefined) {
+      const saved = desc;
+      const host = owner;
+      Object.defineProperty(host, key, {
+        configurable: true,
+        enumerable: Boolean(desc.enumerable),
+        writable: true,
+        value,
+      });
+      return () => {
+        Object.defineProperty(host, key, saved);
+      };
+    }
+    owner = Object.getPrototypeOf(owner) as object | null;
+  }
+  throw new Error(`missing ${key}`);
+}
+
+function installStubs(): { counts: Map<string, number>; restore: () => void } {
+  const counts = new Map<string, number>();
+  const restores: Array<() => void> = [];
+  const hook = (key: string, target: object, prop: string, fn: () => unknown) => {
+    counts.set(key, 0);
+    restores.push(
+      replace(target, prop, () => {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        return fn();
+      }),
+    );
+  };
+  hook("Math.random", Math, "random", () => 0);
+  hook("Date.now", Date, "now", () => 0);
+  hook("performance.now", performance, "now", () => 0);
+  hook("fetch", globalThis, "fetch", () => undefined);
+  hook("crypto.getRandomValues", crypto, "getRandomValues", () => undefined);
+  hook("crypto.randomUUID", crypto, "randomUUID", () => "");
+  hook("String.prototype.toLocaleUpperCase", String.prototype, "toLocaleUpperCase", () => "");
+  hook("String.prototype.toLocaleLowerCase", String.prototype, "toLocaleLowerCase", () => "");
+  hook("String.prototype.localeCompare", String.prototype, "localeCompare", () => 0);
+  hook("Number.prototype.toLocaleString", Number.prototype, "toLocaleString", () => "");
+  for (const method of consoleMethods()) hook(`console.${method}`, console, method, () => undefined);
+  return {
+    counts,
+    restore: () => {
+      for (const restore of restores.reverse()) restore();
+    },
+  };
+}
+
+function withStubs(run: () => void): Map<string, number> {
+  const installed = installStubs();
+  try {
+    run();
+  } finally {
+    installed.restore();
+  }
+  return installed.counts;
+}
+
+function calls(): Array<{ key: string; run: () => void }> {
+  const host = globalThis as unknown as { fetch: (input: string) => unknown };
+  return [
+    { key: "Math.random", run: () => void Math.random() },
+    { key: "Date.now", run: () => void Date.now() },
+    { key: "performance.now", run: () => void performance.now() },
+    { key: "fetch", run: () => void host.fetch("x") },
+    { key: "crypto.getRandomValues", run: () => void crypto.getRandomValues(undefined) },
+    { key: "crypto.randomUUID", run: () => void crypto.randomUUID() },
+    { key: "String.prototype.toLocaleUpperCase", run: () => void "a".toLocaleUpperCase() },
+    { key: "String.prototype.toLocaleLowerCase", run: () => void "a".toLocaleLowerCase() },
+    { key: "String.prototype.localeCompare", run: () => void "a".localeCompare("b") },
+    { key: "Number.prototype.toLocaleString", run: () => void (1).toLocaleString() },
+    ...consoleMethods().map((method) => ({
+      key: `console.${method}`,
+      run: () => {
+        const fn = console[method];
+        if (fn !== undefined) fn();
+      },
+    })),
+  ];
+}
+
+test("console methods include the printing methods", () => {
+  expect(consoleMethods()).toEqual(expect.arrayContaining(["log", "info", "warn", "error", "debug"]));
+});
+
+test("each runtime stub counts only its own call", () => {
+  for (const item of calls()) {
+    const counts = withStubs(() => {
+      item.run();
+    });
+    expect(counts.get(item.key), item.key).toBe(1);
+    for (const [key, count] of counts) {
+      if (key !== item.key) expect(count, `${item.key} vs ${key}`).toBe(0);
+    }
+  }
+});
+
+function exercise(calendar: ExchangeCalendar): unknown {
+  const results: unknown[] = [];
+
+  // The trading-day table's rows, and the window's.
+  for (const [from, to] of [
+    ["2027-01-14", "2027-01-22"],
+    ["2027-01-15", "2027-01-19"],
+    ["2027-01-22", "2027-01-14"],
+    ["2025-12-31", "2026-01-02"],
+    ["2027-02-30", "2027-03-01"],
+    ["2060-12-29", "2061-01-03"],
+  ] as const) {
+    results.push(tradingDaysAfter(from, to, calendar), inWindow(from, to, calendar));
+  }
+
+  // A band entry, then a stale run on its state, with a reordered basket and shuffled closes.
+  const terms = buildTerms();
+  const first = evaluateAlerts(inputOf(terms, buildView("2027-01-05", { worst: "3/4" }), closesThrough(["TSTA", "TSTB"], "2027-01-05")), null, calendar);
+  results.push(first);
+  let state: AlertState | null = first.kind === "alerts" ? first.state : null;
+  const reordered = buildTerms({ members: ["TSTB", "TSTC", "TSTA"] });
+  const second = evaluateAlerts(
+    inputOf(reordered, buildView("2027-01-14", { worst: "59/100" }), [...closesThrough(["TSTC", "TSTA"], "2027-01-14")].reverse()),
+    state,
+    calendar,
+  );
+  results.push(second);
+  state = second.kind === "alerts" ? second.state : null;
+
+  // Reminders, a result, a call and a missing close around one observation, on unverified terms.
+  const OBS = "2027-01-22";
+  const around = buildTerms({ maturity: "2027-03-01", schedule: ["2026-10-22", OBS], finalValuation: "2027-02-24" });
+  around.dates.observation_schedule = [documented("2026-10-22"), documented(OBS)];
+  around.premium.rate_per_year = documented(1000);
+  around.dates.maturity = conflict("2027-03-01", "2027-03-02");
+  around.call.frequency = unknownTerm();
+  const earlier = notCalled(0, "2026-10-22");
+  const views = [
+    buildView("2027-01-21", { rows: [earlier], next: { kind: "call", scheduleIndex: 1, date: OBS, evidenced: true } }),
+    buildView(OBS, { rows: [earlier, notCalled(1, OBS)], next: { kind: "final", scheduleIndex: null, date: "2027-02-24", evidenced: true } }),
+    buildView(OBS, { status: "called", rows: [earlier, called(1, OBS, 105000)], next: null }),
+    buildView(OBS, { status: "unknown", rows: [earlier, closeMissing(1, OBS)], next: null, worst: null }),
+    buildView("2027-01-23", { worst: "1/2" }),
+  ];
+  let carried: AlertState | null = null;
+  for (const view of views) {
+    const closes = without(closesThrough(["TSTA", "TSTB"], view.asOf), "TSTB", OBS);
+    const result = evaluateAlerts(inputOf(around, view, closes), carried, calendar);
+    results.push(result);
+    if (result.kind === "alerts") carried = result.state;
+  }
+
+  // Refused inputs.
+  results.push(evaluateAlerts(inputOf(terms, buildView("2027-02-30"), []), null, calendar));
+  results.push(evaluateAlerts({ terms, view: buildView("2061-01-05"), closes: [], asOf: "2061-01-04" }, carried, calendar));
+  return results;
+}
+
+test("public alert functions are stable and do not touch the stubs", () => {
+  const nyse = nyseRulesCalendar();
+  const narrow: ExchangeCalendar = { id: "test-2027", fromYear: 2027, toYear: 2027, closures: [] };
+  // The exercise reaches firings of every rule, so a stub a formatter or a rule called would count.
+  const reached = JSON.stringify(exercise(nyse));
+  for (const rule of ["A1", "A3", "A4", "A8", "A9", "A10"]) expect(reached, rule).toContain(`"rule":"${rule}"`);
+  expect(reached).toContain('"kind":"invalid"');
+  const installed = installStubs();
+  let equal = false;
+  try {
+    equal = sameTwice(() => [exercise(nyse), exercise(narrow)]);
+  } finally {
+    installed.restore();
+  }
+  expect(equal).toBe(true);
+  for (const [key, count] of installed.counts) expect(count, key).toBe(0);
+});
