@@ -19505,8 +19505,14 @@ ${end.comment}` : end.comment;
   function isRecord2(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
   }
+  function everySlot(list, test) {
+    for (let index = 0; index < list.length; index += 1) {
+      if (!test(list[index])) return false;
+    }
+    return true;
+  }
   function isStringList(value) {
-    return Array.isArray(value) && value.every((item) => typeof item === "string");
+    return Array.isArray(value) && everySlot(value, (item) => typeof item === "string");
   }
   function ascending(values) {
     for (let index = 1; index < values.length; index += 1) {
@@ -19730,7 +19736,7 @@ ${end.comment}` : end.comment;
     let scheduleLength = null;
     if (a10.schedule !== null) {
       const lists = a10.schedule;
-      if (Array.isArray(lists) && lists.every((entry) => isStringList(entry) && ascending(entry))) {
+      if (Array.isArray(lists) && everySlot(lists, (entry) => isStringList(entry) && ascending(entry))) {
         scheduleLength = lists.length;
       } else {
         bad.add("a10.schedule");

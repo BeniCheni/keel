@@ -1680,6 +1680,16 @@ describe("the result's order", () => {
 // AC7: invalid input is refused whole
 // ---------------------------------------------------------------------------------------------
 
+/** `items` with one empty slot put in at index `at`: a hole, not an `undefined` that was set. */
+function withHole<T>(items: readonly T[], at: number): T[] {
+  const list: T[] = [];
+  list.length = items.length + 1;
+  items.forEach((item, index) => {
+    list[index < at ? index : index + 1] = item;
+  });
+  return list;
+}
+
 describe("AC7: invalid input", () => {
   const terms = buildTerms();
   const DAY = "2027-01-05";
@@ -1876,6 +1886,23 @@ describe("AC7: invalid input", () => {
     ["a10.schedule is null or a list of lists of strings", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: ["2026-12-01"] } })],
     ["an entry of a10.schedule is sorted", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: [["2027-03-02", "2027-03-01"]] } })],
     ["an entry of a10.schedule has no duplicate", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: [["2027-03-01", "2027-03-01"]] } })],
+    // Every slot of a list counts, an empty one included: `Array.prototype.every` skips those.
+    ["members has no empty slot", "members", (s) => ({ ...s, members: withHole([], 0) })],
+    ["members has no empty slot between two tickers", "members", (s) => ({ ...s, members: withHole(["TSTA", "TSTB"], 1) })],
+    ["a3 has no empty slot", "a3", (s) => ({ ...s, a3: withHole([], 0) })],
+    ["a4 has no empty slot", "a4", (s) => ({ ...s, a4: withHole([], 0) })],
+    ["a4 has no empty slot after a date", "a4", (s) => ({ ...s, a4: withHole(["2026-09-01"], 1) })],
+    ["a8.stale has no empty slot", "a8.stale", (s) => ({ ...s, a8: { stale: withHole([], 0), missing: [] } })],
+    ["a8.missing has no empty slot", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: withHole([], 0) } })],
+    ["a10.conflicts has no empty slot", "a10.conflicts", (s) => ({ ...s, a10: { ...s.a10, fired: 1, conflicts: withHole([], 0) } })],
+    [
+      "a conflict's candidates have no empty slot",
+      "a10.conflicts",
+      (s) => ({ ...s, a10: { ...s.a10, fired: 1, conflicts: [{ path: "call.level", candidates: withHole([], 0), severity: "info" }] } }),
+    ],
+    ["a10.schedule has no empty slot", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: withHole([], 0) } })],
+    ["a10.schedule has no empty slot after an entry", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: withHole([["2027-03-01"]], 1) } })],
+    ["an entry of a10.schedule has no empty slot", "a10.schedule", (s) => ({ ...s, a10: { ...s.a10, schedule: [withHole([], 0)] } })],
   ];
 
   for (const [rule, fieldName, change] of SHAPE) {
@@ -1924,6 +1951,35 @@ describe("AC7: invalid input", () => {
     const snoozed = { ...good(), a9: { ...good().a9, snooze: { setOn: DAY, until: "2027-03-01" } } };
     expect(alertsOf(refuse(snoozed) as never).kind).toBe("alerts");
   });
+
+  test("the hole helper builds a list with an empty slot, which every() skips", () => {
+    const one = withHole<string>([], 0);
+    expect(one).toHaveLength(1);
+    expect(Object.keys(one)).toEqual([]);
+    expect(one.every((item) => typeof item === "string")).toBe(true);
+    const three = withHole(["TSTA", "TSTB"], 1);
+    expect(three).toHaveLength(3);
+    expect(Object.keys(three)).toEqual(["0", "2"]);
+    expect([three[0], three[2]]).toEqual(["TSTA", "TSTB"]);
+  });
+
+  for (const name of ["members", "a4"] as const) {
+    test(`an empty slot in ${name} is refused on the first call, so no state it leads to is refused on replay`, () => {
+      // Before every slot was checked, this state was accepted and the state returned for it was refused.
+      const sparse = { ...good(), [name]: withHole([], 0) } as AlertState;
+      expect(refuse(sparse)).toEqual(invalid(field(name)));
+      // The same state with the list as the evaluator writes it: accepted, and its own state replays.
+      const input = inputOf(terms, buildView(DAY, { worst: "3/4" }), closes);
+      const first = alertsOf(evaluateAlerts(input, good(), calendar));
+      for (const list of [first.state.members, first.state.a3, first.state.a4, first.state.a8.stale, first.state.a8.missing, first.state.a10.conflicts]) {
+        expect(Object.keys(list)).toHaveLength(list.length);
+      }
+      for (const entry of first.state.a10.schedule ?? []) expect(Object.keys(entry)).toHaveLength(entry.length);
+      const again = alertsOf(evaluateAlerts(input, first.state, calendar));
+      expect(again.firings).toEqual([]);
+      expect(again.state).toEqual(first.state);
+    });
+  }
 
   test("with an asOf that is not a date, the snooze's bound on it is skipped", () => {
     const prior = { ...good(), a9: { ...good().a9, snooze: { setOn: "2027-06-01", until: "2027-06-10" } } };
