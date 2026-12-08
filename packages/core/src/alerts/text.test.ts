@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import { cusipCheckDigit } from "../terms/cusip.ts";
+import type { Terms } from "../terms/types.ts";
+import { evaluateAlerts } from "./evaluate.ts";
 import {
   FOOTER,
   compareToMultiple,
@@ -15,6 +17,8 @@ import {
   percent,
   type TextInput,
 } from "./text.ts";
+import { alertsOf, buildTerms, buildView, calendar, closesThrough, documented, firingsOf, inputOf, notCalled, primary } from "./types.test.ts";
+import type { AlertText } from "./types.ts";
 
 test("the footer is the fixed footer", () => {
   expect(FOOTER).toBe("Information only, not advice. Your offering documents govern.");
@@ -463,4 +467,61 @@ test("only detail carries an amount, and no fixed copy uses a copy word", () => 
     }
     expect(text.footer).toBe(FOOTER);
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// The same text through the evaluator (AC6): what a real run prints
+// ---------------------------------------------------------------------------------------------
+
+function a1Text(terms: Terms, asOf = "2027-01-05"): AlertText | undefined {
+  const tickers = terms.underlyings.members.map((member) => member.ticker);
+  const view = buildView(asOf, { worst: "3/4", ticker: tickers[0] ?? "TSTA" });
+  const result = alertsOf(evaluateAlerts(inputOf(terms, view, closesThrough(tickers, asOf)), null, calendar));
+  return firingsOf(result, "A1")[0]?.text;
+}
+
+test("A1's notMeaning with barrier.observation final: stated at primary, empty at document", () => {
+  const settled = "The barrier is tested only on the final valuation date.";
+  expect(a1Text(buildTerms())).toEqual({
+    title: "Worst-of in Watch band",
+    happened: "TSTA closed at 75.0% of its initial level on 2027-01-05.",
+    notMeaning: settled,
+    detail: "",
+    footer: FOOTER,
+  });
+  const atDocument = buildTerms();
+  atDocument.barrier.observation = documented("final");
+  expect(a1Text(atDocument)).toEqual({
+    title: "Worst-of in Watch band",
+    happened: "TSTA closed at 75.0% of its initial level on 2027-01-05.",
+    notMeaning: "",
+    detail: "",
+    footer: FOOTER,
+  });
+  // Primary, and not final-only: nothing is said about when the barrier is tested.
+  const daily = buildTerms();
+  daily.barrier.observation = primary("daily-close");
+  expect(a1Text(daily)?.notMeaning).toBe("");
+});
+
+test("the safe-ticker fallback through the evaluator: an unsafe member is named by its position", () => {
+  // The second member reads as a copy word, so every text names it "underlying 2".
+  const terms = buildTerms({ members: ["TSTA", "HOLD"], schedule: ["2026-12-01", "2027-01-22"] });
+  const asOf = "2027-01-22";
+  const closes = closesThrough(["TSTA"], asOf);
+  const view = buildView(asOf, { worst: null, rows: [notCalled(0, "2026-12-01"), notCalled(1, asOf, "9/10", "HOLD")] });
+  const result = alertsOf(evaluateAlerts(inputOf(terms, view, closes), null, calendar));
+  const texts = result.firings.map((firing) => `${firing.key} | ${firing.text.title} | ${firing.text.happened}`);
+  expect(texts).toEqual([
+    "A8:missing:2027-01-22:m2 | Missing close on an observation date | No close for underlying 2 on 2027-01-22, an observation date.",
+    "A3:2027-01-22:result | Observation 2: not called | Worst underlying 2 at 90.0% on 2027-01-22.",
+    "A8:stale:m2:2027-01-22 | No recent close for underlying 2 | The latest close for underlying 2 is none.",
+  ]);
+  for (const firing of result.firings) {
+    for (const field of Object.values(firing.text)) expect(field.includes("HOLD")).toBe(false);
+  }
+  // As the worst member of a band entry too, and a safe member beside it keeps its ticker.
+  const band = a1Text(buildTerms({ members: ["HOLD", "TSTB"] }));
+  expect(band?.happened).toBe("underlying 1 closed at 75.0% of its initial level on 2027-01-05.");
+  expect(a1Text(buildTerms({ members: ["TSTB", "HOLD"] }))?.happened).toBe("TSTB closed at 75.0% of its initial level on 2027-01-05.");
 });
