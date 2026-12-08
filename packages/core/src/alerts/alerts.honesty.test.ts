@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { parseIso } from "../schedule/civil.ts";
 import { cusipCheckDigit } from "../terms/cusip.ts";
 import type { Term, Terms } from "../terms/types.ts";
@@ -31,6 +31,22 @@ import type { AlertInput, AlertState, Firing, Ratio, RowView } from "./types.ts"
 // What the alerts must never do, whatever the input. Each test below fails against a planted fault;
 // the pull request names the fault planted for each.
 
+// What evaluate.ts hands the one formatter, call by call. The real formatter still runs: this only
+// keeps each call's argument list, so a value that is handed over and never printed is seen too.
+const FORMATTER = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+
+vi.mock("./text.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./text.ts")>();
+  const real = actual.formatAlert as (...args: unknown[]) => unknown;
+  return {
+    ...actual,
+    formatAlert: (...args: unknown[]): unknown => {
+      FORMATTER.calls.push(args);
+      return real(...args);
+    },
+  };
+});
+
 const FOOTER = "Information only, not advice. Your offering documents govern.";
 const COPY_WORD = /(?:^|[^A-Za-z])(should|buy|sell|hold)(?![A-Za-z])/i;
 const NINE_DIGITS = /[0-9]{9,}/;
@@ -45,6 +61,8 @@ interface Case {
   input: AlertInput;
   prior: AlertState | null;
   result: Alerts;
+  /** What the formatter was given on this run: one argument list for each call. */
+  given: unknown[][];
 }
 
 interface Step {
@@ -139,8 +157,9 @@ function cases(change: Change = (terms) => terms): Case[] {
       const terms = change(step.terms);
       const prior = step.prior === undefined ? state : step.prior(state, terms);
       const input = inputOf(terms, buildView(step.asOf, step.view), step.closes ?? closesThrough(tickers(terms), step.asOf));
+      const from = FORMATTER.calls.length;
       const result = alertsOf(evaluateAlerts(input, prior, calendar));
-      found.push({ name: `${name}, run ${String(index + 1)} on ${step.asOf}`, input, prior, result });
+      found.push({ name: `${name}, run ${String(index + 1)} on ${step.asOf}`, input, prior, result, given: FORMATTER.calls.slice(from) });
       state = result.state;
     });
   };
@@ -693,6 +712,48 @@ function threadParses(firing: Firing, memberCount: number): boolean {
   return parts.length === 2 && parts[0] === "A10" && isFact(parts[1], memberCount);
 }
 
+/** The fields the formatter takes for each rule and part, and no other (`TextInput` in text.ts). */
+const FORMATTER_FIELDS: Record<string, string[]> = {
+  A1: ["band", "barrierOnFinalOnly", "date", "provisional", "ratio", "rule", "ticker", "unverified"],
+  "A3 reminder": ["date", "estimated", "observation", "part", "rule", "tradingDays", "unverified"],
+  "A3 result": ["date", "observation", "outcome", "part", "ratio", "rule", "ticker", "unverified"],
+  A4: ["date", "payoutCents", "payoutUnverified", "ratio", "rule", "ticker", "unverified"],
+  "A8 stale": ["latest", "part", "pausesBarrierAlerts", "rule", "ticker"],
+  "A8 missing": ["date", "part", "rule", "ticker"],
+  "A9 weekly": ["part", "paths", "rule"],
+  "A9 escalation": ["firstObservation", "part", "paths", "rule"],
+  A10: ["count", "path", "rule", "withinSixtyDays"],
+};
+
+/** Which entry of `FORMATTER_FIELDS` an argument answers to: its rule, and its part when it has one. */
+function fieldsOf(argument: unknown): string {
+  if (typeof argument !== "object" || argument === null) return "not an object";
+  const { rule, part } = argument as { rule?: unknown; part?: unknown };
+  return typeof part === "string" ? `${String(rule)} ${part}` : String(rule);
+}
+
+/** Every string inside a value, at any depth: each string it holds and each key it is held under. */
+function stringsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap((item) => stringsIn(item));
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, held]) => [key, ...stringsIn(held)]);
+}
+
+/** Every value the terms hold as their issuer or as an identifier, a conflict's candidates included. */
+function identifying(terms: Terms): string[] {
+  const values: string[] = [];
+  const add = (term: Term<string> | undefined): void => {
+    if (term === undefined || term.status === "unknown") return;
+    if (term.status === "conflict") values.push(...term.candidates.map((candidate) => String(candidate.value)));
+    else values.push(String(term.value));
+  };
+  add(terms.issuer);
+  add(terms.identifiers?.cusip);
+  add(terms.identifiers?.isin);
+  return values;
+}
+
 function checkGrammar(item: Case): void {
   const state = item.result.state;
   const count = state.members.length;
@@ -835,10 +896,44 @@ describe("amounts, identifiers and member slots", () => {
       }
       expect(JSON.stringify(item.result.state).includes(marker), item.name).toBe(false);
     }
+    // What the formatter was handed, call by call, printed or not: one argument, holding its rule's
+    // own fields and no other, and no string in it that the terms hold as an issuer or an identifier.
+    let handed = 0;
+    const held = new Set<string>();
+    for (const item of marked) {
+      expect(item.given.length, item.name).toBe(item.result.firings.length);
+      const values = identifying(item.input.terms);
+      expect(values.length, item.name).toBeGreaterThan(1);
+      for (const value of values) held.add(value);
+      for (const given of item.given) {
+        expect(given, item.name).toHaveLength(1);
+        const fields = FORMATTER_FIELDS[fieldsOf(given[0])];
+        expect(fields, `${item.name}: ${fieldsOf(given[0])}`).toBeDefined();
+        expect(Object.keys(given[0] as object).sort(), item.name).toEqual(fields);
+        for (const text of stringsIn(given)) {
+          for (const value of [marker, ...values]) {
+            expect(text.toLowerCase().includes(value.toLowerCase()), `${item.name}: ${value} in ${text}`).toBe(false);
+          }
+        }
+        handed += 1;
+      }
+    }
+    expect(handed).toBeGreaterThan(150);
+    // The values looked for are the ones set above, and the adversarial terms' own.
+    for (const value of [marker, `${marker}C`, `${marker}I`, ISSUER_TICKER.toLowerCase(), IDENTIFIER_TICKER]) expect(held, value).toContain(value);
+    // The checks on what was handed over can fail: a field too many, and a value under a field it has.
+    const sample = marked.flatMap((item) => item.given).find((given) => fieldsOf(given[0]) === "A9 escalation");
+    if (sample === undefined) throw new Error("no A9 escalation was handed to the formatter");
+    const extra = { ...(sample[0] as object), issuer: primary(marker) };
+    expect(Object.keys(extra).sort()).not.toEqual(FORMATTER_FIELDS["A9 escalation"]);
+    expect(stringsIn([extra]).some((text) => text.includes(marker))).toBe(true);
+    expect(stringsIn([{ paths: [`${marker}C`] }])).toEqual(["paths", `${marker}C`]);
     marked.forEach((item, index) => {
       const other = worded[index];
       expect(other?.name).toBe(item.name);
       expect(other?.result.firings, item.name).toEqual(item.result.firings);
+      // The same arguments too, whatever the issuer says: it does not reach the formatter unprinted either.
+      expect(other?.given, item.name).toEqual(item.given);
       compared += item.result.firings.length;
     });
     expect(compared).toBeGreaterThan(150);
