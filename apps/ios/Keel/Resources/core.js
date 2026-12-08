@@ -19700,7 +19700,9 @@ ${end.comment}` : end.comment;
     if (isStringList(state.a3) && ascending(state.a3)) {
       for (const key of state.a3) {
         const match = A3_KEY.exec(key);
-        if (match === null || parseIso(match[1] ?? "") === null) bad.add("a3");
+        const real = match !== null && parseIso(match[1] ?? "") !== null;
+        const held = match !== null && (match[2] !== "result" || dated(match[1]));
+        if (!(real && held)) bad.add("a3");
       }
     } else {
       bad.add("a3");
@@ -19713,7 +19715,7 @@ ${end.comment}` : end.comment;
     if (isStringList(a8.missing) && ascending(a8.missing)) {
       for (const key of a8.missing) {
         const match = MISSING_KEY.exec(key);
-        if (match === null || parseIso(match[1] ?? "") === null || !tokenWithin(match[2] ?? "", memberCount)) {
+        if (match === null || !dated(match[1]) || !tokenWithin(match[2] ?? "", memberCount)) {
           bad.add("a8.missing");
         }
       }

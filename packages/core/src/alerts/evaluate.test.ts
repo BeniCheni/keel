@@ -1779,6 +1779,7 @@ describe("AC7: invalid input", () => {
     ["an a3 key matches its grammar", "a3", (s) => ({ ...s, a3: ["2027-01-22:t9"] })],
     ["an a3 key has no ticker in it", "a3", (s) => ({ ...s, a3: ["2027-01-22:TSTA:result"] })],
     ["an a3 key's date is real", "a3", (s) => ({ ...s, a3: ["2027-02-30:t5"] })],
+    ["an a3 result key's date is on or before the state's", "a3", (s) => ({ ...s, a3: ["2027-01-05:result"] })],
     ["a3 is in code-unit order", "a3", (s) => ({ ...s, a3: ["2027-01-22:t5", "2027-01-22:t1"] })],
     ["a3 has no duplicate", "a3", (s) => ({ ...s, a3: ["2027-01-22:t5", "2027-01-22:t5"] })],
     ["a3 is a list of strings", "a3", (s) => ({ ...s, a3: [20270122] })],
@@ -1794,6 +1795,7 @@ describe("AC7: invalid input", () => {
     ["a8.stale has no duplicate", "a8.stale", (s) => ({ ...s, a8: { stale: ["m1", "m1"], missing: [] } })],
     ["an a8.missing key matches its grammar", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04"] } })],
     ["an a8.missing key's date is real", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-02-30:m1"] } })],
+    ["an a8.missing key's date is on or before the state's", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-05:m1"] } })],
     ["an a8.missing key's token is within members", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04:m3"] } })],
     ["an a8.missing key holds a token, not a ticker", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04:TSTA"] } })],
     ["a8.missing is in code-unit order", "a8.missing", (s) => ({ ...s, a8: { stale: [], missing: ["2027-01-04:m2", "2027-01-04:m1"] } })],
@@ -1939,8 +1941,13 @@ describe("AC7: invalid input", () => {
 
   test("the shape allows what the evaluator returns", () => {
     // A reminder's key holds the observation's date, which is after the state's own.
-    const future = { ...good(), a3: ["2027-01-22:t5"] };
-    expect(alertsOf(refuse(future) as never).state.a3).toEqual(["2027-01-22:t5"]);
+    const future = { ...good(), a3: ["2027-01-22:t1", "2027-01-22:t5"] };
+    expect(alertsOf(refuse(future) as never).state.a3).toEqual(["2027-01-22:t1", "2027-01-22:t5"]);
+    // A result and a missing close are held to the state's own day, and that day itself is inside.
+    const onDay = { ...good(), a3: ["2027-01-04:result"], a8: { stale: [], missing: ["2027-01-04:m1"] } };
+    const kept = alertsOf(refuse(onDay) as never).state;
+    expect(kept.a3).toEqual(["2027-01-04:result"]);
+    expect(kept.a8.missing).toEqual(["2027-01-04:m1"]);
     // The outer list of a10.schedule keeps the terms' order and its equal entries.
     const listed = buildTerms({ firstCall: "2027-06-01", schedule: ["2027-06-01", "2027-03-01", "2027-06-01"] });
     const state = stateOf(listed, "2027-01-04");
@@ -1980,6 +1987,33 @@ describe("AC7: invalid input", () => {
       expect(again.state).toEqual(first.state);
     });
   }
+
+  test("a result or a missing close dated after the state's day is refused, so it cannot stand in for one not yet delivered", () => {
+    // A state from the trading day before an observation, holding that observation's reminders.
+    const OBS = "2027-01-22";
+    const noted = buildTerms({ maturity: "2027-03-01", schedule: ["2026-07-22", "2026-10-22", OBS], finalValuation: "2027-02-24" });
+    const earlier = [notCalled(0, "2026-07-22"), notCalled(1, "2026-10-22")];
+    const before = run(noted, "2027-01-21", null, { rows: earlier, next: { kind: "call", scheduleIndex: 2, date: OBS, evidenced: true } }).state;
+    expect(before.a3).toEqual([`${OBS}:t1`]);
+    const live: ViewOptions = { rows: [...earlier, notCalled(2, OBS)], next: { kind: "final", scheduleIndex: null, date: "2027-02-24", evidenced: true } };
+    const stopped: ViewOptions = { status: "unknown", rows: [...earlier, closeMissing(2, OBS)], next: null, worst: null };
+    const full = closesThrough(["TSTA", "TSTB"], OBS);
+    const bare = without(full, "TSTB", OBS);
+    const onDay = (prior: AlertState, options: ViewOptions, closes: readonly Close[]): unknown =>
+      evaluateAlerts(inputOf(noted, buildView(OBS, options), closes), prior, calendar);
+    // As the evaluator returned it, the state lets the day's result through, and its missing close.
+    expect(brief(alertsOf(onDay(before, live, full) as never).firings)).toEqual([`A3 A3:${OBS}:result obs:${OBS} notice`]);
+    expect(brief(alertsOf(onDay(before, stopped, bare) as never).firings)).toEqual([`A8 A8:missing:${OBS}:m2 obs:${OBS} critical`]);
+    // With either one written in ahead of its day, the state is refused whole and nothing is kept back.
+    const ahead = { ...before, a3: [`${OBS}:result`, `${OBS}:t1`] };
+    expect(onDay(ahead, live, full)).toEqual(invalid(field("a3")));
+    const absent = { ...before, a8: { stale: [], missing: [`${OBS}:m2`] } };
+    expect(onDay(absent, stopped, bare)).toEqual(invalid(field("a8.missing")));
+    // The bound is the state's own day, not the run's: the same keys dated on the state's day stand.
+    const own = { ...before, a3: ["2027-01-21:result", `${OBS}:t1`], a8: { stale: [], missing: ["2027-01-21:m2"] } };
+    expect(alertsOf(onDay(own, live, full) as never).state.a3).toEqual(["2027-01-21:result", `${OBS}:result`, `${OBS}:t1`]);
+    expect(alertsOf(onDay(own, stopped, bare) as never).state.a8.missing).toEqual(["2027-01-21:m2", `${OBS}:m2`]);
+  });
 
   test("with an asOf that is not a date, the snooze's bound on it is skipped", () => {
     const prior = { ...good(), a9: { ...good().a9, snooze: { setOn: "2027-06-01", until: "2027-06-10" } } };

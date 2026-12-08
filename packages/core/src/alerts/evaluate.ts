@@ -305,7 +305,11 @@ function stateFieldErrors(prior: AlertState, runDay: Civil | null): string[] {
   if (isStringList(state.a3) && ascending(state.a3)) {
     for (const key of state.a3) {
       const match = A3_KEY.exec(key);
-      if (match === null || parseIso(match[1] ?? "") === null) bad.add("a3");
+      // A reminder names a day still ahead. A result is of a day that has come, so it is held to
+      // the state's own day: one dated after it would stand in for a result not yet delivered.
+      const real = match !== null && parseIso(match[1] ?? "") !== null;
+      const held = match !== null && (match[2] !== "result" || dated(match[1]));
+      if (!(real && held)) bad.add("a3");
     }
   } else {
     bad.add("a3");
@@ -320,7 +324,8 @@ function stateFieldErrors(prior: AlertState, runDay: Civil | null): string[] {
   if (isStringList(a8.missing) && ascending(a8.missing)) {
     for (const key of a8.missing) {
       const match = MISSING_KEY.exec(key);
-      if (match === null || parseIso(match[1] ?? "") === null || !tokenWithin(match[2] ?? "", memberCount)) {
+      // A missing close is of an observation day that has come, so its day is held to the state's own.
+      if (match === null || !dated(match[1]) || !tokenWithin(match[2] ?? "", memberCount)) {
         bad.add("a8.missing");
       }
     }
