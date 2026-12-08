@@ -641,6 +641,9 @@ describe("AC4: sequence S2", () => {
     { rule: "A1", reason: "note-ended" },
     { rule: "A9", reason: "note-ended" },
   ];
+  /** The state of the three rules S2 compares on each row: A3's, A4's and A8's, each whole. */
+  const scoped = (alerts: Alerts): Pick<AlertState, "a3" | "a4" | "a8"> => ({ a3: alerts.state.a3, a4: alerts.state.a4, a8: alerts.state.a8 });
+  const NO_A8 = { stale: [], missing: [] };
 
   test("the reminders: nothing at n = 6, T-5 once at n = 5, nothing more until T-1", () => {
     const terms = s2Terms();
@@ -671,12 +674,16 @@ describe("AC4: sequence S2", () => {
   test("a first run between T-5 and T-2 fires the T-5 reminder once", () => {
     const terms = s2Terms();
     for (const asOf of ["2027-01-15", "2027-01-19", "2027-01-20"]) {
-      expect(brief(run(terms, asOf, null, live).firings), asOf).toEqual([`A3 A3:${OBS}:t5 obs:${OBS} notice`]);
+      const first = run(terms, asOf, null, live);
+      expect(brief(first.firings), asOf).toEqual([`A3 A3:${OBS}:t5 obs:${OBS} notice`]);
+      expect(first.state, asOf).toEqual(stateOf(terms, asOf, { a3: [`${OBS}:t5`] }));
     }
     const twoDays = run(terms, "2027-01-20", null, live);
     expect(twoDays.firings[0]?.text.happened).toBe("Observation 3 is in 2 trading days.");
     // On the day itself the event is no longer ahead: n = 0 fires no reminder.
-    expect(run(terms, OBS, null, live).firings).toEqual([]);
+    const onDay = run(terms, OBS, null, live);
+    expect(onDay.firings).toEqual([]);
+    expect(onDay.state).toEqual(stateOf(terms, OBS));
   });
 
   test("with the date's term at estimate and next not evidenced: the reminders are Info and say the date is estimated", () => {
@@ -685,20 +692,22 @@ describe("AC4: sequence S2", () => {
     const view: ViewOptions = { rows: earlier, next: { ...nextCall, evidenced: false } };
     const first = run(terms, "2027-01-14", null, view);
     expect(firingsOf(first, "A3", "A4", "A8")).toEqual([reminder("t5", "info", "Observation 3 is in 5 trading days. The date is estimated.")]);
-    expect(first.state.a3).toEqual([`${OBS}:t5`]);
+    expect(scoped(first)).toEqual({ a3: [`${OBS}:t5`], a4: [], a8: NO_A8 });
     const second = run(terms, "2027-01-21", first.state, view);
     expect(firingsOf(second, "A3", "A4", "A8")).toEqual([reminder("t1", "info", "Observation 3 is in 1 trading day. The date is estimated.")]);
-    expect(second.state.a3).toEqual([`${OBS}:t1`, `${OBS}:t5`]);
-    expect(second.state.a4).toEqual([]);
-    expect(second.state.a8).toEqual({ stale: [], missing: [] });
+    expect(scoped(second)).toEqual({ a3: [`${OBS}:t1`, `${OBS}:t5`], a4: [], a8: NO_A8 });
   });
 
   test("with the date's term at document: the reminders are Info and name the term", () => {
     const terms = s2Terms();
     terms.dates.observation_schedule = [primary("2026-07-22"), primary("2026-10-22"), documented(OBS)];
     const suffix = " Unverified: dates.observation_schedule[2].";
-    expect(firingsOf(run(terms, "2027-01-14", null, live), "A3")).toEqual([reminder("t5", "info", `Observation 3 is in 5 trading days.${suffix}`)]);
-    expect(firingsOf(run(terms, "2027-01-21", null, live), "A3")).toEqual([reminder("t1", "info", `Observation 3 is in 1 trading day.${suffix}`)]);
+    const early = run(terms, "2027-01-14", null, live);
+    expect(firingsOf(early, "A3", "A4", "A8")).toEqual([reminder("t5", "info", `Observation 3 is in 5 trading days.${suffix}`)]);
+    expect(scoped(early)).toEqual({ a3: [`${OBS}:t5`], a4: [], a8: NO_A8 });
+    const late = run(terms, "2027-01-21", null, live);
+    expect(firingsOf(late, "A3", "A4", "A8")).toEqual([reminder("t1", "info", `Observation 3 is in 1 trading day.${suffix}`)]);
+    expect(scoped(late)).toEqual({ a3: [`${OBS}:t1`], a4: [], a8: NO_A8 });
   });
 
   test("the result: a Notice on the day, in the window through 5 trading days, and not at 6", () => {
@@ -713,8 +722,10 @@ describe("AC4: sequence S2", () => {
     const atSix = run(terms, "2027-02-01", null, result);
     expect(atSix.firings).toEqual([]);
     expect(atSix.state).toEqual(stateOf(terms, "2027-02-01"));
-    // Once fired it is not fired again.
-    expect(run(terms, "2027-01-25", onDay.state, result).firings).toEqual([]);
+    // Once fired it is not fired again, and it stays remembered.
+    const later = run(terms, "2027-01-25", onDay.state, result);
+    expect(later.firings).toEqual([]);
+    expect(later.state).toEqual(stateOf(terms, "2027-01-25", { a3: [`${OBS}:result`] }));
   });
 
   test("a call: A4 at High with the expected payout, and no A3 result", () => {
@@ -729,7 +740,9 @@ describe("AC4: sequence S2", () => {
     const atSix = run(terms, "2027-02-01", null, wasCalled);
     expect(atSix.firings).toEqual([]);
     expect(atSix.state).toEqual(stateOf(terms, "2027-02-01"));
-    expect(run(terms, "2027-01-25", onDay.state, wasCalled).firings).toEqual([]);
+    const later = run(terms, "2027-01-25", onDay.state, wasCalled);
+    expect(later.firings).toEqual([]);
+    expect(later.state).toEqual(stateOf(terms, "2027-01-25", { a4: [OBS] }));
   });
 
   test("after a call next is null: no reminder on 2027-02-22, two trading days before the final valuation date", () => {
@@ -742,6 +755,7 @@ describe("AC4: sequence S2", () => {
     const liveLate = run(terms, "2027-02-22", null, { rows: [...earlier, notCalled(2, OBS)], next: nextFinal });
     expect(brief(liveLate.firings)).toEqual(["A3 A3:2027-02-24:t5 obs:2027-02-24 notice"]);
     expect(liveLate.firings[0]?.text.title).toBe("Final valuation on 2027-02-24");
+    expect(liveLate.state).toEqual(stateOf(terms, "2027-02-22", { a3: ["2027-02-24:t5"] }));
   });
 
   test("a call on a date at document: still High, and the text says the condition appears met", () => {
@@ -755,7 +769,7 @@ describe("AC4: sequence S2", () => {
         "Expected payout: $1,050.00 per $1,000.00.",
       ),
     ]);
-    expect(onDay.state.a4).toEqual([OBS]);
+    expect(scoped(onDay)).toEqual({ a3: [], a4: [OBS], a8: NO_A8 });
   });
 
   test("a call with premium.rate_per_year at document: High, condition met, and the amount is provisional", () => {
@@ -769,6 +783,8 @@ describe("AC4: sequence S2", () => {
         "Expected payout (provisional): $1,050.00 per $1,000.00. Unverified: premium.rate_per_year.",
       ),
     ]);
+    // The call is remembered whatever the payout rests on: premium.rate_per_year is no critical term, so the whole state compares.
+    expect(onDay.state).toEqual(stateOf(terms, OBS, { a4: [OBS] }));
   });
 
   test("an evaluation stopped at a planning date has no row for it: no result, no call, no missing close", () => {
@@ -777,14 +793,12 @@ describe("AC4: sequence S2", () => {
     const stopped: ViewOptions = { status: "unknown", rows: earlier, next: null };
     const onDay = run(terms, OBS, null, stopped);
     expect(firingsOf(onDay, "A3", "A4", "A8")).toEqual([]);
-    expect(onDay.state.a3).toEqual([]);
-    expect(onDay.state.a4).toEqual([]);
-    expect(onDay.state.a8).toEqual({ stale: [], missing: [] });
+    expect(scoped(onDay)).toEqual({ a3: [], a4: [], a8: NO_A8 });
     // Even with no close on it: a planning date is not an observation date.
     const closes = without(closesThrough(members(terms), OBS), "TSTB", OBS);
     const bare = run(terms, OBS, null, stopped, closes);
     expect(firingsOf(bare, "A3", "A4", "A8")).toEqual([]);
-    expect(bare.state.a8).toEqual({ stale: [], missing: [] });
+    expect(scoped(bare)).toEqual({ a3: [], a4: [], a8: NO_A8 });
   });
 
   test("a missing close on the observation date: A8 Critical on its thread, and no A3 result", () => {
@@ -794,9 +808,13 @@ describe("AC4: sequence S2", () => {
     expect(onDay.firings).toEqual([missingFiring]);
     expect(onDay.skipped).toEqual([{ rule: "A1", reason: "metrics-unavailable" }]);
     expect(onDay.state).toEqual(stateOf(terms, OBS, { a8: { stale: [], missing: [`${OBS}:m2`] } }));
-    // Fired once: the same run again, and the next day, add nothing.
-    expect(run(terms, OBS, onDay.state, { ...missing, worst: null }, closes).firings).toEqual([]);
-    expect(run(terms, "2027-01-25", onDay.state, missing, without(closesThrough(members(terms), "2027-01-25"), "TSTB", OBS)).firings).toEqual([]);
+    // Fired once: the same run again, and the next day, add nothing and keep it remembered.
+    const again = run(terms, OBS, onDay.state, { ...missing, worst: null }, closes);
+    expect(again.firings).toEqual([]);
+    expect(again.state).toEqual(onDay.state);
+    const nextDay = run(terms, "2027-01-25", onDay.state, missing, without(closesThrough(members(terms), "2027-01-25"), "TSTB", OBS));
+    expect(nextDay.firings).toEqual([]);
+    expect(nextDay.state).toEqual(stateOf(terms, "2027-01-25", { a8: { stale: [], missing: [`${OBS}:m2`] } }));
   });
 
   test("a later close does not stand in for the missing one, through 5 trading days and not at 6", () => {
@@ -818,13 +836,20 @@ describe("AC4: sequence S2", () => {
     // Two trading days ahead inside the calendar, the same view does fire.
     const near = run(terms, "2060-12-29", null, { rows: earlier, next: { kind: "observation", scheduleIndex: 2, date: "2060-12-31", evidenced: true } });
     expect(brief(near.firings)).toEqual(["A3 A3:2060-12-31:t5 obs:2060-12-31 notice"]);
+    expect(near.state).toEqual(stateOf(terms, "2060-12-29", { a3: ["2060-12-31:t5"] }));
   });
 
   test("a next event that is the maturity, or has no date, fires no reminder", () => {
     const terms = s2Terms();
     const rows = [...earlier, notCalled(2, OBS)];
-    expect(run(terms, "2027-02-26", null, { rows, next: { kind: "maturity", scheduleIndex: null, date: "2027-03-01", evidenced: true } }).firings).toEqual([]);
-    expect(run(terms, "2027-02-26", null, { rows, next: { kind: "call", scheduleIndex: 3, date: null, evidenced: false } }).firings).toEqual([]);
+    for (const next of [
+      { kind: "maturity", scheduleIndex: null, date: "2027-03-01", evidenced: true },
+      { kind: "call", scheduleIndex: 3, date: null, evidenced: false },
+    ] as const) {
+      const quiet = run(terms, "2027-02-26", null, { rows, next });
+      expect(quiet.firings, next.kind).toEqual([]);
+      expect(quiet.state, next.kind).toEqual(stateOf(terms, "2027-02-26"));
+    }
   });
 
   test("an unverified term that is not an input of the observation does not cap its result", () => {
