@@ -357,6 +357,7 @@ describe("AC8: alertView copies the engine's results", () => {
     terms.barrier.level = sourced(level.value, "document");
     return { terms, closes: g03.closes, asOf: g03.asOf };
   };
+  const FINAL_PAYOUT = "g05-final-fixed-par";
   const CASES: Array<[name: string, input: () => { terms: Terms; closes: Close[]; asOf: string }]> = [
     ["g03-live", () => golden("g03-live")],
     ["g01-called-first", () => golden("g01-called-first")],
@@ -367,6 +368,9 @@ describe("AC8: alertView copies the engine's results", () => {
     // metrics that rest on a term that is not primary.
     ["g01-called-first on 2026-11-30, after its last close", () => ({ ...golden("g01-called-first"), asOf: "2026-11-30" })],
     ["g03-live with barrier.level at document", atDocument],
+    // And one whose final row carries a payout, so payoutCents is compared on a row that is not
+    // called: no case above has such a row (#84, F13).
+    [FINAL_PAYOUT, () => golden(FINAL_PAYOUT)],
   ];
 
   for (const [name, input] of CASES) {
@@ -396,6 +400,15 @@ describe("AC8: alertView copies the engine's results", () => {
         expect(view.evaluation.next).toEqual(evaluation.next);
       } else {
         expect(view.evaluation).toEqual({ kind: evaluation.kind, reasons: evaluation.reasons });
+      }
+      if (name === FINAL_PAYOUT) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row with a payout, par in cents. So the rows compared above held one.
+        const paid = (rows: ReadonlyArray<{ kind: string; date: string; outcome: string; payoutCents: number | null }>): string[] =>
+          rows.filter((row) => row.kind === "final" && row.payoutCents !== null).map((row) => `${row.date} ${row.outcome} ${String(row.payoutCents)}`);
+        expect(asOf).toBe("2031-02-27");
+        expect(evaluation.kind === "evaluated" ? paid(evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(view.evaluation.kind === "evaluated" ? paid(view.evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier 100000"]);
       }
 
       if (metrics.kind === "metrics") {
@@ -497,7 +510,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics"]);
   });
 
   test("the metrics' date and unverified paths are the engine's, not the adapter's", () => {
