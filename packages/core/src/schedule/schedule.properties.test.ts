@@ -3,6 +3,7 @@ import { nyseRulesCalendar, observationSchedule, scheduleDateFlags } from "../in
 import type { Term, Terms } from "../terms/types.ts";
 import { loadMinimal } from "./samples.ts";
 import type { ScheduleResult } from "./types.ts";
+declare const structuredClone: <T>(value: T) => T;
 
 const ATTEMPTS = 1200;
 const SEED = 20261108;

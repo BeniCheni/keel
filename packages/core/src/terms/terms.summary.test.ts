@@ -3,6 +3,7 @@ import { dateFlags } from "./dates.ts";
 import { loadTerms } from "./load.ts";
 import { verificationSummary } from "./summary.ts";
 import { textOf } from "./fixtures.ts";
+declare const structuredClone: <T>(value: T) => T;
 
 test("summaries match the frozen payoff counts", () => {
   const example = loadTerms(textOf("valid", "example-autocall.yaml"), "example-autocall.yaml");

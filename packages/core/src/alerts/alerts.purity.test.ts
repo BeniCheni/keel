@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import coreConfig from "../../tsconfig.json" with { type: "json" };
 import { nyseRulesCalendar } from "../schedule/calendar.ts";
 import { sameTwice } from "../schedule/test-support/same-twice.ts";
 import type { ExchangeCalendar } from "../schedule/types.ts";
@@ -156,6 +157,7 @@ const HOST_NAMES = [
   "document",
   "event",
   "external",
+  "frameElement",
   "frames",
   "getComputedStyle",
   "getSelection",
@@ -406,6 +408,9 @@ const NEGATIVES: Array<{ snippet: string; rule: string; label?: string }> = [
   { snippet: "return name", rule: "host:name" },
   { snippet: "return length", rule: "host:length" },
   { snippet: "[...frames]", rule: "host:frames" },
+  // Found at Pass 2 of PR #83: a DOM name the list lacked. The first is the read as found.
+  { snippet: 'if (typeof frameElement !== "undefined" && frameElement !== null) return false;', rule: "host:frameElement" },
+  { snippet: "frameElement", rule: "host:frameElement" },
   { snippet: "ok ? document : null", rule: "host:document" },
   { snippet: "({ document })", rule: "host:document" },
   { snippet: "const { hidden } = document", rule: "host:document" },
@@ -476,11 +481,25 @@ for (const snippet of POSITIVES) {
 test("the host names are a fixed list, whatever the running host defines", () => {
   expect([...HOST_NAMES]).toEqual([...HOST_NAMES].sort());
   expect(new Set<string>(HOST_NAMES).size).toBe(HOST_NAMES.length);
-  for (const name of ["document", "window", "navigator", "location", "performance"]) expect(HOST_NAMES, name).toContain(name);
+  for (const name of ["document", "window", "navigator", "location", "performance", "frameElement"]) expect(HOST_NAMES, name).toContain(name);
   // Node lacks most of them, which is why the names read from the running global object are not enough.
   for (const name of ["document", "window", "location"]) expect(ambientNames(), name).not.toContain(name);
   // No pure name is among them, and no name the sources bind for themselves.
   for (const name of [...PURE_NAMES, ...BOUND_HOST_NAMES]) expect(HOST_NAMES, name).not.toContain(name);
+});
+
+/**
+ * The list above is written by hand, so it can lack a name. The typecheck is the wider net: core's
+ * tsconfig names ES2022 as its only library and no ambient types, so a browser, worker or Node global
+ * read anywhere in core is "Cannot find name" under `pnpm verify:typecheck`, listed here or not.
+ */
+test("core is typechecked with no host library: ES2022 alone, and no ambient types", () => {
+  const options: { lib?: unknown; types?: unknown; target?: unknown } = coreConfig.compilerOptions;
+  expect(options.lib).toEqual(["ES2022"]);
+  expect(options.types).toEqual([]);
+  expect(options.target).toBe("ES2022");
+  expect(coreConfig.include).toEqual(["src"]);
+  expect(Object.keys(coreConfig).sort()).toEqual(["compilerOptions", "include"]);
 });
 
 test("only code is read for host names: strings, comments, template text and regular expressions are taken out", () => {
@@ -496,7 +515,8 @@ test("only code is read for host names: strings, comments, template text and reg
 });
 
 function alertsRoot(): string {
-  const url = import.meta.url;
+  // Core is typechecked with no host library, so the type of the module URL is given here.
+  const url = (import.meta as unknown as { url: string }).url;
   if (!url.startsWith("file://")) throw new Error("alerts purity test is not a file URL");
   const file = decodeURIComponent(url.slice("file://".length));
   const slash = file.lastIndexOf("/");
