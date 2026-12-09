@@ -1,6 +1,6 @@
 # Executive brief: PR #83, Pass 2.5, 2026-12-08 America/New_York
 
-*Copied by the PM from the Pass 2.5 seat's executive brief, which the seat returned in chat with its comment [7539458911](https://github.com/BeniCheni/keel/pull/83#issuecomment-7539458911), posted at 22:37:47 EST on 2026-12-08 at `ecbea29b5b29efaf95a09565b41d8fd13ce7ae02`. The comment holds the decision line, the findings tables, the As run list, the Retro and the seat record. Beni's answers to its questions are the Pass 3 rulings in `pr-83-pass-1.5.md`, "Pass 2.5 and Pass 3": F12 and F13 carried to #84, and the rulings quoted as given. #83 merged from `ecbea29` as `e426800`. Its handoff block below is as the seat wrote it; its comment lines broke in zsh, as `pr-83-pass-1.5.md`, "After the merge", records.*
+*Copied by the PM from the Pass 2.5 seat's executive brief, which the seat returned in chat with its comment [7539458911](https://github.com/BeniCheni/keel/pull/83#issuecomment-7539458911), posted at 22:37:47 EST on 2026-12-08 at `ecbea29b5b29efaf95a09565b41d8fd13ce7ae02`. The comment holds the decision line, the findings tables, the As run list, the Retro and the seat record. Beni's answers to its questions are the Pass 3 rulings in `pr-83-pass-1.5.md`, "Pass 2.5 and Pass 3": F12 and F13 carried to #84, and the rulings quoted as given. #83 merged from `ecbea29` as `e426800`. Its handoff block below is as the seat wrote it; its comment lines broke in zsh, as `pr-83-pass-1.5.md`, "After the merge", records. By #85's records cold read ([7558828471](https://github.com/BeniCheni/keel/pull/85#issuecomment-7558828471)), the PM corrected two lines of the seat's text: the Pass 2.5 bullet under "Findings" (F2: F6 and F7 were re-checked by hashes and named rows, not mutants, as comment 7539458911's rows show) and the diagram's last "Also" line (F3). The handoff block is left as merged, since its message is `e426800`'s: its "the four export pins and rebuilds core.js" counts `core.js` twice, for `core.js` is one of the four pinned files #83's body names under "Scope widened".*
 
 Every number below comes from a command run in this session, at head `ecbea29b5b29efaf95a09565b41d8fd13ce7ae02` (tree `fe3c258487743543b5437a22d8fdf652128b5427`) on base `dc9fbb5a6d02bbf4d86f893f0319d977acfb054b`. A number taken from a PR body or comment is labelled as that vendor's claim. Seat: Claude Code, `claude-opus-5-5` at `xhigh` (from `get_session self`), a fresh session that is not the PM's, the builder's or the pre-read's. PR comment: https://github.com/BeniCheni/keel/pull/83#issuecomment-7539458911
 
@@ -26,7 +26,7 @@ alertView(terms, closes, asOf, cal)            evaluateAlerts(input, prior, cal)
                                                 ├─ A8 → A1 → A3 → A4 → A9 → A10
                                                 └─ formatAlert (text.ts) ──► { firings, suppressed, skipped, state }
                                                trading.ts: tradingDaysAfter, inWindow
-Also: index.ts exports in both packages; four export pins and core.js ("Yes, widen");
+Also: index.ts exports in both packages; three export-test pins and the rebuilt core.js ("Yes, widen");
 core tsconfig lib ES2022 ("Drop DOM from core"); six type-only test lines ("Yes, six lines").
 ```
 
@@ -42,7 +42,7 @@ core tsconfig lib ES2022 ("Drop DOM from core"); six type-only test lines ("Yes,
 - Pass 1 (Codex, at `1b409ff`): F1 High, missing or partial: the formatter's arguments are not checked. F2 High, missing or partial: a browser-global read passes the purity check. F3 Medium, built wrong: a sparse list is accepted in a prior state. F4 Medium: S2 rows don't compare state. F5 Medium: the adapter's call counts are untested. F6 Medium: the frozen-value scripts are not printed in the body. F7 Medium: six mutation rows lack a test name.
 - Pass 2 (Codex, at `77493fc`): accepted all nine. F1 to F8 and R9 fixed, F9 fixed in part. Its own: F10 High (a `frameElement` read passes typecheck and the purity check) and F11 Medium (the honesty rules never ran on golden views).
 - Pass 2 re-read (Codex, at `ecbea29`): F9 to F11 closed. Its own: F12 Medium, built wrong: the golden issuer check flags fixed copy, against spec line 231.
-- Pass 2.5 (this seat): F1 to F7, F10 and F11 re-checked closed, each with a mutant of my own. R9 holds, its boundary included. F12 reproduced, and it reaches further: with the issuer `Information`, the fixed footer of every firing is flagged. No new finding against the spec.
+- Pass 2.5 (this seat): F1 to F5, F10 and F11 re-checked closed, each with a mutant of my own; F6 and F7, findings on #80's and #83's bodies, re-checked closed without one, by the body and script hashes (F6) and the six named mutation rows (F7). R9 holds, its boundary included. F12 reproduced, and it reaches further: with the issuer `Information`, the fixed footer of every firing is flagged. No new finding against the spec.
 
 ### Against the standards
 
