@@ -367,7 +367,7 @@ Added by the PM on 2026-12-06 (America/New_York), after Beni merged #80.
   - The same tree had six check-runs `success` on the reviewed head `d24f3cd`, after that authorized re-run (`gh api repos/BeniCheni/keel/commits/d24f3cd10c62c3a642535b5ce87f6a47bb953df0/check-runs`).
   - `main`'s next commit, `e426800` (#83), is green on all six.
 - **The reviews:**
-  - Its records cold read ([7488171493](https://github.com/BeniCheni/keel/pull/82#issuecomment-7488171493), Codex) found F1 and F2 (Medium) and F3 (Low), all fixed in `d24f3cd`.
+  - Its records cold read ([7488171493](https://github.com/BeniCheni/keel/pull/82#issuecomment-7488171493), Codex) found F1 and F2 (Medium), fixed in `d24f3cd`, and F3 (Low), fixed in #82's PR body.
   - Re-read 1 ([7489742967](https://github.com/BeniCheni/keel/pull/82#issuecomment-7489742967)) found F4 High: the reviewed head's macOS runner was never acquired. The failed jobs were re-run with Beni's authorization and passed.
   - Re-read 2 ([7490300031](https://github.com/BeniCheni/keel/pull/82#issuecomment-7490300031)), the last a records PR gets, found it "Mergeable now".
   - Findings: F1 to F4.
