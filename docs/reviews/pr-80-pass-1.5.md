@@ -356,3 +356,20 @@ Added by the PM on 2026-12-06 (America/New_York), after Beni merged #80.
 - The squash message carries `Co-authored-by: Claude <noreply@anthropic.com>` and no other trailer (`git log -1 --format=%B 9146e38`). `AGENTS.md` (Merge gate) asks for a trailer for every vendor that wrote or reviewed, and Codex gave Pass 1 and nine re-reads, so `Co-authored-by: Codex <noreply@openai.com>` is missing. A merged commit is not rewritten; this line records it.
 - In all: thirteen commits, all Claude's, one a merge of `main` (`git log --format='%h %an' 01d4c03..585f0e2`). Codex's Pass 1 and nine re-reads found F1 to F38, 21 High and 17 Medium at their latest severity, F29 raised from Medium to High in re-read 7. The PM accepted all of them and fixed all but F18, in the spec and, for F17, in #80's PR body as well. Beni's rulings R80.1 to R80.4 shaped the review; by R80.4, re-read 9 was the last.
 - Owed: the S05 build brief, which carries F18 (idea 50: the demo check waits for a demo entry point), and, before a Fable build, the PM's check of the Fable share. The PM's working clone was removed after the merge.
+
+## The records PR's merge
+
+- **The merge:** this brief's records PR, #82, merged at 12:29:11 EST on 2026-12-07 (17:29:11Z) as squash `dc9fbb5`, from reviewed head `d24f3cd` (`gh pr view 82 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`).
+  - Its parent is `9146e38`, #80's squash (`git rev-parse 'dc9fbb5^'`).
+  - Its tree equals the reviewed head's: after `git fetch origin pull/82/head`, `git rev-parse 'dc9fbb5^{tree}' 'FETCH_HEAD^{tree}'` prints `6ff105d…` twice.
+  - The squash changes 3 files, 17 insertions and 1 deletion (`git diff --shortstat dc9fbb5^ dc9fbb5`), and carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B dc9fbb5`).
+- **CI on the push to `main`:** run 47879331540 is red, though nothing in the squash caused it. GitHub never gave its three macOS jobs a runner: both macOS cells and `swift` were cancelled with "The job was not acquired by Runner of type hosted even after multiple attempts". So `verify` failed, while both Ubuntu cells passed (`gh api repos/BeniCheni/keel/commits/dc9fbb5a6d02bbf4d86f893f0319d977acfb054b/check-runs`, and each cancelled run's `annotations`). Nobody re-ran it.
+  - The same tree had six check-runs `success` on the reviewed head `d24f3cd`, after that authorized re-run (`gh api repos/BeniCheni/keel/commits/d24f3cd10c62c3a642535b5ce87f6a47bb953df0/check-runs`).
+  - `main`'s next commit, `e426800` (#83), is green on all six.
+- **The reviews:**
+  - Its records cold read ([7488171493](https://github.com/BeniCheni/keel/pull/82#issuecomment-7488171493), Codex) found F1 and F2 (Medium) and F3 (Low), all fixed in `d24f3cd`.
+  - Re-read 1 ([7489742967](https://github.com/BeniCheni/keel/pull/82#issuecomment-7489742967)) found F4 High: the reviewed head's macOS runner was never acquired. The failed jobs were re-run with Beni's authorization and passed.
+  - Re-read 2 ([7490300031](https://github.com/BeniCheni/keel/pull/82#issuecomment-7490300031)), the last a records PR gets, found it "Mergeable now".
+  - Findings: F1 to F4.
+
+This merge line rides in PR #83's records PR.
