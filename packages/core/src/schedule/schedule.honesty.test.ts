@@ -4,6 +4,7 @@ import { verificationSummary } from "../terms/summary.ts";
 import type { Term, Terms } from "../terms/types.ts";
 import { loadExample, loadMinimal } from "./samples.ts";
 import type { ExchangeCalendar } from "./types.ts";
+declare const structuredClone: <T>(value: T) => T;
 
 const VALUED = ["primary", "document", "advisor", "user", "estimate", "assumed"] as const;
 

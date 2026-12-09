@@ -5,6 +5,7 @@ import schema from "../../../../schemas/mln-terms/0.1.json" with { type: "json" 
 import schemaV02 from "../../../../schemas/mln-terms/0.2.json" with { type: "json" };
 import { loadTerms } from "./load.ts";
 import { termsManifest, textOf } from "./fixtures.ts";
+declare const structuredClone: <T>(value: T) => T;
 
 const ajv = new Ajv({ allErrors: true, strict: true });
 const validate = ajv.compile(schema);

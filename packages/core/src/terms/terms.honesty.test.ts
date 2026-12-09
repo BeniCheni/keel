@@ -3,6 +3,7 @@ import { loadTerms } from "./load.ts";
 import { verificationSummary } from "./summary.ts";
 import type { Terms } from "./types.ts";
 import { textOf } from "./fixtures.ts";
+declare const structuredClone: <T>(value: T) => T;
 
 const STATUSES = ["document", "advisor", "user", "estimate", "assumed", "unknown"];
 

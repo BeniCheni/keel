@@ -231,7 +231,7 @@ for (const snippet of POSITIVES) {
 }
 
 function scheduleRoot(): string {
-  const url = import.meta.url;
+  const url = (import.meta as unknown as { url: string }).url;
   if (!url.startsWith("file://")) throw new Error("schedule purity test is not a file URL");
   const file = decodeURIComponent(url.slice("file://".length));
   const slash = file.lastIndexOf("/");

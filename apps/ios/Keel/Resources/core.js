@@ -4055,12 +4055,12 @@ var KeelCore = (() => {
       }
       function hasMalformedPercentEncoding(component) {
         if (component === void 0) return false;
-        let percent = component.indexOf("%");
-        while (percent !== -1) {
-          if (percent + 2 >= component.length || !/^[\da-f]{2}$/iu.test(component.slice(percent + 1, percent + 3))) {
+        let percent2 = component.indexOf("%");
+        while (percent2 !== -1) {
+          if (percent2 + 2 >= component.length || !/^[\da-f]{2}$/iu.test(component.slice(percent2 + 1, percent2 + 3))) {
             return true;
           }
-          percent = component.indexOf("%", percent + 3);
+          percent2 = component.indexOf("%", percent2 + 3);
         }
         return false;
       }
@@ -4683,7 +4683,7 @@ var KeelCore = (() => {
         errorsText(errors = this.errors, { separator = ", ", dataVar = "data" } = {}) {
           if (!errors || errors.length === 0)
             return "No errors";
-          return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text, msg) => text + separator + msg);
+          return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text2, msg) => text2 + separator + msg);
         }
         $dataMetaSchema(metaSchema, keywordsJsonPointers) {
           const rules = this.RULES.all;
@@ -7519,12 +7519,15 @@ var KeelCore = (() => {
   var index_exports = {};
   __export(index_exports, {
     dateFlags: () => dateFlags,
+    evaluateAlerts: () => evaluateAlerts,
+    inWindow: () => inWindow,
     loadTerms: () => loadTerms,
     nyseRulesCalendar: () => nyseRulesCalendar,
     observationSchedule: () => observationSchedule,
     scheduleDateFlags: () => scheduleDateFlags,
     scheduleDiff: () => scheduleDiff,
     termDateFlags: () => termDateFlags,
+    tradingDaysAfter: () => tradingDaysAfter,
     verificationSummary: () => verificationSummary
   });
 
@@ -8409,14 +8412,14 @@ var KeelCore = (() => {
   var FOLD_FLOW = "flow";
   var FOLD_BLOCK = "block";
   var FOLD_QUOTED = "quoted";
-  function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+  function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
     if (!lineWidth || lineWidth < 0)
-      return text;
+      return text2;
     if (lineWidth < minContentWidth)
       minContentWidth = 0;
     const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-    if (text.length <= endStep)
-      return text;
+    if (text2.length <= endStep)
+      return text2;
     const folds = [];
     const escapedFolds = {};
     let end = lineWidth - indent.length;
@@ -8433,14 +8436,14 @@ var KeelCore = (() => {
     let escStart = -1;
     let escEnd = -1;
     if (mode === FOLD_BLOCK) {
-      i = consumeMoreIndentedLines(text, i, indent.length);
+      i = consumeMoreIndentedLines(text2, i, indent.length);
       if (i !== -1)
         end = i + endStep;
     }
-    for (let ch; ch = text[i += 1]; ) {
+    for (let ch; ch = text2[i += 1]; ) {
       if (mode === FOLD_QUOTED && ch === "\\") {
         escStart = i;
-        switch (text[i + 1]) {
+        switch (text2[i + 1]) {
           case "x":
             i += 3;
             break;
@@ -8457,12 +8460,12 @@ var KeelCore = (() => {
       }
       if (ch === "\n") {
         if (mode === FOLD_BLOCK)
-          i = consumeMoreIndentedLines(text, i, indent.length);
+          i = consumeMoreIndentedLines(text2, i, indent.length);
         end = i + indent.length + endStep;
         split = void 0;
       } else {
         if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-          const next = text[i + 1];
+          const next = text2[i + 1];
           if (next && next !== " " && next !== "\n" && next !== "	")
             split = i;
         }
@@ -8474,12 +8477,12 @@ var KeelCore = (() => {
           } else if (mode === FOLD_QUOTED) {
             while (prev === " " || prev === "	") {
               prev = ch;
-              ch = text[i += 1];
+              ch = text2[i += 1];
               overflow = true;
             }
             const j = i > escEnd + 1 ? i - 2 : escStart - 1;
             if (escapedFolds[j])
-              return text;
+              return text2;
             folds.push(j);
             escapedFolds[j] = true;
             end = j + endStep;
@@ -8494,39 +8497,39 @@ var KeelCore = (() => {
     if (overflow && onOverflow)
       onOverflow();
     if (folds.length === 0)
-      return text;
+      return text2;
     if (onFold)
       onFold();
-    let res = text.slice(0, folds[0]);
+    let res = text2.slice(0, folds[0]);
     for (let i2 = 0; i2 < folds.length; ++i2) {
       const fold = folds[i2];
-      const end2 = folds[i2 + 1] || text.length;
+      const end2 = folds[i2 + 1] || text2.length;
       if (fold === 0)
         res = `
-${indent}${text.slice(0, end2)}`;
+${indent}${text2.slice(0, end2)}`;
       else {
         if (mode === FOLD_QUOTED && escapedFolds[fold])
-          res += `${text[fold]}\\`;
+          res += `${text2[fold]}\\`;
         res += `
-${indent}${text.slice(fold + 1, end2)}`;
+${indent}${text2.slice(fold + 1, end2)}`;
       }
     }
     return res;
   }
-  function consumeMoreIndentedLines(text, i, indent) {
+  function consumeMoreIndentedLines(text2, i, indent) {
     let end = i;
     let start = i + 1;
-    let ch = text[start];
+    let ch = text2[start];
     while (ch === " " || ch === "	") {
       if (i < start + indent) {
-        ch = text[++i];
+        ch = text2[++i];
       } else {
         do {
-          ch = text[++i];
+          ch = text2[++i];
         } while (ch && ch !== "\n");
         end = i;
         start = i + 1;
-        ch = text[start];
+        ch = text2[start];
       }
     }
     return end;
@@ -13859,7 +13862,7 @@ ${end.comment}` : end.comment;
   function hasRange(node) {
     return typeof node === "object" && node !== null && Array.isArray(node.range);
   }
-  function indexDocument(doc, text, counter) {
+  function indexDocument(doc, text2, counter) {
     const index = {
       keys: /* @__PURE__ */ new Map(),
       values: /* @__PURE__ */ new Map(),
@@ -13869,11 +13872,11 @@ ${end.comment}` : end.comment;
       anchors: [],
       tags: []
     };
-    if (doc.contents) walk(doc.contents, "", text, counter, index);
+    if (doc.contents) walk(doc.contents, "", text2, counter, index);
     collectAnchors(doc.contents, counter, index);
     return index;
   }
-  function walk(node, path, text, counter, index) {
+  function walk(node, path, text2, counter, index) {
     const ranged = node;
     if (typeof ranged.tag === "string" && hasRange(node)) {
       index.tags.push({ path, pos: positionAt(counter, node.range[0]) });
@@ -13894,7 +13897,7 @@ ${end.comment}` : end.comment;
         const count = (seen.get(key) ?? 0) + 1;
         seen.set(key, count);
         if (count > 1) index.duplicates.push({ path: next, pos: keyPos });
-        if (pair.value) walk(pair.value, next, text, counter, index);
+        if (pair.value) walk(pair.value, next, text2, counter, index);
       }
       return;
     }
@@ -13902,13 +13905,13 @@ ${end.comment}` : end.comment;
       node.items.forEach((item, itemIndex) => {
         const next = `${path}[${itemIndex}]`;
         if (item && hasRange(item)) index.keys.set(next, positionAt(counter, item.range[0]));
-        if (item) walk(item, next, text, counter, index);
+        if (item) walk(item, next, text2, counter, index);
       });
       return;
     }
     if (isScalar(node) && hasRange(node)) {
       const pos = positionAt(counter, node.range[0]);
-      const raw = text.slice(node.range[0], node.range[1]);
+      const raw = text2.slice(node.range[0], node.range[1]);
       index.values.set(path, pos);
       index.scalars.set(path, { raw, value: node.value, pos });
     }
@@ -13955,8 +13958,8 @@ ${end.comment}` : end.comment;
     "duplicate-ticker": "This ticker is repeated in the basket"
   };
   function diagnostic(fileName, code, path, line, column) {
-    const text = TEXT[code] ?? "The terms text could not be read";
-    return { code, path, line, column, message: `${text} (${fileName}).` };
+    const text2 = TEXT[code] ?? "The terms text could not be read";
+    return { code, path, line, column, message: `${text2} (${fileName}).` };
   }
 
   // packages/core/src/terms/checks.ts
@@ -18731,9 +18734,9 @@ ${end.comment}` : end.comment;
     if (BigInt(digits) > MAX_SAFE) return "out-of-range";
     return null;
   }
-  function schemaOnLine(text) {
-    const end = text.indexOf("\n");
-    const line = end === -1 ? text : text.slice(0, end);
+  function schemaOnLine(text2) {
+    const end = text2.indexOf("\n");
+    const line = end === -1 ? text2 : text2.slice(0, end);
     const stripped = line.endsWith("\r") ? line.slice(0, -1) : line;
     for (const id of SCHEMA_IDS) {
       if (stripped === `schema: ${id}`) return id;
@@ -18762,9 +18765,9 @@ ${end.comment}` : end.comment;
     }
     return out;
   }
-  function loadTerms(text, fileName) {
+  function loadTerms(text2, fileName) {
     const counter = new LineCounter();
-    const doc = parseDocument(text, { version: "1.2", keepSourceTokens: true, lineCounter: counter });
+    const doc = parseDocument(text2, { version: "1.2", keepSourceTokens: true, lineCounter: counter });
     const syntax = doc.errors.filter((error) => error.code !== "DUPLICATE_KEY");
     if (syntax.length > 0 || doc.contents === null) {
       const errors2 = syntax.length === 0 ? [diagnostic(fileName, "yaml-syntax", "", 1, 1)] : syntax.map((error) => {
@@ -18774,9 +18777,9 @@ ${end.comment}` : end.comment;
       });
       return { ok: false, errors: dedupe(errors2) };
     }
-    const index = indexDocument(doc, text, counter);
+    const index = indexDocument(doc, text2, counter);
     const errors = [];
-    const lineSchema = schemaOnLine(text);
+    const lineSchema = schemaOnLine(text2);
     if (lineSchema === null) errors.push(diagnostic(fileName, "schema-line", "schema", 1, 1));
     for (const site of index.tags) {
       errors.push(diagnostic(fileName, "yaml-syntax", site.path, site.pos.line, site.pos.column));
@@ -19203,6 +19206,1183 @@ ${end.comment}` : end.comment;
       onlyEstimated: sortedUnique(estimatedDates.filter((date) => !listedSet.has(date))),
       onlyListed: sortedUnique(listedDates.filter((date) => !estimatedSet.has(date))),
       noKnownDate
+    };
+  }
+
+  // packages/core/src/alerts/text.ts
+  var FOOTER = "Information only, not advice. Your offering documents govern.";
+  var NATURAL = /^(0|[1-9][0-9]*)$/;
+  var RATIO = /^(0|[1-9][0-9]*)\/([1-9][0-9]*)$/;
+  function digitsOf(text2) {
+    if (!NATURAL.test(text2)) throw new Error("not a whole number");
+    const digits = [];
+    for (let index = text2.length - 1; index >= 0; index -= 1) digits.push(text2.charCodeAt(index) - 48);
+    return digits;
+  }
+  function textOf(digits) {
+    let top = digits.length - 1;
+    while (top > 0 && digits[top] === 0) top -= 1;
+    let text2 = "";
+    for (let index = top; index >= 0; index -= 1) text2 += String(digits[index] ?? 0);
+    return text2 === "" ? "0" : text2;
+  }
+  function multiplyWhole(left, right) {
+    const a = digitsOf(left);
+    const b = digitsOf(right);
+    const product = [];
+    for (let index = 0; index < a.length + b.length; index += 1) product.push(0);
+    for (let i = 0; i < a.length; i += 1) {
+      let carry = 0;
+      const ai = a[i] ?? 0;
+      for (let j = 0; j < b.length; j += 1) {
+        const sum = (product[i + j] ?? 0) + ai * (b[j] ?? 0) + carry;
+        product[i + j] = sum % 10;
+        carry = Math.floor(sum / 10);
+      }
+      let at = i + b.length;
+      while (carry > 0) {
+        const sum = (product[at] ?? 0) + carry;
+        product[at] = sum % 10;
+        carry = Math.floor(sum / 10);
+        at += 1;
+      }
+    }
+    return textOf(product);
+  }
+  function compareWhole(left, right) {
+    if (!NATURAL.test(left) || !NATURAL.test(right)) throw new Error("not a whole number");
+    if (left.length !== right.length) return left.length < right.length ? -1 : 1;
+    if (left === right) return 0;
+    return left < right ? -1 : 1;
+  }
+  function subtractWhole(left, right) {
+    const a = digitsOf(left);
+    const b = digitsOf(right);
+    const difference = [];
+    let borrow = 0;
+    for (let index = 0; index < a.length; index += 1) {
+      let digit = (a[index] ?? 0) - borrow - (b[index] ?? 0);
+      if (digit < 0) {
+        digit += 10;
+        borrow = 1;
+      } else {
+        borrow = 0;
+      }
+      difference.push(digit);
+    }
+    if (borrow !== 0) throw new Error("negative difference");
+    return textOf(difference);
+  }
+  function divideWhole(dividend, divisor) {
+    if (!NATURAL.test(dividend) || !NATURAL.test(divisor)) throw new Error("not a whole number");
+    if (divisor === "0") throw new Error("zero divisor");
+    let quotient = "";
+    let remainder = "0";
+    for (let index = 0; index < dividend.length; index += 1) {
+      const next = dividend[index] ?? "0";
+      remainder = remainder === "0" ? next : `${remainder}${next}`;
+      let count = 0;
+      while (compareWhole(remainder, divisor) >= 0) {
+        remainder = subtractWhole(remainder, divisor);
+        count += 1;
+      }
+      quotient += String(count);
+    }
+    return textOf(digitsOf(quotient.replace(/^0+(?=[0-9])/, "")));
+  }
+  function parseRatio(text2) {
+    const match = RATIO.exec(text2);
+    if (match === null) return null;
+    const p = match[1];
+    const q = match[2];
+    if (p === void 0 || q === void 0) return null;
+    return { p, q };
+  }
+  function compareToMultiple(value, base, numerator, denominator) {
+    const left = multiplyWhole(multiplyWhole(value.p, base.q), String(denominator));
+    const right = multiplyWhole(multiplyWhole(base.p, value.q), String(numerator));
+    return compareWhole(left, right);
+  }
+  function grouped(whole) {
+    let text2 = "";
+    for (let index = 0; index < whole.length; index += 1) {
+      const left = whole.length - index;
+      if (index > 0 && left % 3 === 0) text2 += ",";
+      text2 += whole[index] ?? "";
+    }
+    return text2;
+  }
+  function percent(ratio) {
+    const fraction = parseRatio(ratio);
+    if (fraction === null) throw new Error("ratio is not a fraction");
+    const tenths = divideWhole(multiplyWhole(fraction.p, "1000"), fraction.q);
+    const whole = tenths.length > 1 ? tenths.slice(0, -1) : "0";
+    const tenth = tenths.slice(-1);
+    return `${grouped(whole)}.${tenth}%`;
+  }
+  function dollars(cents) {
+    if (!Number.isSafeInteger(cents) || cents < 0) throw new Error("cents are not a whole amount");
+    const whole = Math.floor(cents / 100);
+    const rest = cents % 100;
+    return `$${grouped(String(whole))}.${rest < 10 ? "0" : ""}${String(rest)}`;
+  }
+  var COPY_WORD = /(?:^|[^A-Za-z])(should|buy|sell|hold)(?![A-Za-z])/i;
+  var LONG_DIGIT_RUN = /[0-9]{9,}/;
+  function cusipShaped(run) {
+    if (run.length !== 9) return false;
+    const digit = cusipCheckDigit(run.slice(0, 8));
+    return digit !== null && run[8] === String(digit);
+  }
+  function isSafeTicker(ticker, screened) {
+    if (COPY_WORD.test(ticker)) return false;
+    if (LONG_DIGIT_RUN.test(ticker)) return false;
+    for (const run of ticker.split(/[^A-Za-z0-9]+/)) {
+      if (cusipShaped(run)) return false;
+    }
+    const lowered = ticker.toLowerCase();
+    for (const value of screened) {
+      if (value.toLowerCase() === lowered) return false;
+    }
+    return true;
+  }
+  function memberLabel(ticker, position, screened) {
+    if (isSafeTicker(ticker, screened)) return ticker;
+    return position === null ? "underlying" : `underlying ${String(position)}`;
+  }
+  function observationName(kind, scheduleIndex) {
+    if (kind === "final") return "Final valuation";
+    if (scheduleIndex === null) return "Observation";
+    return `Observation ${String(scheduleIndex + 1)}`;
+  }
+  function byCodeUnit2(left, right) {
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
+  }
+  function pathList(paths) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const path of paths) seen.add(path);
+    return [...seen].sort(byCodeUnit2).join(", ");
+  }
+  function text(title, happened, notMeaning, detail) {
+    return { title, happened, notMeaning, detail, footer: FOOTER };
+  }
+  function unverifiedSuffix(paths) {
+    return paths.length === 0 ? "" : ` Unverified: ${pathList(paths)}.`;
+  }
+  function a1Title(band) {
+    if (band === "watch") return "Worst-of in Watch band";
+    if (band === "elevated") return "Worst-of in Elevated band";
+    return "Worst-of below the barrier";
+  }
+  function resultTitle(outcome) {
+    if (outcome === "not-called") return "not called";
+    if (outcome === "final-above-call") return "above call";
+    if (outcome === "final-at-or-above-barrier") return "at or above barrier";
+    return "below barrier";
+  }
+  function unverifiedTerms(paths) {
+    const count = new Set(paths).size;
+    const lead = count === 1 ? "1 critical term is not verified" : `${String(count)} critical terms are not verified`;
+    return `${lead}: ${pathList(paths)}.`;
+  }
+  function formatAlert(input) {
+    if (input.rule === "A1") {
+      const title = input.provisional ? `${a1Title(input.band)} (provisional)` : a1Title(input.band);
+      let happened2 = `${input.ticker} closed at ${percent(input.ratio)} of its initial level on ${input.date}.`;
+      if (input.provisional) {
+        happened2 += input.unverified.length > 0 ? unverifiedSuffix(input.unverified) : " The note's status is unknown.";
+      }
+      const notMeaning = input.barrierOnFinalOnly ? "The barrier is tested only on the final valuation date." : "";
+      return text(title, happened2, notMeaning, "");
+    }
+    if (input.rule === "A3") {
+      if (input.part === "reminder") {
+        const span = input.tradingDays === 1 ? "1 trading day" : `${String(input.tradingDays)} trading days`;
+        let happened3 = `${input.observation} is in ${span}.`;
+        if (input.estimated) happened3 += " The date is estimated.";
+        else happened3 += unverifiedSuffix(input.unverified);
+        return text(`${input.observation} on ${input.date}`, happened3, "", "");
+      }
+      const happened2 = `Worst ${input.ticker} at ${percent(input.ratio)} on ${input.date}.${unverifiedSuffix(input.unverified)}`;
+      return text(`${input.observation}: ${resultTitle(input.outcome)}`, happened2, "", "");
+    }
+    if (input.rule === "A4") {
+      const met = input.unverified.length > 0 ? "appears met" : "met";
+      const happened2 = `Worst ${input.ticker} at ${percent(input.ratio)}, at or above the call level.${unverifiedSuffix(input.unverified)}`;
+      let detail = "";
+      if (input.payoutCents !== null) {
+        detail = input.payoutUnverified.length > 0 ? `Expected payout (provisional): ${dollars(input.payoutCents)} per $1,000.00.${unverifiedSuffix(input.payoutUnverified)}` : `Expected payout: ${dollars(input.payoutCents)} per $1,000.00.`;
+      }
+      return text(`Call condition ${met} on ${input.date}`, happened2, "keel does not wait for a mailed notice.", detail);
+    }
+    if (input.rule === "A8") {
+      if (input.part === "stale") {
+        const notMeaning = input.pausesBarrierAlerts ? "Barrier alerts for this note pause until every underlying has a current close on the latest close date." : "";
+        return text(
+          `No recent close for ${input.ticker}`,
+          `The latest close for ${input.ticker} is ${input.latest === null ? "none" : input.latest}.`,
+          notMeaning,
+          ""
+        );
+      }
+      return text(
+        "Missing close on an observation date",
+        `No close for ${input.ticker} on ${input.date}, an observation date.`,
+        "The outcome of this observation cannot be computed without it.",
+        ""
+      );
+    }
+    if (input.rule === "A9") {
+      const title = input.part === "weekly" ? "Terms not yet verified" : `Terms not yet verified, first observation on ${input.firstObservation}`;
+      return text(title, unverifiedTerms(input.paths), "", "");
+    }
+    let happened = `The terms file has ${String(input.count)} values for ${input.path}.`;
+    if (input.withinSixtyDays) happened += " A date in conflict is within 60 days.";
+    return text(`Conflicting values for ${input.path}`, happened, "", "");
+  }
+
+  // packages/core/src/alerts/trading.ts
+  function insideCalendar(civil, calendar) {
+    return civil.year >= calendar.fromYear && civil.year <= calendar.toYear;
+  }
+  function closureDates(calendar) {
+    const closed = /* @__PURE__ */ new Set();
+    for (const closure of calendar.closures) closed.add(closure.date);
+    return closed;
+  }
+  function openOn(civil, closed) {
+    const dow = dayOfWeek(civil.year, civil.month, civil.day);
+    if (dow === 0 || dow === 6) return false;
+    return !closed.has(formatIso(civil));
+  }
+  function isTradingDay(date, calendar) {
+    const civil = parseIso(date);
+    if (civil === null || !insideCalendar(civil, calendar)) return null;
+    return openOn(civil, closureDates(calendar));
+  }
+  function tradingDaysAfter(from, to, calendar) {
+    const start = parseIso(from);
+    const end = parseIso(to);
+    if (start === null || end === null) return null;
+    if (!insideCalendar(start, calendar) || !insideCalendar(end, calendar)) return null;
+    const closed = closureDates(calendar);
+    let count = 0;
+    let cursor = addDays(start, 1);
+    while (compareCivil(cursor, end) <= 0) {
+      if (openOn(cursor, closed)) count += 1;
+      cursor = addDays(cursor, 1);
+    }
+    return count;
+  }
+  function inWindow(date, asOf, calendar) {
+    const day = parseIso(date);
+    const run = parseIso(asOf);
+    if (day === null || run === null) return false;
+    if (compareCivil(day, run) > 0) return false;
+    const count = tradingDaysAfter(date, asOf, calendar);
+    return count !== null && count >= 0 && count <= 5;
+  }
+
+  // packages/core/src/alerts/evaluate.ts
+  function byCodeUnit3(left, right) {
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
+  }
+  function sortedUnique2(values) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const value of values) seen.add(value);
+    return [...seen].sort(byCodeUnit3);
+  }
+  function sameList(left, right) {
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (left[index] !== right[index]) return false;
+    }
+    return true;
+  }
+  function isRecord2(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function everySlot(list, test) {
+    for (let index = 0; index < list.length; index += 1) {
+      if (!test(list[index])) return false;
+    }
+    return true;
+  }
+  function isStringList(value) {
+    return Array.isArray(value) && everySlot(value, (item) => typeof item === "string");
+  }
+  function ascending(values) {
+    for (let index = 1; index < values.length; index += 1) {
+      const before = values[index - 1];
+      const here = values[index];
+      if (before === void 0 || here === void 0 || !(before < here)) return false;
+    }
+    return true;
+  }
+  function onOrBefore(left, right) {
+    return compareCivil(left, right) <= 0;
+  }
+  var EVIDENCED = /* @__PURE__ */ new Set(["primary", "document", "advisor", "user"]);
+  function isPrimary(term) {
+    return term !== void 0 && term.status === "primary";
+  }
+  function realDay(term) {
+    if (term === void 0 || term.status === "unknown" || term.status === "conflict") return null;
+    if (typeof term.value !== "string") return null;
+    const civil = parseIso(term.value);
+    return civil === null ? null : { text: term.value, civil };
+  }
+  function ownTerm(terms, kind, scheduleIndex) {
+    if (kind === "final") {
+      const term = terms.dates.final_valuation;
+      return { path: "dates.final_valuation", status: term === void 0 ? "unknown" : term.status };
+    }
+    if (scheduleIndex === null) return { path: "dates.observation_schedule", status: "unknown" };
+    const list = terms.dates.observation_schedule;
+    if (list !== void 0) {
+      const item = list[scheduleIndex];
+      return {
+        path: `dates.observation_schedule[${String(scheduleIndex)}]`,
+        status: item === void 0 ? "unknown" : item.status
+      };
+    }
+    if (scheduleIndex === 0) {
+      return { path: "dates.first_call_observation", status: terms.dates.first_call_observation.status };
+    }
+    return { path: "dates.observation_schedule", status: "estimate" };
+  }
+  function observationUnverified(terms, rows, at) {
+    const paths = [];
+    for (let index = 0; index <= at; index += 1) {
+      const row2 = rows[index];
+      if (row2 === void 0) continue;
+      const own = ownTerm(terms, row2.kind, row2.scheduleIndex);
+      if (own.status !== "primary") paths.push(own.path);
+    }
+    terms.underlyings.members.forEach((member, index) => {
+      if (!isPrimary(member.initial)) paths.push(`underlyings.members[${String(index)}].initial`);
+    });
+    if (!isPrimary(terms.underlyings.performance_rounding)) paths.push("underlyings.performance_rounding");
+    if (!isPrimary(terms.call.level)) paths.push("call.level");
+    const row = rows[at];
+    if (row !== void 0 && row.kind === "final") {
+      if (!isPrimary(terms.barrier.level)) paths.push("barrier.level");
+      if (!isPrimary(terms.barrier.below_barrier)) paths.push("barrier.below_barrier");
+    }
+    return sortedUnique2(paths);
+  }
+  function payoutUnverified(terms) {
+    const paths = [];
+    if (!isPrimary(terms.premium.rate_per_year)) paths.push("premium.rate_per_year");
+    if (!isPrimary(terms.premium.accrual)) paths.push("premium.accrual");
+    if (!isPrimary(terms.call.non_call_months)) paths.push("call.non_call_months");
+    if (!isPrimary(terms.call.frequency)) paths.push("call.frequency");
+    return sortedUnique2(paths);
+  }
+  function criticalUnverified(terms) {
+    const paths = [];
+    terms.underlyings.members.forEach((member, index) => {
+      if (!isPrimary(member.initial)) paths.push(`underlyings.members[${String(index)}].initial`);
+    });
+    if (!isPrimary(terms.dates.maturity)) paths.push("dates.maturity");
+    if (!isPrimary(terms.dates.first_call_observation)) paths.push("dates.first_call_observation");
+    const finalValuation = terms.dates.final_valuation;
+    if (finalValuation !== void 0 && !isPrimary(finalValuation)) paths.push("dates.final_valuation");
+    if (!isPrimary(terms.call.frequency)) paths.push("call.frequency");
+    const list = terms.dates.observation_schedule;
+    const listVerified = list !== void 0 && list.length > 0 && list.every((item) => item.status === "primary");
+    if (!listVerified) paths.push("dates.observation_schedule");
+    if (!isPrimary(terms.call.level)) paths.push("call.level");
+    if (!isPrimary(terms.barrier.observation)) paths.push("barrier.observation");
+    if (!isPrimary(terms.barrier.below_barrier)) paths.push("barrier.below_barrier");
+    return sortedUnique2(paths);
+  }
+  function screenedValues(terms) {
+    const values = [];
+    const add = (term) => {
+      if (term === void 0 || term.status === "unknown") return;
+      if (term.status === "conflict") {
+        for (const candidate of term.candidates) {
+          if (typeof candidate.value === "string") values.push(candidate.value);
+        }
+        return;
+      }
+      if (typeof term.value === "string") values.push(term.value);
+    };
+    add(terms.issuer);
+    if (terms.identifiers !== void 0) {
+      add(terms.identifiers.cusip);
+      add(terms.identifiers.isin);
+    }
+    return values;
+  }
+  var TOKEN = /^m([1-9][0-9]*)$/;
+  var A3_KEY = /^([0-9]{4}-[0-9]{2}-[0-9]{2}):(t5|t1|result)$/;
+  var MISSING_KEY = /^([0-9]{4}-[0-9]{2}-[0-9]{2}):(m[1-9][0-9]*)$/;
+  var MEMBER_FACT = /^underlyings\.members\.(m[1-9][0-9]*)\.initial$/;
+  var LISTED_PATH = /^dates\.observation_schedule\[(0|[1-9][0-9]*)\]$/;
+  var PLAIN_PATHS = /* @__PURE__ */ new Set([
+    "issuer",
+    "identifiers.cusip",
+    "identifiers.isin",
+    "dates.trade",
+    "dates.settlement",
+    "dates.maturity",
+    "dates.first_call_observation",
+    "dates.final_valuation",
+    "underlyings.performance_rounding",
+    "call.level",
+    "call.non_call_months",
+    "call.frequency",
+    "premium.rate_per_year",
+    "premium.accrual",
+    "barrier.level",
+    "barrier.observation",
+    "barrier.below_barrier",
+    "economics.issue_price",
+    "economics.estimated_value",
+    "economics.fees"
+  ]);
+  var BANDS = ["none", "watch", "elevated", "below"];
+  function isBand(value) {
+    return value === "none" || value === "watch" || value === "elevated" || value === "below";
+  }
+  function tokenWithin(token, count) {
+    const match = TOKEN.exec(token);
+    if (match === null) return false;
+    const digits = match[1];
+    if (digits === void 0 || digits.length > 15) return false;
+    return Number(digits) <= count;
+  }
+  function listedIndex(path) {
+    const match = LISTED_PATH.exec(path);
+    if (match === null) return null;
+    const digits = match[1];
+    if (digits === void 0 || digits.length > 15) return Infinity;
+    return Number(digits);
+  }
+  function factPathValid(path, memberCount) {
+    if (PLAIN_PATHS.has(path)) return true;
+    if (LISTED_PATH.test(path)) return true;
+    const member = MEMBER_FACT.exec(path);
+    if (member === null) return false;
+    const token = member[1];
+    return token !== void 0 && tokenWithin(token, memberCount);
+  }
+  function stateFieldErrors(prior, runDay) {
+    const bad = /* @__PURE__ */ new Set();
+    const state = isRecord2(prior) ? prior : {};
+    if (state.version !== 1) bad.add("version");
+    const stateDay = typeof state.asOf === "string" ? parseIso(state.asOf) : null;
+    if (stateDay === null) bad.add("asOf");
+    const dated = (value) => {
+      if (typeof value !== "string") return false;
+      const civil = parseIso(value);
+      if (civil === null) return false;
+      return stateDay === null || onOrBefore(civil, stateDay);
+    };
+    let memberCount = 0;
+    if (isStringList(state.members) && state.members.every((ticker) => ticker !== "") && new Set(state.members).size === state.members.length) {
+      memberCount = state.members.length;
+    } else {
+      bad.add("members");
+    }
+    const a1 = isRecord2(state.a1) ? state.a1 : {};
+    if (!isBand(a1.band)) bad.add("a1.band");
+    const lastFired = a1.lastFired;
+    if (lastFired !== null) {
+      const ok = isRecord2(lastFired) && isBand(lastFired.band) && lastFired.band !== "none" && dated(lastFired.date);
+      if (!ok) bad.add("a1.lastFired");
+    }
+    if (isStringList(state.a3) && ascending(state.a3)) {
+      for (const key of state.a3) {
+        const match = A3_KEY.exec(key);
+        const real = match !== null && parseIso(match[1] ?? "") !== null;
+        const held = match !== null && (match[2] !== "result" || dated(match[1]));
+        if (!(real && held)) bad.add("a3");
+      }
+    } else {
+      bad.add("a3");
+    }
+    if (!(isStringList(state.a4) && ascending(state.a4) && state.a4.every((day) => dated(day)))) bad.add("a4");
+    const a8 = isRecord2(state.a8) ? state.a8 : {};
+    if (!(isStringList(a8.stale) && ascending(a8.stale) && a8.stale.every((token) => tokenWithin(token, memberCount)))) {
+      bad.add("a8.stale");
+    }
+    if (isStringList(a8.missing) && ascending(a8.missing)) {
+      for (const key of a8.missing) {
+        const match = MISSING_KEY.exec(key);
+        if (match === null || !dated(match[1]) || !tokenWithin(match[2] ?? "", memberCount)) {
+          bad.add("a8.missing");
+        }
+      }
+    } else {
+      bad.add("a8.missing");
+    }
+    const a9 = isRecord2(state.a9) ? state.a9 : {};
+    if (!(a9.lastNotice === null || dated(a9.lastNotice))) bad.add("a9.lastNotice");
+    if (typeof a9.high30 !== "boolean") bad.add("a9.high30");
+    if (typeof a9.high7 !== "boolean" || a9.high7 && a9.high30 !== true) bad.add("a9.high7");
+    if (a9.snooze !== null) {
+      const snooze = isRecord2(a9.snooze) ? a9.snooze : {};
+      const setOn = typeof snooze.setOn === "string" ? parseIso(snooze.setOn) : null;
+      const until = typeof snooze.until === "string" ? parseIso(snooze.until) : null;
+      const ordered = setOn !== null && until !== null && onOrBefore(setOn, until);
+      const beforeRun = setOn !== null && (runDay === null || onOrBefore(setOn, runDay));
+      if (!(ordered && beforeRun)) bad.add("a9.snooze");
+    }
+    const a10 = isRecord2(state.a10) ? state.a10 : {};
+    let scheduleLength = null;
+    if (a10.schedule !== null) {
+      const lists = a10.schedule;
+      if (Array.isArray(lists) && everySlot(lists, (entry) => isStringList(entry) && ascending(entry))) {
+        scheduleLength = lists.length;
+      } else {
+        bad.add("a10.schedule");
+        scheduleLength = Infinity;
+      }
+    }
+    let conflictCount = 0;
+    if (Array.isArray(a10.conflicts)) {
+      conflictCount = a10.conflicts.length;
+      const paths = [];
+      for (const entry of a10.conflicts) {
+        if (!isRecord2(entry) || typeof entry.path !== "string") {
+          bad.add("a10.conflicts");
+          continue;
+        }
+        paths.push(entry.path);
+        const candidates = entry.candidates;
+        const candidatesOk = isStringList(candidates) && candidates.length > 0 && ascending(candidates);
+        const severityOk = entry.severity === "info" || entry.severity === "high";
+        if (!candidatesOk || !severityOk || !factPathValid(entry.path, memberCount)) bad.add("a10.conflicts");
+        const index = listedIndex(entry.path);
+        if (index !== null && (scheduleLength === null || index >= scheduleLength)) bad.add("a10.conflicts");
+      }
+      if (!ascending(paths)) bad.add("a10.conflicts");
+    } else {
+      bad.add("a10.conflicts");
+    }
+    const fired = a10.fired;
+    if (!(typeof fired === "number" && Number.isSafeInteger(fired) && fired >= 0 && fired >= conflictCount)) {
+      bad.add("a10.fired");
+    }
+    return [...bad].sort(byCodeUnit3);
+  }
+  function invalidReasons(input, prior, calendar) {
+    const reasons = [];
+    const runDay = parseIso(input.asOf);
+    if (runDay === null) {
+      reasons.push({ code: "as-of-invalid" });
+    } else {
+      if (runDay.year < calendar.fromYear || runDay.year > calendar.toYear) {
+        reasons.push({ code: "outside-calendar", date: input.asOf });
+      }
+      if (input.view.asOf !== input.asOf) reasons.push({ code: "view-as-of-mismatch" });
+    }
+    if (prior === null) return reasons;
+    const state = isRecord2(prior) ? prior : {};
+    if (state.note !== input.terms.id) reasons.push({ code: "state-other-note" });
+    if (state.calendar !== calendar.id) reasons.push({ code: "state-other-calendar" });
+    if (runDay !== null && typeof state.asOf === "string") {
+      const stateDay = parseIso(state.asOf);
+      if (stateDay !== null && compareCivil(runDay, stateDay) < 0) {
+        reasons.push({ code: "as-of-before-state", stateAsOf: state.asOf });
+      }
+    }
+    for (const field of stateFieldErrors(prior, runDay)) reasons.push({ code: "state-invalid", field });
+    return reasons;
+  }
+  function fire(run, rule, key, thread, severity, input) {
+    run.firings.push({ rule, key, thread, severity, text: formatAlert(input) });
+  }
+  function emptyState(note, calendar, asOf) {
+    return {
+      version: 1,
+      note,
+      calendar,
+      asOf,
+      members: [],
+      a1: { band: "none", lastFired: null },
+      a3: [],
+      a4: [],
+      a8: { stale: [], missing: [] },
+      a9: { lastNotice: null, high30: false, high7: false, snooze: null },
+      a10: { fired: 0, conflicts: [], schedule: null }
+    };
+  }
+  function statusOf(view) {
+    return view.evaluation.kind === "evaluated" ? view.evaluation.status : null;
+  }
+  function noteEnded(view) {
+    const status = statusOf(view);
+    return status === "called" || status === "final-fixed" || status === "matured";
+  }
+  function needsEvaluation(run, rule) {
+    if (!run.tradingDay) {
+      run.skipped.push({ rule, reason: "not-a-trading-day" });
+      return false;
+    }
+    if (run.view.evaluation.kind === "unavailable") {
+      run.skipped.push({ rule, reason: "evaluation-unavailable" });
+      return false;
+    }
+    if (run.view.evaluation.kind === "unsupported") {
+      run.skipped.push({ rule, reason: "evaluation-unsupported" });
+      return false;
+    }
+    return true;
+  }
+  function reasonCode(reason) {
+    return isRecord2(reason) && typeof reason.code === "string" ? reason.code : null;
+  }
+  function onlyClosesPauseA1(view) {
+    if (view.evaluation.kind === "unsupported") return false;
+    if (view.metrics.kind === "metrics") return true;
+    const reasons = view.metrics.reasons;
+    if (reasons.length === 0) return false;
+    return reasons.every((reason) => {
+      const code = reasonCode(reason);
+      return code === "no-close" || code === "close-missing";
+    });
+  }
+  function latestClose(run, ticker) {
+    let latest = null;
+    for (const close of run.closes) {
+      if (close.ticker !== ticker) continue;
+      const civil = parseIso(close.date);
+      if (civil === null || compareCivil(civil, run.day) > 0) continue;
+      if (latest === null || close.date > latest) latest = close.date;
+    }
+    return latest;
+  }
+  function observationDays(run) {
+    const terms = run.terms;
+    const first = realDay(terms.dates.first_call_observation);
+    const final = realDay(terms.dates.final_valuation);
+    const maturity = realDay(terms.dates.maturity);
+    const days = [];
+    const schedule = observationSchedule(terms, run.calendar);
+    if (schedule.kind === "unavailable") {
+      run.skipped.push({ rule: "A8", reason: "schedule-unavailable" });
+    } else {
+      const entries = [];
+      if (schedule.kind === "estimated") {
+        for (const entry of schedule.entries) {
+          if (entry.origin === "stated") entries.push({ day: entry.date, status: entry.status });
+        }
+      } else {
+        for (const entry of schedule.entries) {
+          if (entry.date !== null) entries.push({ day: entry.date, status: entry.term.status });
+        }
+      }
+      for (const entry of entries) {
+        if (!EVIDENCED.has(entry.status)) continue;
+        const civil = parseIso(entry.day);
+        if (civil === null) continue;
+        if (first !== null && compareCivil(civil, first.civil) < 0) continue;
+        if (final !== null && compareCivil(civil, final.civil) > 0) continue;
+        if (maturity !== null && compareCivil(civil, maturity.civil) > 0) continue;
+        days.push(entry.day);
+      }
+    }
+    const finalTerm = terms.dates.final_valuation;
+    if (final !== null && finalTerm !== void 0 && EVIDENCED.has(finalTerm.status)) {
+      const afterFirst = first === null || compareCivil(final.civil, first.civil) >= 0;
+      const beforeMaturity = maturity === null || compareCivil(final.civil, maturity.civil) <= 0;
+      if (afterFirst && beforeMaturity) days.push(final.text);
+    }
+    let kept = days;
+    if (run.view.evaluation.kind === "evaluated" && run.view.evaluation.status === "called") {
+      let calledDay = null;
+      for (const row of run.view.evaluation.rows) {
+        if (row.outcome === "called") calledDay = parseIso(row.date);
+      }
+      if (calledDay !== null) {
+        const limit = calledDay;
+        kept = days.filter((day) => {
+          const civil = parseIso(day);
+          return civil !== null && compareCivil(civil, limit) <= 0;
+        });
+      }
+    }
+    return sortedUnique2(kept);
+  }
+  function ruleA8(run) {
+    const prior = run.prior.a8;
+    if (!run.tradingDay) {
+      run.skipped.push({ rule: "A8", reason: "not-a-trading-day" });
+      return { state: { stale: [...prior.stale], missing: [...prior.missing] }, anyStale: false };
+    }
+    const staleCheckRuns = !noteEnded(run.view);
+    let stale = [...prior.stale];
+    if (staleCheckRuns) {
+      stale = [];
+      for (const member of run.terms.underlyings.members) {
+        const token = run.tokens.get(member.ticker);
+        if (token === void 0 || stale.includes(token)) continue;
+        const latest = latestClose(run, member.ticker);
+        const age = latest === null ? null : tradingDaysAfter(latest, run.asOf, run.calendar);
+        const fresh = age !== null && age <= 3;
+        if (fresh) continue;
+        stale.push(token);
+        if (prior.stale.includes(token)) continue;
+        fire(run, "A8", `A8:stale:${token}:${run.asOf}`, `A8:stale:${token}`, "notice", {
+          rule: "A8",
+          part: "stale",
+          ticker: run.label(member.ticker),
+          latest,
+          pausesBarrierAlerts: onlyClosesPauseA1(run.view)
+        });
+      }
+    }
+    const missing = [...prior.missing];
+    for (const day of observationDays(run)) {
+      if (!inWindow(day, run.asOf, run.calendar)) continue;
+      for (const member of run.terms.underlyings.members) {
+        const token = run.tokens.get(member.ticker);
+        if (token === void 0) continue;
+        const has = run.closes.some((close) => close.ticker === member.ticker && close.date === day);
+        if (has) continue;
+        const entry = `${day}:${token}`;
+        if (missing.includes(entry)) continue;
+        missing.push(entry);
+        fire(run, "A8", `A8:missing:${day}:${token}`, `obs:${day}`, "critical", {
+          rule: "A8",
+          part: "missing",
+          ticker: run.label(member.ticker),
+          date: day
+        });
+      }
+    }
+    return {
+      state: { stale: sortedUnique2(stale), missing: sortedUnique2(missing) },
+      anyStale: staleCheckRuns && stale.length > 0
+    };
+  }
+  function rank(band) {
+    return BANDS.indexOf(band);
+  }
+  function rawBand(worst, barrier) {
+    if (compareToMultiple(worst, barrier, 1, 1) < 0) return "below";
+    if (compareToMultiple(worst, barrier, 11, 10) <= 0) return "elevated";
+    if (compareToMultiple(worst, barrier, 5, 4) <= 0) return "watch";
+    return "none";
+  }
+  function aboveExit(band, worst, barrier) {
+    if (band === "watch") return compareToMultiple(worst, barrier, 13, 10) > 0;
+    if (band === "elevated") return compareToMultiple(worst, barrier, 23, 20) > 0;
+    return compareToMultiple(worst, barrier, 21, 20) > 0;
+  }
+  function nextBand(before, worst, barrier) {
+    const raw = rawBand(worst, barrier);
+    if (rank(raw) >= rank(before)) return raw;
+    let band = before;
+    while (rank(band) > rank(raw) && aboveExit(band, worst, barrier)) {
+      band = BANDS[rank(band) - 1] ?? "none";
+    }
+    return band;
+  }
+  function ruleA1(run, anyStale) {
+    const prior = run.prior.a1;
+    const carried = {
+      band: prior.band,
+      lastFired: prior.lastFired === null ? null : { band: prior.lastFired.band, date: prior.lastFired.date }
+    };
+    if (!run.tradingDay) {
+      run.skipped.push({ rule: "A1", reason: "not-a-trading-day" });
+      return carried;
+    }
+    const metrics = run.view.metrics;
+    let skipped = false;
+    if (metrics.kind !== "metrics") {
+      run.skipped.push({ rule: "A1", reason: "metrics-unavailable" });
+      skipped = true;
+    }
+    if (run.view.evaluation.kind === "unsupported") {
+      run.skipped.push({ rule: "A1", reason: "evaluation-unsupported" });
+      skipped = true;
+    }
+    if (noteEnded(run.view)) {
+      run.skipped.push({ rule: "A1", reason: "note-ended" });
+      skipped = true;
+    }
+    if (skipped || metrics.kind !== "metrics") return carried;
+    if (anyStale) {
+      run.suppressed.push({ rule: "A1", key: "A1", reason: "stale" });
+      return carried;
+    }
+    const worst = parseRatio(metrics.worst.ratio);
+    const barrier = parseRatio(metrics.barrier);
+    if (worst === null || barrier === null) throw new Error("metrics ratio is not a fraction");
+    const band = nextBand(prior.band, worst, barrier);
+    if (band === "none" || rank(band) <= rank(prior.band)) return { band, lastFired: carried.lastFired };
+    const key = `A1:${band}:${run.asOf}`;
+    if (prior.lastFired !== null && rank(prior.lastFired.band) >= rank(band)) {
+      const since = tradingDaysAfter(prior.lastFired.date, run.asOf, run.calendar);
+      if (since !== null && since < 5) {
+        run.suppressed.push({ rule: "A1", key, reason: "no-repeat" });
+        return { band, lastFired: carried.lastFired };
+      }
+    }
+    const terms = run.terms;
+    const unverified = [...metrics.unverified];
+    if (!isPrimary(terms.dates.maturity)) unverified.push("dates.maturity");
+    let statusUnknown = true;
+    if (run.view.evaluation.kind === "evaluated") {
+      statusUnknown = run.view.evaluation.status === "unknown";
+      for (const row of run.view.evaluation.rows) {
+        const own = ownTerm(terms, row.kind, row.scheduleIndex);
+        if (own.status !== "primary") unverified.push(own.path);
+      }
+    }
+    const provisional = unverified.length > 0 || statusUnknown;
+    let severity = "notice";
+    const maturity = realDay(terms.dates.maturity);
+    if (maturity !== null && compareCivil(run.day, addMonths(maturity.civil, -12)) >= 0) severity = "high";
+    if (provisional) severity = "info";
+    const observation = terms.barrier.observation;
+    fire(run, "A1", key, "A1", severity, {
+      rule: "A1",
+      band,
+      ticker: run.label(metrics.worst.ticker),
+      ratio: metrics.worst.ratio,
+      date: metrics.date,
+      provisional,
+      unverified: sortedUnique2(unverified),
+      barrierOnFinalOnly: observation.status === "primary" && observation.value === "final"
+    });
+    return { band, lastFired: { band, date: run.asOf } };
+  }
+  function isReminderEvent(next) {
+    return next.date !== null && (next.kind === "call" || next.kind === "final" || next.kind === "observation");
+  }
+  function ruleA3(run) {
+    const fired = [...run.prior.a3];
+    if (!needsEvaluation(run, "A3") || run.view.evaluation.kind !== "evaluated") return fired;
+    const terms = run.terms;
+    const rows = run.view.evaluation.rows;
+    const next = run.view.evaluation.next;
+    if (next !== null && isReminderEvent(next)) {
+      const ahead = tradingDaysAfter(run.asOf, next.date, run.calendar);
+      const part = ahead === null ? null : ahead === 1 ? "t1" : ahead >= 2 && ahead <= 5 ? "t5" : null;
+      const entry = part === null ? "" : `${next.date}:${part}`;
+      if (ahead !== null && part !== null && !fired.includes(entry)) {
+        const unverified = [];
+        const own = ownTerm(terms, next.kind, next.scheduleIndex);
+        if (own.status !== "primary") unverified.push(own.path);
+        for (let index = 0; index < rows.length; index += 1) unverified.push(...observationUnverified(terms, rows, index));
+        const capped = unverified.length > 0;
+        const severity = capped ? "info" : part === "t1" ? "high" : "notice";
+        fired.push(entry);
+        fire(run, "A3", `A3:${entry}`, `obs:${next.date}`, severity, {
+          rule: "A3",
+          part: "reminder",
+          observation: observationName(next.kind, next.scheduleIndex),
+          date: next.date,
+          tradingDays: ahead,
+          estimated: !next.evidenced,
+          unverified: sortedUnique2(unverified)
+        });
+      }
+    }
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      if (row === void 0 || row.worst === null) continue;
+      const outcome = row.outcome;
+      if (outcome === "called" || outcome === "unknown") continue;
+      if (!inWindow(row.date, run.asOf, run.calendar)) continue;
+      const entry = `${row.date}:result`;
+      if (fired.includes(entry)) continue;
+      const unverified = observationUnverified(terms, rows, index);
+      fired.push(entry);
+      fire(run, "A3", `A3:${entry}`, `obs:${row.date}`, unverified.length > 0 ? "info" : "notice", {
+        rule: "A3",
+        part: "result",
+        observation: observationName(row.kind, row.scheduleIndex),
+        outcome,
+        ticker: run.label(row.worst.ticker),
+        ratio: row.worst.ratio,
+        date: row.date,
+        unverified
+      });
+    }
+    return sortedUnique2(fired);
+  }
+  function ruleA4(run) {
+    const fired = [...run.prior.a4];
+    if (!needsEvaluation(run, "A4") || run.view.evaluation.kind !== "evaluated") return fired;
+    const rows = run.view.evaluation.rows;
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      if (row === void 0 || row.outcome !== "called") continue;
+      if (!inWindow(row.date, run.asOf, run.calendar)) continue;
+      if (fired.includes(row.date)) continue;
+      if (row.worst === null) throw new Error("called row has no worst member");
+      fired.push(row.date);
+      fire(run, "A4", `A4:${row.date}`, `obs:${row.date}`, "high", {
+        rule: "A4",
+        date: row.date,
+        ticker: run.label(row.worst.ticker),
+        ratio: row.worst.ratio,
+        unverified: observationUnverified(run.terms, rows, index),
+        payoutCents: row.payoutCents,
+        payoutUnverified: payoutUnverified(run.terms)
+      });
+    }
+    return sortedUnique2(fired);
+  }
+  function ruleA9(run) {
+    const prior = run.prior.a9;
+    const snoozeBefore = prior.snooze === null ? null : { setOn: prior.snooze.setOn, until: prior.snooze.until };
+    const status = statusOf(run.view);
+    if (status === "called" || status === "matured") {
+      run.skipped.push({ rule: "A9", reason: "note-ended" });
+      return { lastNotice: prior.lastNotice, high30: prior.high30, high7: prior.high7, snooze: snoozeBefore };
+    }
+    const paths = criticalUnverified(run.terms);
+    if (paths.length === 0) {
+      return { lastNotice: prior.lastNotice, high30: prior.high30, high7: prior.high7, snooze: null };
+    }
+    let snooze = null;
+    if (snoozeBefore !== null) {
+      const setOn = parseIso(snoozeBefore.setOn);
+      const until = parseIso(snoozeBefore.until);
+      if (setOn !== null && until !== null) {
+        const cap = addDays(setOn, 14);
+        const capped = compareCivil(until, cap) <= 0;
+        const end = capped ? until : cap;
+        if (compareCivil(end, run.day) >= 0) {
+          snooze = { setOn: snoozeBefore.setOn, until: capped ? snoozeBefore.until : formatIso(cap) };
+        }
+      }
+    }
+    const snoozed = snooze !== null;
+    let high30 = prior.high30;
+    let high7 = prior.high7;
+    let escalated = false;
+    const first = realDay(run.terms.dates.first_call_observation);
+    if (first !== null && compareCivil(first.civil, run.day) > 0) {
+      const due7 = !high7 && compareCivil(run.day, addDays(first.civil, -7)) >= 0;
+      const due30 = !high30 && compareCivil(run.day, addDays(first.civil, -30)) >= 0;
+      if (due7 || due30) {
+        const part = due7 ? "t7" : "t30";
+        if (due7) high7 = true;
+        high30 = true;
+        escalated = true;
+        fire(run, "A9", `A9:${part}`, "A9", "high", {
+          rule: "A9",
+          part: "escalation",
+          paths,
+          firstObservation: first.text
+        });
+      }
+    }
+    let lastNotice = prior.lastNotice;
+    const last = lastNotice === null ? null : parseIso(lastNotice);
+    const due = last === null || compareCivil(last, addDays(run.day, -7)) <= 0;
+    if (due) {
+      const key = `A9:weekly:${run.asOf}`;
+      if (escalated) {
+        run.suppressed.push({ rule: "A9", key, reason: "folded" });
+        lastNotice = run.asOf;
+      } else if (snoozed) {
+        run.suppressed.push({ rule: "A9", key, reason: "snoozed" });
+      } else {
+        fire(run, "A9", key, "A9", "notice", { rule: "A9", part: "weekly", paths });
+        lastNotice = run.asOf;
+      }
+    }
+    return { lastNotice, high30, high7, snooze };
+  }
+  function candidateValues(term) {
+    if (term.status !== "conflict") return [];
+    const values = [];
+    for (const candidate of term.candidates) values.push(String(candidate.value));
+    return sortedUnique2(values);
+  }
+  function conflictsIn(run) {
+    const terms = run.terms;
+    const horizon = addDays(run.day, 60);
+    const found = [];
+    const add = (path, fact, term, dated) => {
+      if (term === void 0 || term.status !== "conflict") return;
+      const candidates = candidateValues(term);
+      const near = dated && candidates.some((candidate) => {
+        const civil = parseIso(candidate);
+        return civil !== null && compareCivil(civil, run.day) >= 0 && compareCivil(civil, horizon) <= 0;
+      });
+      found.push({ path, fact, candidates, severity: near ? "high" : "info" });
+    };
+    const plain = (path, term, dated = false) => add(path, path, term, dated);
+    plain("issuer", terms.issuer);
+    if (terms.identifiers !== void 0) {
+      plain("identifiers.cusip", terms.identifiers.cusip);
+      plain("identifiers.isin", terms.identifiers.isin);
+    }
+    plain("dates.trade", terms.dates.trade, true);
+    plain("dates.settlement", terms.dates.settlement, true);
+    plain("dates.maturity", terms.dates.maturity, true);
+    plain("dates.first_call_observation", terms.dates.first_call_observation, true);
+    plain("dates.final_valuation", terms.dates.final_valuation, true);
+    const list = terms.dates.observation_schedule;
+    if (list !== void 0) {
+      list.forEach((item, index) => plain(`dates.observation_schedule[${String(index)}]`, item, true));
+    }
+    terms.underlyings.members.forEach((member, index) => {
+      const token = run.tokens.get(member.ticker);
+      if (token === void 0) return;
+      add(`underlyings.members[${String(index)}].initial`, `underlyings.members.${token}.initial`, member.initial, false);
+    });
+    plain("underlyings.performance_rounding", terms.underlyings.performance_rounding);
+    plain("call.level", terms.call.level);
+    plain("call.non_call_months", terms.call.non_call_months);
+    plain("call.frequency", terms.call.frequency);
+    plain("premium.rate_per_year", terms.premium.rate_per_year);
+    plain("premium.accrual", terms.premium.accrual);
+    plain("barrier.level", terms.barrier.level);
+    plain("barrier.observation", terms.barrier.observation);
+    plain("barrier.below_barrier", terms.barrier.below_barrier);
+    plain("economics.issue_price", terms.economics.issue_price);
+    plain("economics.estimated_value", terms.economics.estimated_value);
+    plain("economics.fees", terms.economics.fees);
+    return found.sort((left, right) => byCodeUnit3(left.fact, right.fact));
+  }
+  function listedSnapshot(terms) {
+    const list = terms.dates.observation_schedule;
+    if (list === void 0) return null;
+    return list.map((item) => {
+      if (item.status === "conflict") return candidateValues(item);
+      if (item.status === "unknown") return [];
+      return [String(item.value)];
+    });
+  }
+  function sameSnapshot(left, right) {
+    if (left === null || right === null) return left === right;
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameList(left[index] ?? [], right[index] ?? [])) return false;
+    }
+    return true;
+  }
+  function ruleA10(run) {
+    const prior = run.prior.a10;
+    const snapshot = listedSnapshot(run.terms);
+    const listChanged = !sameSnapshot(snapshot, prior.schedule);
+    const remembered = /* @__PURE__ */ new Map();
+    for (const entry of prior.conflicts) {
+      if (listChanged && LISTED_PATH.test(entry.path)) continue;
+      remembered.set(entry.path, { candidates: entry.candidates, severity: entry.severity });
+    }
+    const due = [];
+    const conflicts = [];
+    for (const conflict of conflictsIn(run)) {
+      const before = remembered.get(conflict.fact);
+      let severity = conflict.severity;
+      if (before === void 0 || !sameList(before.candidates, conflict.candidates)) {
+        due.push(conflict);
+      } else if (before.severity === "info" && conflict.severity === "high") {
+        due.push(conflict);
+      } else {
+        severity = before.severity;
+      }
+      conflicts.push({ path: conflict.fact, candidates: conflict.candidates, severity });
+    }
+    if (due.length > 0 && prior.fired > Number.MAX_SAFE_INTEGER - due.length) {
+      run.skipped.push({ rule: "A10", reason: "counter-exhausted" });
+      return {
+        fired: prior.fired,
+        conflicts: prior.conflicts.map((entry) => ({ path: entry.path, candidates: [...entry.candidates], severity: entry.severity })),
+        schedule: prior.schedule === null ? null : prior.schedule.map((entry) => [...entry])
+      };
+    }
+    let fired = prior.fired;
+    for (const conflict of due) {
+      fired += 1;
+      fire(run, "A10", `A10:${conflict.fact}:${String(fired)}`, `A10:${conflict.fact}`, conflict.severity, {
+        rule: "A10",
+        path: conflict.path,
+        count: conflict.candidates.length,
+        withinSixtyDays: conflict.severity === "high"
+      });
+    }
+    return { fired, conflicts, schedule: snapshot };
+  }
+  var SEVERITY_ORDER = ["critical", "high", "notice", "info"];
+  function evaluateAlerts(input, prior, calendar) {
+    const reasons = invalidReasons(input, prior, calendar);
+    if (reasons.length > 0) return { kind: "invalid", reasons };
+    const day = parseIso(input.asOf);
+    if (day === null) return { kind: "invalid", reasons: [{ code: "as-of-invalid" }] };
+    const terms = input.terms;
+    const before = prior === null ? emptyState(terms.id, calendar.id, input.asOf) : prior;
+    const members = [...before.members];
+    for (const member of terms.underlyings.members) {
+      if (!members.includes(member.ticker)) members.push(member.ticker);
+    }
+    const tokens = /* @__PURE__ */ new Map();
+    members.forEach((ticker, index) => tokens.set(ticker, `m${String(index + 1)}`));
+    const screened = screenedValues(terms);
+    const positions = /* @__PURE__ */ new Map();
+    terms.underlyings.members.forEach((member, index) => {
+      if (!positions.has(member.ticker)) positions.set(member.ticker, index + 1);
+    });
+    const label = (ticker) => {
+      const position = positions.get(ticker);
+      return memberLabel(ticker, position === void 0 ? null : position, screened);
+    };
+    const run = {
+      terms,
+      view: input.view,
+      closes: input.closes,
+      asOf: input.asOf,
+      day,
+      calendar,
+      prior: before,
+      tradingDay: isTradingDay(input.asOf, calendar) === true,
+      tokens,
+      label,
+      firings: [],
+      suppressed: [],
+      skipped: []
+    };
+    const a8 = ruleA8(run);
+    const a1 = ruleA1(run, a8.anyStale);
+    const a3 = ruleA3(run);
+    const a4 = ruleA4(run);
+    const a9 = ruleA9(run);
+    const a10 = ruleA10(run);
+    const firings = [...run.firings].sort(
+      (left, right) => SEVERITY_ORDER.indexOf(left.severity) - SEVERITY_ORDER.indexOf(right.severity) || byCodeUnit3(left.rule, right.rule) || byCodeUnit3(left.key, right.key)
+    );
+    const suppressed = [...run.suppressed].sort(
+      (left, right) => byCodeUnit3(left.rule, right.rule) || byCodeUnit3(left.key, right.key)
+    );
+    const skipped = [...run.skipped].sort(
+      (left, right) => byCodeUnit3(left.rule, right.rule) || byCodeUnit3(left.reason, right.reason)
+    );
+    return {
+      kind: "alerts",
+      asOf: input.asOf,
+      firings,
+      state: {
+        version: 1,
+        note: terms.id,
+        calendar: calendar.id,
+        asOf: input.asOf,
+        members,
+        a1,
+        a3,
+        a4,
+        a8: a8.state,
+        a9,
+        a10
+      },
+      suppressed,
+      skipped
     };
   }
   return __toCommonJS(index_exports);

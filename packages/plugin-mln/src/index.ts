@@ -1,5 +1,6 @@
 export { PRINCIPAL_CENTS } from "./fraction.ts";
 export { evaluateNote, finalPayout, noteMetrics, payoutSchedule } from "./engine.ts";
+export { alertView } from "./alerts.ts";
 export type {
   Assumption,
   Close,
