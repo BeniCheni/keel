@@ -910,9 +910,15 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     // The footer and the five fields.
     expect(faults(withText("footer", `${FOOTER} `))).toEqual([`footer ${key}`]);
     expect(faults(withFirst((firing) => ({ ...firing, text: { ...firing.text, note: "" } as Firing["text"] })))).toEqual([`fields ${key}`]);
-    // The issuer, in any case.
+    // The issuer, as the terms write it and in another case.
     expect(identifying(g03.terms)).toEqual(["Example Bank SA"]);
-    expect(faults(withText("title", "example bank sa"))).toEqual([`identifier ${key} title`]);
+    expect(faults(withText("title", "Example Bank SA"))).toEqual([`identifier ${key} title`]);
+    expect(faults(withText("happened", "EXAMPLE BANK SA."))).toEqual([`identifier ${key} happened`]);
+    expect(faults(withFirst((firing) => ({ ...firing, thread: "A8:stale:m1 example bank sa" })))).toEqual([
+      `identifier ${key} thread`,
+      `thread ${key} A8:stale:m1 example bank sa`,
+    ]);
+    expect(faults(withText("title", "Example Bank"))).toEqual([]);
     // A ticker, or a slot past the last member, where a token belongs.
     for (const slot of ["ALFA", "A8", "M1", "m0", "m01", "m5", ""]) {
       expect(faults(withFirst((firing) => ({ ...firing, key: `A8:stale:${slot}:2028-01-14` }))), slot).toEqual([`key A8:stale:${slot}:2028-01-14`]);
