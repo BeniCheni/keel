@@ -438,6 +438,15 @@ describe("AC8: alertView copies the engine's results", () => {
     return { terms, closes: g03.closes, asOf: g03.asOf };
   };
   const FINAL_PAYOUT = "g05-final-fixed-par";
+  const LATE_CALL = "g05-final-fixed-par with every member at its initial on 2029-06-01";
+  const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g05 = golden("g05-final-fixed-par");
+    const day = "2029-06-01";
+    return { terms: g05.terms, closes: [...g05.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, "1/1"))], asOf: day };
+  };
+  /** The rows that carry a payout, each with its place in the schedule. */
+  const paying = (rows: ReadonlyArray<{ kind: string; scheduleIndex: number | null; date: string; outcome: string; payoutCents: number | null }>): string[] =>
+    rows.filter((row) => row.payoutCents !== null).map((row) => `${row.kind} ${String(row.scheduleIndex)} ${row.date} ${row.outcome} ${String(row.payoutCents)}`);
   const CASES: Array<[name: string, input: () => { terms: Terms; closes: Close[]; asOf: string }]> = [
     ["g03-live", () => golden("g03-live")],
     ["g01-called-first", () => golden("g01-called-first")],
@@ -451,6 +460,9 @@ describe("AC8: alertView copies the engine's results", () => {
     // And one whose final row carries a payout, so payoutCents is compared on a row that is not
     // called: no case above has such a row (#84, F13).
     [FINAL_PAYOUT, () => golden(FINAL_PAYOUT)],
+    // And one whose call is paid late in the schedule, so payoutCents is compared on a called row
+    // that is not among the first: the called rows above are the first and the second (#86, F5).
+    [LATE_CALL, lateCall],
   ];
 
   for (const [name, input] of CASES) {
@@ -489,6 +501,12 @@ describe("AC8: alertView copies the engine's results", () => {
         expect(asOf).toBe("2031-02-27");
         expect(evaluation.kind === "evaluated" ? paid(evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier 100000"]);
         expect(view.evaluation.kind === "evaluated" ? paid(view.evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier 100000"]);
+      }
+      if (name === LATE_CALL) {
+        // The row this case was added for is there, in the engine's result and in the view: the
+        // twelfth observation, called, with its payout. No row before it carries one.
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["call 11 2029-06-01 called 127625"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["call 11 2029-06-01 called 127625"]);
       }
 
       if (metrics.kind === "metrics") {
@@ -590,7 +608,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics"]);
   });
 
   test("the metrics' date and unverified paths are the engine's, not the adapter's", () => {
