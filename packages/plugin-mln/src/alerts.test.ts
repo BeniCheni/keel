@@ -1202,7 +1202,7 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     expect(identifying(marked(conflicted, []).terms)).toEqual([`${MARKER}1`, `${MARKER}2`, `${MARKER}3`, `${MARKER}1`]);
   });
 
-  test("a member ticker that equals the issuer is screened in both runs: the adapter's result holds, each rule still fails, and a build that prints the value or the ticker is a fault", () => {
+  test("a member ticker that equals the issuer or an identifier is screened in both runs: the adapter's result holds, each rule still fails, and a build that prints the value or the ticker is a fault", () => {
     const g03 = golden("g03-live");
     const day = g03.asOf;
     const g03With = (issuer: string, ticker = "ALFA"): Terms =>
@@ -1290,6 +1290,37 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     expect(marked(twice, []).terms.underlyings.members.map((member) => member.ticker)).toEqual([ticker, spelled(`${MARKER}1`, 2), "CHRL", "DLTA"]);
     expect(new Set([`${MARKER}1`, ticker, spelled(`${MARKER}1`, 2)].map((name) => name.toLowerCase())).size).toBe(1);
     expect(new Set([`${MARKER}1`, ticker, spelled(`${MARKER}1`, 2)]).size).toBe(3);
+
+    // The same for a ticker that equals an identifier. The value is built here, nine characters
+    // with a check digit the loader warns about and takes: so it is no CUSIP, and the rules screen
+    // the ticker only because it equals the identifier.
+    const body = ["KEEL", "X".repeat(4)].join("");
+    const identifiedBy = (value: string, identifier: boolean): { terms: Terms; warnings: string[] } => {
+      const block = ["identifiers:", "  cusip:", `    value: "${value}"`, "    status: primary", '    source: "supplement"', "issuer:"].join("\n");
+      const yaml = readGolden("g03-live").yaml.replace('ticker: "ALFA"', `ticker: "${value}"`);
+      const loaded = loadTerms(identifier ? yaml.replace(/^issuer:/m, block) : yaml, "terms.yaml");
+      if (!loaded.ok) throw new Error("the terms with that ticker did not load");
+      return { terms: loaded.terms, warnings: loaded.warnings.map((warning) => warning.code) };
+    };
+    const loose = [..."0123456789"].map((digit) => `${body}${digit}`).find((value) => identifiedBy(value, true).warnings.includes("cusip-check-digit")) ?? "";
+    expect(loose).toMatch(/^[0-9A-Z]{9}$/);
+    const alone = identifiedBy(loose, false).terms;
+    const equal = identifiedBy(loose, true).terms;
+    expect(identifying(equal)).toEqual(["Example Bank SA", loose]);
+    expect(equal.underlyings.members.map((member) => member.ticker)).toEqual([loose, "BRVO", "CHRL", "DLTA"]);
+    // With no identifier the ticker is printed; with it, the member is "underlying 1" and nothing is a fault.
+    expect(alerts(adapterRun(alone, [], day)).firings.map((firing) => firing.text.title)).toEqual([loose, "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`));
+    const held = alerts(adapterRun(equal, [], day));
+    expect(held.firings.map((firing) => firing.text.title)).toEqual(screened);
+    expect(honestyFaults(equal, [], day, held)).toEqual([]);
+    // A build that prints that ticker where its label belongs, and one that copies the identifier into detail.
+    const shown = alerts(unscreened(equal, [], day));
+    expect(shown.firings.map((firing) => firing.text.title)).toEqual([loose, "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`));
+    expect(honestyFaults(equal, [], day, shown, unscreened)).toEqual(honestyFaults(terms, [], day, printing, unscreened));
+    const copying = substituting("detail", (given) => valueOf(given.identifiers?.cusip));
+    expect(honestyFaults(equal, [], day, alerts(copying(equal, [], day)), copying)).toEqual(STALE.map((stale) => `identifier ${stale} detail`));
+    // The ticker is renamed with the identifier's marker, the second.
+    expect(marked(equal, []).terms.underlyings.members.map((member) => member.ticker)).toEqual([spelled(`${MARKER}2`, 1), "BRVO", "CHRL", "DLTA"]);
   });
 
   test("a marker is never a value or a ticker of the terms: an issuer that is the first marker, in any case, and a ticker that is", () => {
