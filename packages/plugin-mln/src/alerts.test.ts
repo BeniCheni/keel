@@ -444,6 +444,7 @@ describe("AC8: alertView copies the engine's results", () => {
   const ABOVE_CALL = "g04-final-above-call";
   const BELOW_BOUNDARY = "g06-final-below-boundary";
   const WORST_AT_BOUNDARY = "g06-final-below-boundary on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
+  const WORST_AT_BARRIER = "g05-final-fixed-par on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
@@ -493,6 +494,10 @@ describe("AC8: alertView copies the engine's results", () => {
     // barrier has none. And they are dated a day before asOf, so the date compared at 59.99% is
     // not asOf (#87, the metrics copy).
     [WORST_AT_BOUNDARY, () => documented({ ...golden(BELOW_BOUNDARY), asOf: "2031-02-27" }, "2031-02-26")],
+    // And the other side of that boundary: metrics whose worst is exactly at the barrier, 60.00%,
+    // dated a day before asOf and resting on a barrier level that is not primary. No metrics above
+    // have a worst equal to their barrier (#87, the metrics copy).
+    [WORST_AT_BARRIER, () => documented(golden(FINAL_PAYOUT), "2031-02-26")],
   ];
 
   for (const [name, input] of CASES) {
@@ -588,6 +593,24 @@ describe("AC8: alertView copies the engine's results", () => {
         expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
           date: "2031-02-26",
           worst: { ticker: "CHRL", ratio: "5999/10000" },
+          barrier: "3/5",
+          unverified: ["barrier.level"],
+        });
+      }
+      if (name === WORST_AT_BARRIER) {
+        // The metrics this case was added for are there, in the engine's result and in the view:
+        // dated the final valuation date, a day before asOf, with the worst member at 3/5 and
+        // barrier.level unverified. The view's barrier beside it is 3/5 too, so that worst is
+        // exactly at the barrier.
+        expect(asOf).toBe("2031-02-27");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "BRVO", ratio: "3/5" },
+          unverified: ["barrier.level"],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "BRVO", ratio: "3/5" },
           barrier: "3/5",
           unverified: ["barrier.level"],
         });
@@ -692,7 +715,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics"]);
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
