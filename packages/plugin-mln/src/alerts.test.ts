@@ -439,6 +439,7 @@ describe("AC8: alertView copies the engine's results", () => {
   };
   const FINAL_PAYOUT = "g05-final-fixed-par";
   const LATE_CALL = "g05-final-fixed-par with every member at its initial on 2029-06-01";
+  const DEEP_FINAL = "g07-final-deep";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
@@ -463,6 +464,9 @@ describe("AC8: alertView copies the engine's results", () => {
     // And one whose call is paid late in the schedule, so payoutCents is compared on a called row
     // that is not among the first: the called rows above are the first and the second (#86, F5).
     [LATE_CALL, lateCall],
+    // And one whose final row pays less than par, so a copied payout is told from par written
+    // in its place: the final row above pays par (#86, F6).
+    [DEEP_FINAL, () => golden(DEEP_FINAL)],
   ];
 
   for (const [name, input] of CASES) {
@@ -507,6 +511,13 @@ describe("AC8: alertView copies the engine's results", () => {
         // twelfth observation, called, with its payout. No row before it carries one.
         expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["call 11 2029-06-01 called 127625"]);
         expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["call 11 2029-06-01 called 127625"]);
+      }
+      if (name === DEEP_FINAL) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row below the barrier, with a payout that is not par.
+        expect(asOf).toBe("2031-03-03");
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-below-barrier 31420"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-below-barrier 31420"]);
       }
 
       if (metrics.kind === "metrics") {
@@ -608,7 +619,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics"]);
   });
 
   test("the metrics' date and unverified paths are the engine's, not the adapter's", () => {
