@@ -441,6 +441,7 @@ describe("AC8: alertView copies the engine's results", () => {
   const FINAL_PAYOUT = "g05-final-fixed-par";
   const LATE_CALL = "g05-final-fixed-par with every member at its initial on 2029-06-01";
   const DEEP_FINAL = "g07-final-deep";
+  const ABOVE_CALL = "g04-final-above-call";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
@@ -468,6 +469,9 @@ describe("AC8: alertView copies the engine's results", () => {
     // And one whose final row pays less than par, so a copied payout is told from par written
     // in its place: the final row above pays par (#86, F6).
     [DEEP_FINAL, () => golden(DEEP_FINAL)],
+    // And one whose final row is at the call level, so payoutCents is compared on a row of each
+    // outcome that carries a payout: no final row above has this one (#86, F8).
+    [ABOVE_CALL, () => golden(ABOVE_CALL)],
   ];
 
   for (const [name, input] of CASES) {
@@ -519,6 +523,19 @@ describe("AC8: alertView copies the engine's results", () => {
         expect(asOf).toBe("2031-03-03");
         expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-below-barrier 31420"]);
         expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-below-barrier 31420"]);
+      }
+      if (name === ABOVE_CALL) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row whose worst member is exactly at the call level, which pays the principal
+        // and the premium.
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        const worstAtFinal = (rows: ReadonlyArray<{ kind: string; worst: { ratio: string } | null }>): Array<string | null> =>
+          rows.filter((row) => row.kind === "final").map((row) => row.worst?.ratio ?? null);
+        expect(asOf).toBe("2031-03-03");
+        expect(evaluation.kind === "evaluated" ? worstAtFinal(evaluation.rows) : null).toEqual([formatRatio(levelRatio(called.value))]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
       }
 
       if (metrics.kind === "metrics") {
@@ -620,7 +637,25 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics"]);
+  });
+
+  test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
+    const paid = (rows: ReadonlyArray<{ outcome: string; payoutCents: number | null }>): string[] => rows.map((row) => `${row.outcome} ${row.payoutCents === null ? "no payout" : "payout"}`);
+    const engine: string[] = [];
+    const views: string[] = [];
+    for (const [, input] of CASES) {
+      const { terms, closes, asOf } = input();
+      const evaluation = evaluateNote(terms, cal, closes, asOf);
+      const view = alertView(terms, closes, asOf, cal).evaluation;
+      if (evaluation.kind === "evaluated") engine.push(...paid(evaluation.rows));
+      if (view.kind === "evaluated") views.push(...paid(view.rows));
+    }
+    // A call that is not made and a row with no outcome pay nothing; each other outcome pays, on every row that has it.
+    const OUTCOMES = ["called payout", "final-above-call payout", "final-at-or-above-barrier payout", "final-below-barrier payout", "not-called no payout", "unknown no payout"];
+    expect([...new Set(engine)].sort()).toEqual(OUTCOMES);
+    expect([...new Set(views)].sort()).toEqual(OUTCOMES);
+    expect(views).toEqual(engine);
   });
 
   test("the metrics' date and unverified paths are the engine's, not the adapter's", () => {
