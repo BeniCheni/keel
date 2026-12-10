@@ -259,6 +259,11 @@ function loadedGolden(id: string, edit: (yaml: string) => string): Terms {
  * that `marked` renames. Text the values did not put there is the same in both runs, the label of a
  * member whose ticker equals a value included: `marked` renames that ticker with its value, so both
  * runs screen it.
+ *
+ * The firings of the two runs pair by key, one to one. A key that either run holds twice, or that
+ * one run holds more often than the other, is a fault of its own, named for the run that holds the
+ * extra firing. Its firings have no one firing to be compared with, so their fields are not judged
+ * as substitutions.
  */
 function honestyFaults(terms: Terms, closes: Close[], asOf: string, result: Alerts, evaluate: FirstRun = adapterRun): string[] {
   const faults: string[] = [];
@@ -267,15 +272,30 @@ function honestyFaults(terms: Terms, closes: Close[], asOf: string, result: Aler
   const renamed = marked(terms, closes);
   const twin = evaluate(renamed.terms, renamed.closes, asOf);
   if (twin.kind !== "alerts") throw new Error("the marker run is invalid");
-  const twins = new Map(twin.firings.map((firing) => [firing.key, new Map(fieldsOf(firing))]));
+  const times = (firings: readonly Firing[]): Map<string, number> => {
+    const counted = new Map<string, number>();
+    for (const firing of firings) counted.set(firing.key, (counted.get(firing.key) ?? 0) + 1);
+    return counted;
+  };
+  const here = times(result.firings);
+  const there = times(twin.firings);
+  for (const key of new Set([...here.keys(), ...there.keys()])) {
+    const [mine, its] = [here.get(key) ?? 0, there.get(key) ?? 0];
+    if (mine > 1) faults.push(`duplicate ${key}`);
+    if (its > 1) faults.push(`duplicate ${key} in the marker run`);
+    if (mine > its) faults.push(`unmatched ${key}`);
+    if (its > mine) faults.push(`unmatched ${key} in the marker run`);
+  }
+  const pairs = new Map(twin.firings.filter((firing) => here.get(firing.key) === 1 && there.get(firing.key) === 1).map((firing) => [firing.key, new Map(fieldsOf(firing))]));
   for (const firing of result.firings) {
+    const paired = pairs.get(firing.key);
     if (Object.keys(firing.text).sort().join() !== TEXT_FIELDS.join()) faults.push(`fields ${firing.key}`);
     if (firing.text.footer !== FOOTER) faults.push(`footer ${firing.key}`);
     for (const [name, value] of fieldsOf(firing)) {
       if (COPY_WORD.test(value)) faults.push(`copy-word ${firing.key} ${name}`);
       if (name !== "detail" && value.includes("$")) faults.push(`dollar ${firing.key} ${name}`);
       if (NINE_DIGITS.test(value)) faults.push(`nine-digits ${firing.key} ${name}`);
-      if (named.some((held) => value.toLowerCase().includes(held)) && value !== twins.get(firing.key)?.get(name)) faults.push(`identifier ${firing.key} ${name}`);
+      if (paired !== undefined && named.some((held) => value.toLowerCase().includes(held)) && value !== paired.get(name)) faults.push(`identifier ${firing.key} ${name}`);
     }
     if (!keyParses(firing, count)) faults.push(`key ${firing.key}`);
     if (!threadParses(firing, count)) faults.push(`thread ${firing.key} ${firing.thread}`);
@@ -1043,7 +1063,12 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     expect(faults(withText("title", "Example Bank"))).toEqual([]);
     // A ticker, or a slot past the last member, where a token belongs.
     for (const slot of ["ALFA", "A8", "M1", "m0", "m01", "m5", ""]) {
-      expect(faults(withFirst((firing) => ({ ...firing, key: `A8:stale:${slot}:2028-01-14` }))), slot).toEqual([`key A8:stale:${slot}:2028-01-14`]);
+      // A key the marker run does not hold is unmatched there, and so is the key it replaced.
+      expect(faults(withFirst((firing) => ({ ...firing, key: `A8:stale:${slot}:2028-01-14` }))), slot).toEqual([
+        `unmatched A8:stale:${slot}:2028-01-14`,
+        `unmatched ${key} in the marker run`,
+        `key A8:stale:${slot}:2028-01-14`,
+      ]);
       expect(faults(withFirst((firing) => ({ ...firing, thread: `A8:stale:${slot}` }))), slot).toEqual([`thread ${key} A8:stale:${slot}`]);
       expect(faults(withState((state) => state.a8.stale.push(slot))), slot).toEqual([`a8.stale ${slot}`]);
       expect(faults(withState((state) => state.a8.missing.push(`2028-01-14:${slot}`))), slot).toEqual([`a8.missing 2028-01-14:${slot}`]);
@@ -1053,7 +1078,11 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
       ).toEqual([`a10.conflicts underlyings.members.${slot}.initial`]);
     }
     // A date that is no date.
-    expect(faults(withFirst((firing) => ({ ...firing, key: "A8:stale:m1:2028-02-30" })))).toEqual(["key A8:stale:m1:2028-02-30"]);
+    expect(faults(withFirst((firing) => ({ ...firing, key: "A8:stale:m1:2028-02-30" })))).toEqual([
+      "unmatched A8:stale:m1:2028-02-30",
+      `unmatched ${key} in the marker run`,
+      "key A8:stale:m1:2028-02-30",
+    ]);
     expect(faults(withState((state) => state.a8.missing.push("2028-02-30:m1")))).toEqual(["a8.missing 2028-02-30:m1"]);
   });
 
@@ -1281,6 +1310,67 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     if (third === undefined) throw new Error("no third member");
     third.ticker = `${MARKER}3`.toUpperCase();
     expect(identifying(marked(crowded, []).terms)).toEqual([`${MARKER}5`, `${MARKER}6`, `${MARKER}7`, `${MARKER}5`]);
+  });
+
+  test("the firings of the two runs pair by key, one to one: a firing either run lacks or repeats is a fault of its own, and its fixed footer is no substitution", () => {
+    const g03 = golden("g03-live");
+    const day = g03.asOf;
+    // The issuer is a word of every footer, so a firing judged against no firing would be a fault in its footer.
+    const terms = loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', 'value: "Information"'));
+    const alerts = (result: AlertResult): Alerts => {
+      if (result.kind !== "alerts") throw new Error("invalid");
+      return result;
+    };
+    const clean = alerts(adapterRun(terms, [], day));
+    const keys = clean.firings.map((firing) => firing.key);
+    expect(keys).toEqual(["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"]);
+    expect(clean.firings.map((firing) => fieldsOf(firing).filter(([, text]) => text.includes("Information")).map(([name]) => name))).toEqual([["footer"], ["footer"], ["footer"], ["footer"]]);
+    const first = keys[0] ?? "";
+
+    /** The adapter's run with its firings changed in one run only: the first run, on the terms as they are, or the marker run. */
+    type Side = "first" | "marker" | "both";
+    const changing =
+      (side: Side, change: (firings: Firing[]) => Firing[]): FirstRun =>
+      (given, closes, asOf) => {
+        const result = alerts(adapterRun(given, closes, asOf));
+        const run = identifying(given).includes("Information") ? "first" : "marker";
+        return side === "both" || side === run ? { ...result, firings: change(result.firings) } : result;
+      };
+    const faults = (build: FirstRun): string[] => {
+      const result = alerts(build(terms, [], day));
+      // Whatever the build did to the firings, each footer is the fixed one.
+      expect(result.firings.every((firing) => firing.text.footer === FOOTER)).toBe(true);
+      return honestyFaults(terms, [], day, result, build);
+    };
+    const dropped = (firings: Firing[]): Firing[] => firings.slice(1);
+    const repeated = (firings: Firing[]): Firing[] => [...firings.slice(0, 1), ...firings];
+
+    // The control: the same firings in another order pair as they did.
+    expect(faults(changing("both", (firings) => firings))).toEqual([]);
+    expect(faults(changing("first", (firings) => [...firings].reverse()))).toEqual([]);
+    expect(faults(changing("marker", (firings) => [...firings].reverse()))).toEqual([]);
+    // A firing one run lacks: named for the run that holds it, and no footer is a substitution.
+    expect(alerts(changing("first", dropped)(terms, [], day)).firings.map((firing) => firing.key)).toEqual(keys.slice(1));
+    expect(faults(changing("first", dropped))).toEqual([`unmatched ${first} in the marker run`]);
+    expect(faults(changing("marker", dropped))).toEqual([`unmatched ${first}`]);
+    // A firing a run repeats.
+    expect(faults(changing("first", repeated))).toEqual([`duplicate ${first}`, `unmatched ${first}`]);
+    expect(faults(changing("marker", repeated))).toEqual([`duplicate ${first} in the marker run`, `unmatched ${first} in the marker run`]);
+    expect(faults(changing("both", repeated))).toEqual([`duplicate ${first}`, `duplicate ${first} in the marker run`]);
+    // A repeated key has no one firing to be compared with: a copy that differs is a duplicate, and is judged no further.
+    const differing = (firings: Firing[]): Firing[] => [...firings.slice(0, 1).map((firing) => ({ ...firing, text: { ...firing.text, title: "Information" } })), ...firings];
+    expect(faults(changing("first", differing))).toEqual([`duplicate ${first}`, `unmatched ${first}`]);
+    expect(faults(changing("both", differing))).toEqual([`duplicate ${first}`, `duplicate ${first} in the marker run`]);
+    // The pairs that match one to one are still judged: a build that also copies the issuer into every title.
+    for (const side of ["first", "marker"] as const) {
+      const build: FirstRun = (given, closes, asOf) => changing(side, dropped)(given, closes, asOf);
+      const leaking: FirstRun = (given, closes, asOf) => {
+        const result = alerts(build(given, closes, asOf));
+        return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, title: `${firing.text.title} ${valueOf(given.issuer)}` } })) };
+      };
+      const unmatched = side === "first" ? `unmatched ${first} in the marker run` : `unmatched ${first}`;
+      expect(faults(leaking), side).toEqual([unmatched, ...keys.slice(1).map((key) => `identifier ${key} title`)]);
+    }
   });
 
   test("the run checks can fail: a state that fires again, and a state another order of closes would not give", () => {
