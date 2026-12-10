@@ -443,6 +443,7 @@ describe("AC8: alertView copies the engine's results", () => {
   const DEEP_FINAL = "g07-final-deep";
   const ABOVE_CALL = "g04-final-above-call";
   const BELOW_BOUNDARY = "g06-final-below-boundary";
+  const WORST_AT_BOUNDARY = "g06-final-below-boundary on 2031-02-26, its final valuation date";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
@@ -477,6 +478,9 @@ describe("AC8: alertView copies the engine's results", () => {
     // so the row's outcome, worst and payoutCents are compared at that boundary: the one final row
     // below the barrier above is far below it (#87, F10).
     [BELOW_BOUNDARY, () => golden(BELOW_BOUNDARY)],
+    // And the same golden on its final valuation date, so the metrics' worst is compared one step
+    // below the barrier too: no metrics above have a worst at 59.99% (#87, the metrics copy).
+    [WORST_AT_BOUNDARY, () => ({ ...golden(BELOW_BOUNDARY), asOf: "2031-02-26" })],
   ];
 
   for (const [name, input] of CASES) {
@@ -557,6 +561,17 @@ describe("AC8: alertView copies the engine's results", () => {
         expect(formatRatio(levelRatio(barrier.value))).toBe("3/5");
         expect(evaluation.kind === "evaluated" ? finals(evaluation.rows) : null).toEqual(["2031-02-26 final-below-barrier CHRL 5999/10000 59990"]);
         expect(view.evaluation.kind === "evaluated" ? finals(view.evaluation.rows) : null).toEqual(["2031-02-26 final-below-barrier CHRL 5999/10000 59990"]);
+      }
+      if (name === WORST_AT_BOUNDARY) {
+        // The metrics this case was added for are there, in the engine's result and in the view:
+        // dated the final valuation date, with the worst member at 5999/10000. The view's barrier
+        // beside it is 3/5, so that worst is one step below the barrier.
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst } : null).toEqual({ date: "2031-02-26", worst: { ticker: "CHRL", ratio: "5999/10000" } });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "CHRL", ratio: "5999/10000" },
+          barrier: "3/5",
+        });
       }
 
       if (metrics.kind === "metrics") {
@@ -658,7 +673,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics"]);
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
