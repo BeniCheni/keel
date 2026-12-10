@@ -442,6 +442,7 @@ describe("AC8: alertView copies the engine's results", () => {
   const LATE_CALL = "g05-final-fixed-par with every member at its initial on 2029-06-01";
   const DEEP_FINAL = "g07-final-deep";
   const ABOVE_CALL = "g04-final-above-call";
+  const BELOW_BOUNDARY = "g06-final-below-boundary";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
@@ -472,6 +473,10 @@ describe("AC8: alertView copies the engine's results", () => {
     // And one whose final row is at the call level, so payoutCents is compared on a row of each
     // outcome that carries a payout: no final row above has this one (#86, F8).
     [ABOVE_CALL, () => golden(ABOVE_CALL)],
+    // And one whose final row is one step below the barrier, at 59.99% under a barrier of 60.00%,
+    // so the row's outcome, worst and payoutCents are compared at that boundary: the one final row
+    // below the barrier above is far below it (#87, F10).
+    [BELOW_BOUNDARY, () => golden(BELOW_BOUNDARY)],
   ];
 
   for (const [name, input] of CASES) {
@@ -536,6 +541,22 @@ describe("AC8: alertView copies the engine's results", () => {
         expect(evaluation.kind === "evaluated" ? worstAtFinal(evaluation.rows) : null).toEqual([formatRatio(levelRatio(called.value))]);
         expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
         expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+      }
+      if (name === BELOW_BOUNDARY) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row whose worst member is at 5999/10000 under a barrier of 3/5, which is below the
+        // barrier and pays one-for-one, 59990 cents. Its outcome, its worst member and ratio and
+        // its payout are each written here, so the rows compared above held this one.
+        const barrier = terms.barrier.level;
+        if (barrier.status === "unknown" || barrier.status === "conflict") throw new Error("no barrier level");
+        const finals = (rows: ReadonlyArray<{ kind: string; date: string; outcome: string; worst: { ticker: string; ratio: string } | null; payoutCents: number | null }>): string[] =>
+          rows
+            .filter((row) => row.kind === "final")
+            .map((row) => `${row.date} ${row.outcome} ${row.worst === null ? "no worst" : `${row.worst.ticker} ${row.worst.ratio}`} ${String(row.payoutCents)}`);
+        expect(asOf).toBe("2031-03-03");
+        expect(formatRatio(levelRatio(barrier.value))).toBe("3/5");
+        expect(evaluation.kind === "evaluated" ? finals(evaluation.rows) : null).toEqual(["2031-02-26 final-below-barrier CHRL 5999/10000 59990"]);
+        expect(view.evaluation.kind === "evaluated" ? finals(view.evaluation.rows) : null).toEqual(["2031-02-26 final-below-barrier CHRL 5999/10000 59990"]);
       }
 
       if (metrics.kind === "metrics") {
@@ -637,7 +658,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics"]);
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
