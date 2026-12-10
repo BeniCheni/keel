@@ -11,6 +11,8 @@
 
 *By #88's records cold read, F2, the PM corrected one count in the Verification table. The seat's chat reply said 4 checker edits were killed; its comment says 3, and that dropping the outcome test's `views` equals `engine` line survives as a repeat of the row-by-row test.*
 
+*By #88's records re-read 1, F5, the PM corrected two more lines of the seat's text. "What ships" said nothing tests the 59.99% boundary; the engine's payoff tests do, and F10's gap is only AC8's copy of that row. The diagram called the late call a paid final row; AC8 asserts it as a called row.*
+
 *The seat's reply ended with notes on its own conduct and its folders. Those are summarized in `pr-86-pass-1.5.md`, "After Pass 2.5", and left out here.*
 
 **Seat.** A fresh Claude Code session, `claude-opus-5-5` at `xhigh` per `get_session self`. The head `3c2ca29db35d12e2a624ab22b9fb8518aa7e61ba`, tree `00c5e8c5bd1fb29c3bf74105fa680d676a5d0259` and base `c7780ef2494cf3caba7aead2dcf5ec7641f63c16` matched `git ls-remote` at 11:00, at 11:17 and again before posting.
@@ -25,7 +27,7 @@ Beni rules on F10 at Pass 3 and merges.
 **What ships.** Test changes only, in one file: `packages/plugin-mln/src/alerts.test.ts`, +687/−16.
 - **F12:** the golden issuer check now compares fixed copy against a marker run, as spec line 231 asks.
 - **F13:** the AC8 test (the engine's result rows against the adapter's copy) now covers rows that pay out. It checks them for `called`, `final-above-call`, `final-at-or-above-barrier` and `final-below-barrier`.
-- No product code changes. Nothing tests the 59.99% boundary yet.
+- No product code changes. Nothing in AC8 tests the adapter's copy of the 59.99% row yet. The engine's payoff tests do cover that boundary (`packages/plugin-mln/src/payoff.final.test.ts:11`).
 
 **The change, drawn.**
 ```
@@ -34,7 +36,7 @@ golden terms ─► adapterRun ────────────────�
              └─► adapterRun ─────────────────────► firings ┘   flag duplicates and unmatched ones, flag an
                                                                identifier only where it differs from the marker run
 AC8 CASES (11): engine rows ══ alertView rows, field by field
-  paid final rows now from g05, g07, g04 and a late call
+  paid rows now from g05, g07 and g04 (final) and a late call (called)
   missing: g06-final-below-boundary at 59.99%  ◄── F10
 ```
 
