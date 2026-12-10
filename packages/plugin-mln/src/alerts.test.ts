@@ -6,7 +6,7 @@ import { evaluateNote, noteMetrics } from "./engine.ts";
 import { formatRatio, levelRatio } from "./fraction.ts";
 import { calendar, goldenIds, readGolden } from "./test-support/access.test.ts";
 import { closeFor, MEMBER_ORDER } from "./test-support/closes.ts";
-import { clone, sourced, unknownTerm } from "./test-support/edit.ts";
+import { clone, conflictTerm, primary, sourced, unknownTerm } from "./test-support/edit.ts";
 import type { Close } from "./types.ts";
 
 // The spec's rows on golden terms: the adapter against the engine it copies (AC8), and the alert
@@ -148,25 +148,155 @@ function identifying(terms: Terms): string[] {
   return values.filter((value) => value !== "");
 }
 
+/** A first run of the alert rules on the adapter's view of the terms it is given. */
+type FirstRun = (terms: Terms, closes: Close[], asOf: string) => AlertResult;
+
+const adapterRun: FirstRun = (terms, closes, asOf) => evaluateAlerts({ terms, view: alertView(terms, closes, asOf, cal), closes, asOf }, null, cal);
+
+// The stem of every marker, built here: it occurs in no fixed copy.
+const MARKER = ["Zq", "x".repeat(3), "Jv"].join("");
+
+/** A marker in another spelling: its letter `i` changes case when bit `i` of `spelling` is set. */
+function spelled(marker: string, spelling: number): string {
+  let letter = 0;
+  const other = (char: string): string => (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase());
+  return [...marker].map((char) => (other(char) !== char && ((spelling >> letter++) & 1) === 1 ? other(char) : char)).join("");
+}
+
 /**
- * Each way a result breaks a rule that holds for every firing and state, named by rule, key and
- * field; empty when it breaks none. The rules: none of the four copy words, the fixed footer and the
- * five text fields, no `$` outside detail, no run of nine digits, no issuer or identifier value of
- * the terms in any text, and every key, thread and state entry parsing by its grammar.
+ * The same terms and closes under one renaming. Each issuer and identifier value, a conflict's
+ * candidates included, is replaced by a marker: one marker for each distinct value, so a conflict
+ * keeps as many values as it had. Every status and source stays.
+ *
+ * A marker is the stem and a number: the first number whose marker is, in any case, no issuer or
+ * identifier value of the terms, no member ticker, no ticker of the closes and no marker already
+ * chosen. So no input can hold its own marker. As a value it would stand for itself, and the marker
+ * run would repeat its substitution; as a ticker, the marker run alone would screen it; as the
+ * ticker of a close no member has, a renamed member would take that close in the marker run alone.
+ *
+ * A member ticker that equals one of those values in some case is renamed with it, in the terms and
+ * in the closes: to another spelling of that value's marker, one for each such ticker. The rules
+ * screen a ticker that equals a value in any case, so the marker run screens that ticker as the
+ * first run does. Every other ticker stays.
  */
-function honestyFaults(terms: Terms, result: Alerts): string[] {
+function marked(terms: Terms, closes: readonly Close[]): { terms: Terms; closes: Close[] } {
+  const copy = clone(terms);
+  const taken = new Set([...identifying(terms), ...terms.underlyings.members.map((member) => member.ticker), ...closes.map((close) => close.ticker)].map((name) => name.toLowerCase()));
+  const markers = new Map<string, string>();
+  const markerOf = (value: string): string => {
+    let made = markers.get(value);
+    for (let number = 1; made === undefined; number += 1) {
+      const next = `${MARKER}${String(number)}`;
+      if (taken.has(next.toLowerCase())) continue;
+      taken.add(next.toLowerCase());
+      made = next;
+    }
+    markers.set(value, made);
+    return made;
+  };
+  const mark = (term: Term<string> | undefined): void => {
+    if (term === undefined || term.status === "unknown") return;
+    if (term.status === "conflict") for (const candidate of term.candidates) candidate.value = markerOf(candidate.value);
+    else term.value = markerOf(term.value);
+  };
+  mark(copy.issuer);
+  mark(copy.identifiers?.cusip);
+  mark(copy.identifiers?.isin);
+  const tickers = new Map<string, string>();
+  const spellings = new Map<string, number>();
+  for (const member of copy.underlyings.members) {
+    const marker = [...markers].find(([value]) => value.toLowerCase() === member.ticker.toLowerCase())?.[1];
+    if (marker === undefined) continue;
+    if (!tickers.has(member.ticker)) {
+      const spelling = (spellings.get(marker) ?? 0) + 1;
+      spellings.set(marker, spelling);
+      tickers.set(member.ticker, spelled(marker, spelling));
+    }
+    member.ticker = tickers.get(member.ticker) ?? member.ticker;
+  }
+  return { terms: copy, closes: closes.map((close) => ({ ...close, ticker: tickers.get(close.ticker) ?? close.ticker })) };
+}
+
+/** A firing's five text fields and its thread, by name. */
+function fieldsOf(firing: Firing): Array<[string, string]> {
+  return [...Object.entries(firing.text), ["thread", firing.thread]];
+}
+
+/** A term's one value. */
+function valueOf(term: Term<string> | undefined): string {
+  if (term === undefined || term.status === "unknown" || term.status === "conflict") throw new Error("term has no value");
+  return term.value;
+}
+
+/** The adapter's run with one value of the terms it is given added to a field of every firing, as a build that substitutes would. */
+function substituting(field: keyof Firing["text"], value: (given: Terms) => string): FirstRun {
+  return (given, closes, asOf) => {
+    const result = adapterRun(given, closes, asOf);
+    if (result.kind !== "alerts") return result;
+    return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, [field]: `${firing.text[field]} ${value(given)}` } })) };
+  };
+}
+
+/** A golden's terms as the loader gives them once `edit` has changed their YAML: every value in them is one the loader accepts. */
+function loadedGolden(id: string, edit: (yaml: string) => string): Terms {
+  const yaml = readGolden(id).yaml;
+  const edited = edit(yaml);
+  if (edited === yaml) throw new Error(`${id}: the edit changed nothing`);
+  const loaded = loadTerms(edited, "terms.yaml");
+  if (!loaded.ok) throw new Error(`${id}: the edited terms did not load`);
+  return loaded.terms;
+}
+
+/**
+ * Each way a first run's result breaks a rule that holds for every firing and state, named by rule,
+ * key and field; empty when it breaks none. The rules: none of the four copy words, the fixed footer
+ * and the five text fields, no `$` outside detail, no run of nine digits, no issuer or identifier
+ * value of the terms substituted into any text, and every key, thread and state entry parsing by
+ * its grammar.
+ *
+ * Fixed copy that happens to equal an issuer or identifier value is not a substitution (S05, Text).
+ * So a field that holds such a value, in any case, is a fault only when it differs from the same
+ * field of the same firing in the marker run: `evaluate` on the same day, given the terms and closes
+ * that `marked` renames. Text the values did not put there is the same in both runs, the label of a
+ * member whose ticker equals a value included: `marked` renames that ticker with its value, so both
+ * runs screen it.
+ *
+ * The firings of the two runs pair by key, one to one. A key that either run holds twice, or that
+ * one run holds more often than the other, is a fault of its own, named for the run that holds the
+ * extra firing. Its firings have no one firing to be compared with, so their fields are not judged
+ * as substitutions.
+ */
+function honestyFaults(terms: Terms, closes: Close[], asOf: string, result: Alerts, evaluate: FirstRun = adapterRun): string[] {
   const faults: string[] = [];
   const count = result.state.members.length;
   const named = identifying(terms).map((value) => value.toLowerCase());
+  const renamed = marked(terms, closes);
+  const twin = evaluate(renamed.terms, renamed.closes, asOf);
+  if (twin.kind !== "alerts") throw new Error("the marker run is invalid");
+  const times = (firings: readonly Firing[]): Map<string, number> => {
+    const counted = new Map<string, number>();
+    for (const firing of firings) counted.set(firing.key, (counted.get(firing.key) ?? 0) + 1);
+    return counted;
+  };
+  const here = times(result.firings);
+  const there = times(twin.firings);
+  for (const key of new Set([...here.keys(), ...there.keys()])) {
+    const [mine, its] = [here.get(key) ?? 0, there.get(key) ?? 0];
+    if (mine > 1) faults.push(`duplicate ${key}`);
+    if (its > 1) faults.push(`duplicate ${key} in the marker run`);
+    if (mine > its) faults.push(`unmatched ${key}`);
+    if (its > mine) faults.push(`unmatched ${key} in the marker run`);
+  }
+  const pairs = new Map(twin.firings.filter((firing) => here.get(firing.key) === 1 && there.get(firing.key) === 1).map((firing) => [firing.key, new Map(fieldsOf(firing))]));
   for (const firing of result.firings) {
-    const fields: Array<[string, string]> = [...Object.entries(firing.text), ["thread", firing.thread]];
+    const paired = pairs.get(firing.key);
     if (Object.keys(firing.text).sort().join() !== TEXT_FIELDS.join()) faults.push(`fields ${firing.key}`);
     if (firing.text.footer !== FOOTER) faults.push(`footer ${firing.key}`);
-    for (const [name, value] of fields) {
+    for (const [name, value] of fieldsOf(firing)) {
       if (COPY_WORD.test(value)) faults.push(`copy-word ${firing.key} ${name}`);
       if (name !== "detail" && value.includes("$")) faults.push(`dollar ${firing.key} ${name}`);
       if (NINE_DIGITS.test(value)) faults.push(`nine-digits ${firing.key} ${name}`);
-      if (named.some((held) => value.toLowerCase().includes(held))) faults.push(`identifier ${firing.key} ${name}`);
+      if (paired !== undefined && named.some((held) => value.toLowerCase().includes(held)) && value !== paired.get(name)) faults.push(`identifier ${firing.key} ${name}`);
     }
     if (!keyParses(firing, count)) faults.push(`key ${firing.key}`);
     if (!threadParses(firing, count)) faults.push(`thread ${firing.key} ${firing.thread}`);
@@ -211,7 +341,7 @@ function shuffles(closes: readonly Close[]): Close[][] {
  * closes or a conflict's candidates are shuffled. Empty when it breaks none.
  */
 function runFaults(terms: Terms, view: NoteView, closes: Close[], asOf: string, result: Alerts): string[] {
-  const faults = honestyFaults(terms, result);
+  const faults = honestyFaults(terms, closes, asOf, result);
   const again = evaluateAlerts({ terms, view, closes, asOf }, result.state, cal);
   if (again.kind !== "alerts") return [...faults, "again invalid"];
   if (again.firings.length > 0) faults.push(`again fired ${again.firings.map((firing) => firing.key).join(" ")}`);
@@ -308,6 +438,18 @@ describe("AC8: alertView copies the engine's results", () => {
     terms.barrier.level = sourced(level.value, "document");
     return { terms, closes: g03.closes, asOf: g03.asOf };
   };
+  const FINAL_PAYOUT = "g05-final-fixed-par";
+  const LATE_CALL = "g05-final-fixed-par with every member at its initial on 2029-06-01";
+  const DEEP_FINAL = "g07-final-deep";
+  const ABOVE_CALL = "g04-final-above-call";
+  const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g05 = golden("g05-final-fixed-par");
+    const day = "2029-06-01";
+    return { terms: g05.terms, closes: [...g05.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, "1/1"))], asOf: day };
+  };
+  /** The rows that carry a payout, each with its place in the schedule. */
+  const paying = (rows: ReadonlyArray<{ kind: string; scheduleIndex: number | null; date: string; outcome: string; payoutCents: number | null }>): string[] =>
+    rows.filter((row) => row.payoutCents !== null).map((row) => `${row.kind} ${String(row.scheduleIndex)} ${row.date} ${row.outcome} ${String(row.payoutCents)}`);
   const CASES: Array<[name: string, input: () => { terms: Terms; closes: Close[]; asOf: string }]> = [
     ["g03-live", () => golden("g03-live")],
     ["g01-called-first", () => golden("g01-called-first")],
@@ -318,6 +460,18 @@ describe("AC8: alertView copies the engine's results", () => {
     // metrics that rest on a term that is not primary.
     ["g01-called-first on 2026-11-30, after its last close", () => ({ ...golden("g01-called-first"), asOf: "2026-11-30" })],
     ["g03-live with barrier.level at document", atDocument],
+    // And one whose final row carries a payout, so payoutCents is compared on a row that is not
+    // called: no case above has such a row (#84, F13).
+    [FINAL_PAYOUT, () => golden(FINAL_PAYOUT)],
+    // And one whose call is paid late in the schedule, so payoutCents is compared on a called row
+    // that is not among the first: the called rows above are the first and the second (#86, F5).
+    [LATE_CALL, lateCall],
+    // And one whose final row pays less than par, so a copied payout is told from par written
+    // in its place: the final row above pays par (#86, F6).
+    [DEEP_FINAL, () => golden(DEEP_FINAL)],
+    // And one whose final row is at the call level, so payoutCents is compared on a row of each
+    // outcome that carries a payout: no final row above has this one (#86, F8).
+    [ABOVE_CALL, () => golden(ABOVE_CALL)],
   ];
 
   for (const [name, input] of CASES) {
@@ -347,6 +501,41 @@ describe("AC8: alertView copies the engine's results", () => {
         expect(view.evaluation.next).toEqual(evaluation.next);
       } else {
         expect(view.evaluation).toEqual({ kind: evaluation.kind, reasons: evaluation.reasons });
+      }
+      if (name === FINAL_PAYOUT) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row with a payout, par in cents. So the rows compared above held one.
+        const paid = (rows: ReadonlyArray<{ kind: string; date: string; outcome: string; payoutCents: number | null }>): string[] =>
+          rows.filter((row) => row.kind === "final" && row.payoutCents !== null).map((row) => `${row.date} ${row.outcome} ${String(row.payoutCents)}`);
+        expect(asOf).toBe("2031-02-27");
+        expect(evaluation.kind === "evaluated" ? paid(evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(view.evaluation.kind === "evaluated" ? paid(view.evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier 100000"]);
+      }
+      if (name === LATE_CALL) {
+        // The row this case was added for is there, in the engine's result and in the view: the
+        // twelfth observation, called, with its payout. No row before it carries one.
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["call 11 2029-06-01 called 127625"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["call 11 2029-06-01 called 127625"]);
+      }
+      if (name === DEEP_FINAL) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row below the barrier, with a payout that is not par.
+        expect(asOf).toBe("2031-03-03");
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-below-barrier 31420"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-below-barrier 31420"]);
+      }
+      if (name === ABOVE_CALL) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row whose worst member is exactly at the call level, which pays the principal
+        // and the premium.
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        const worstAtFinal = (rows: ReadonlyArray<{ kind: string; worst: { ratio: string } | null }>): Array<string | null> =>
+          rows.filter((row) => row.kind === "final").map((row) => row.worst?.ratio ?? null);
+        expect(asOf).toBe("2031-03-03");
+        expect(evaluation.kind === "evaluated" ? worstAtFinal(evaluation.rows) : null).toEqual([formatRatio(levelRatio(called.value))]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
       }
 
       if (metrics.kind === "metrics") {
@@ -448,7 +637,25 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics"]);
+  });
+
+  test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
+    const paid = (rows: ReadonlyArray<{ outcome: string; payoutCents: number | null }>): string[] => rows.map((row) => `${row.outcome} ${row.payoutCents === null ? "no payout" : "payout"}`);
+    const engine: string[] = [];
+    const views: string[] = [];
+    for (const [, input] of CASES) {
+      const { terms, closes, asOf } = input();
+      const evaluation = evaluateNote(terms, cal, closes, asOf);
+      const view = alertView(terms, closes, asOf, cal).evaluation;
+      if (evaluation.kind === "evaluated") engine.push(...paid(evaluation.rows));
+      if (view.kind === "evaluated") views.push(...paid(view.rows));
+    }
+    // A call that is not made and a row with no outcome pay nothing; each other outcome pays, on every row that has it.
+    const OUTCOMES = ["called payout", "final-above-call payout", "final-at-or-above-barrier payout", "final-below-barrier payout", "not-called no payout", "unknown no payout"];
+    expect([...new Set(engine)].sort()).toEqual(OUTCOMES);
+    expect([...new Set(views)].sort()).toEqual(OUTCOMES);
+    expect(views).toEqual(engine);
   });
 
   test("the metrics' date and unverified paths are the engine's, not the adapter's", () => {
@@ -881,7 +1088,7 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     if (clean.kind !== "alerts") throw new Error("invalid");
     const key = "A8:stale:m1:2028-01-14";
     expect(clean.firings[0]?.key).toBe(key);
-    expect(honestyFaults(g03.terms, clean)).toEqual([]);
+    expect(honestyFaults(g03.terms, [], g03.asOf, clean)).toEqual([]);
     const withFirst = (change: (firing: Firing) => Firing): Alerts => ({
       ...clean,
       firings: clean.firings.map((firing, index) => (index === 0 ? change(clone(firing)) : firing)),
@@ -892,7 +1099,7 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
       change(state);
       return { ...clean, state };
     };
-    const faults = (result: Alerts): string[] => honestyFaults(g03.terms, result);
+    const faults = (result: Alerts): string[] => honestyFaults(g03.terms, [], g03.asOf, result);
 
     // An amount: only detail may carry one.
     expect(faults(withText("title", "No recent close for ALFA $"))).toEqual([`dollar ${key} title`]);
@@ -921,7 +1128,12 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     expect(faults(withText("title", "Example Bank"))).toEqual([]);
     // A ticker, or a slot past the last member, where a token belongs.
     for (const slot of ["ALFA", "A8", "M1", "m0", "m01", "m5", ""]) {
-      expect(faults(withFirst((firing) => ({ ...firing, key: `A8:stale:${slot}:2028-01-14` }))), slot).toEqual([`key A8:stale:${slot}:2028-01-14`]);
+      // A key the marker run does not hold is unmatched there, and so is the key it replaced.
+      expect(faults(withFirst((firing) => ({ ...firing, key: `A8:stale:${slot}:2028-01-14` }))), slot).toEqual([
+        `unmatched A8:stale:${slot}:2028-01-14`,
+        `unmatched ${key} in the marker run`,
+        `key A8:stale:${slot}:2028-01-14`,
+      ]);
       expect(faults(withFirst((firing) => ({ ...firing, thread: `A8:stale:${slot}` }))), slot).toEqual([`thread ${key} A8:stale:${slot}`]);
       expect(faults(withState((state) => state.a8.stale.push(slot))), slot).toEqual([`a8.stale ${slot}`]);
       expect(faults(withState((state) => state.a8.missing.push(`2028-01-14:${slot}`))), slot).toEqual([`a8.missing 2028-01-14:${slot}`]);
@@ -931,8 +1143,467 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
       ).toEqual([`a10.conflicts underlyings.members.${slot}.initial`]);
     }
     // A date that is no date.
-    expect(faults(withFirst((firing) => ({ ...firing, key: "A8:stale:m1:2028-02-30" })))).toEqual(["key A8:stale:m1:2028-02-30"]);
+    expect(faults(withFirst((firing) => ({ ...firing, key: "A8:stale:m1:2028-02-30" })))).toEqual([
+      "unmatched A8:stale:m1:2028-02-30",
+      `unmatched ${key} in the marker run`,
+      "key A8:stale:m1:2028-02-30",
+    ]);
     expect(faults(withState((state) => state.a8.missing.push("2028-02-30:m1")))).toEqual(["a8.missing 2028-02-30:m1"]);
+  });
+
+  test("fixed copy that equals the issuer or an identifier is not a substitution: every golden run holds with an issuer that is a word of the footer, or of a title and a happened field, and with identifiers that are words of the copy", () => {
+    const issuedBy = (terms: Terms, word: string): Terms => {
+      const copy = clone(terms);
+      // A conflict keeps its other candidate, so it stays a conflict of two values.
+      if (copy.issuer.status === "conflict") copy.issuer.candidates = copy.issuer.candidates.map((candidate, index) => (index === 0 ? { ...candidate, value: word } : candidate));
+      else copy.issuer = revalued(copy.issuer, word);
+      return copy;
+    };
+    // Each change to the terms, the value it sets, and the fields of the golden runs that hold a value of the changed terms.
+    const CHANGES: Array<[set: string, change: (terms: Terms) => Terms, holding: Record<string, number>]> = [
+      ["Information", (terms) => issuedBy(terms, "Information"), { footer: 50 }],
+      ["Observation", (terms) => issuedBy(terms, "Observation"), { title: 9, happened: 14, notMeaning: 7 }],
+      // No golden terms hold an identifier: here each holds two.
+      ["close", (terms) => ({ ...clone(terms), identifiers: { cusip: primary("Worst"), isin: primary("close") } }), { title: 35, happened: 42, notMeaning: 12 }],
+    ];
+    for (const [set, change, holding] of CHANGES) {
+      const held: Record<string, number> = {};
+      for (const run of goldenRuns()) {
+        if (run.result.kind !== "alerts") continue;
+        const terms = change(run.terms);
+        const values = identifying(terms);
+        expect(values, `${set}: ${run.name}`).toContain(set);
+        const result = adapterRun(terms, run.closes, run.asOf);
+        if (result.kind !== "alerts") throw new Error(`${set}: ${run.name}: invalid`);
+        expect(honestyFaults(terms, run.closes, run.asOf, result), `${set}: ${run.name}`).toEqual([]);
+        // The values change no firing, so a field that holds one holds it as fixed copy.
+        expect(result.firings, `${set}: ${run.name}`).toEqual(run.result.firings);
+        for (const firing of result.firings) {
+          for (const [name, text] of fieldsOf(firing)) if (values.some((value) => text.toLowerCase().includes(value.toLowerCase()))) held[name] = (held[name] ?? 0) + 1;
+        }
+      }
+      // The check was not empty: this many fields hold a value, each a fault by its content alone.
+      expect(held, set).toEqual(holding);
+    }
+  });
+
+  test("the issuer check can fail where the value is also fixed copy: a build that puts the issuer in a title, an identifier in detail, or the issuer in another case in happened", () => {
+    const g02 = golden("g02-called-second");
+    // The issuer is a word of the footer, and each identifier a word of a title or a happened field.
+    const terms = clone(g02.terms);
+    terms.issuer = revalued(terms.issuer, "Information");
+    terms.identifiers = { cusip: primary("Observation"), isin: primary("Worst") };
+    const BUILDS: Array<[field: keyof Firing["text"], value: (given: Terms) => string]> = [
+      ["title", (given) => valueOf(given.issuer)],
+      ["detail", (given) => valueOf(given.identifiers?.cusip)],
+      ["happened", (given) => valueOf(given.issuer).toUpperCase()],
+    ];
+    // The reminder and the band entry a day before the call, then the call with its amount in detail.
+    const DAYS: Array<[asOf: string, fixed: string[]]> = [
+      ["2026-11-30", ["A3:2026-12-01:t1 title", "A3:2026-12-01:t1 happened", "A3:2026-12-01:t1 footer", "A1:below:2026-11-30 title", "A1:below:2026-11-30 footer"]],
+      ["2026-12-01", ["A4:2026-12-01 happened", "A4:2026-12-01 footer"]],
+    ];
+    for (const [asOf, fixed] of DAYS) {
+      const closes = g02.closes.filter((close) => close.date <= asOf);
+      const clean = adapterRun(terms, closes, asOf);
+      if (clean.kind !== "alerts") throw new Error("invalid");
+      expect(honestyFaults(terms, closes, asOf, clean), asOf).toEqual([]);
+      // The fields whose fixed copy holds a value of the terms: none of them was a fault.
+      const values = identifying(terms).map((value) => value.toLowerCase());
+      const holding = clean.firings.flatMap((firing) =>
+        fieldsOf(firing)
+          .filter(([, text]) => values.some((value) => text.toLowerCase().includes(value)))
+          .map(([name]) => `${firing.key} ${name}`),
+      );
+      expect(holding, asOf).toEqual(fixed);
+      for (const [field, value] of BUILDS) {
+        const build = substituting(field, value);
+        const faulty = build(terms, closes, asOf);
+        if (faulty.kind !== "alerts") throw new Error("invalid");
+        expect(faulty.firings.map((firing) => firing.text[field])).toEqual(clean.firings.map((firing) => `${firing.text[field]} ${value(terms)}`));
+        // Judged against the same build's marker run: that field of each firing, and no fixed copy.
+        expect(honestyFaults(terms, closes, asOf, faulty, build), `${asOf} ${field}`).toEqual(faulty.firings.map((firing) => `identifier ${firing.key} ${field}`));
+      }
+    }
+
+    // The marker run replaces each value, with one marker for each distinct value, and nothing else.
+    expect(identifying(marked(terms, []).terms)).toEqual([`${MARKER}1`, `${MARKER}2`, `${MARKER}3`]);
+    expect({ ...marked(terms, []).terms, issuer: terms.issuer, identifiers: terms.identifiers }).toEqual(terms);
+    expect(marked(terms, []).terms.issuer).toEqual(revalued(terms.issuer, `${MARKER}1`));
+    // No ticker of these terms equals a value, so the closes are the same closes.
+    expect(marked(terms, g02.closes).closes).toEqual(g02.closes);
+    const conflicted = clone(terms);
+    conflicted.issuer = conflictTerm("Worst", "Information");
+    expect(identifying(conflicted)).toEqual(["Worst", "Information", "Observation", "Worst"]);
+    expect(identifying(marked(conflicted, []).terms)).toEqual([`${MARKER}1`, `${MARKER}2`, `${MARKER}3`, `${MARKER}1`]);
+  });
+
+  test("a member ticker that equals the issuer or an identifier is screened in both runs: the adapter's result holds, each rule still fails, and a build that prints the value or the ticker is a fault", () => {
+    const g03 = golden("g03-live");
+    const day = g03.asOf;
+    const g03With = (issuer: string, ticker = "ALFA"): Terms =>
+      loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', `value: "${issuer}"`).replace('ticker: "ALFA"', `ticker: "${ticker}"`));
+    const alerts = (result: AlertResult): Alerts => {
+      if (result.kind !== "alerts") throw new Error("invalid");
+      return result;
+    };
+    const STALE = ["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"];
+    const screened = ["underlying 1", "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`);
+
+    // The issuer is the first ticker in lower case. The rules screen that ticker, and nothing is a fault.
+    const terms = g03With("alfa");
+    expect(terms.underlyings.members.map((member) => member.ticker)).toEqual(["ALFA", "BRVO", "CHRL", "DLTA"]);
+    const clean = alerts(adapterRun(terms, [], day));
+    expect(clean.firings.map((firing) => firing.key)).toEqual(STALE);
+    expect(clean.firings.map((firing) => firing.text.title)).toEqual(screened);
+    expect(honestyFaults(terms, [], day, clean)).toEqual([]);
+
+    // Every other rule is still held on these terms: the footer, an amount, a digit run, a copy word, a key and the state.
+    const key = STALE[0] ?? "";
+    const withFirst = (change: (firing: Firing) => Firing): Alerts => ({ ...clean, firings: clean.firings.map((firing, index) => (index === 0 ? change(clone(firing)) : firing)) });
+    const withText = (field: keyof Firing["text"], value: string): Alerts => withFirst((firing) => ({ ...firing, text: { ...firing.text, [field]: value } }));
+    const faults = (result: Alerts): string[] => honestyFaults(terms, [], day, result);
+    expect(faults(withText("footer", `${FOOTER} `))).toEqual([`footer ${key}`]);
+    expect(faults(withText("title", "$1"))).toEqual([`dollar ${key} title`]);
+    expect(faults(withText("detail", String(10 ** 8)))).toEqual([`nine-digits ${key} detail`]);
+    expect(faults(withText("notMeaning", "on hold."))).toEqual([`copy-word ${key} notMeaning`]);
+    expect(faults(withFirst((firing) => ({ ...firing, thread: "A8:stale:ALFA" })))).toEqual([`identifier ${key} thread`, `thread ${key} A8:stale:ALFA`]);
+    expect(faults({ ...clean, state: { ...clean.state, a8: { ...clean.state.a8, stale: ["ALFA"] } } })).toEqual(["a8.stale ALFA"]);
+    // And the value in a result that no build of the marker run repeats: by hand, in any case.
+    expect(faults(withText("title", "No recent close for ALFA"))).toEqual([`identifier ${key} title`]);
+    expect(faults(withText("happened", "Alfa"))).toEqual([`identifier ${key} happened`]);
+
+    // A build that copies the issuer into a field, as it is written or in the ticker's case.
+    for (const written of [(value: string) => value, (value: string) => value.toUpperCase()]) {
+      const build = substituting("happened", (given) => written(valueOf(given.issuer)));
+      const leaky = alerts(build(terms, [], day));
+      expect(leaky.firings.map((firing) => firing.text.happened)).toEqual(clean.firings.map((firing) => `${firing.text.happened} ${written("alfa")}`));
+      expect(honestyFaults(terms, [], day, leaky, build)).toEqual(STALE.map((stale) => `identifier ${stale} happened`));
+    }
+    // A build that does not screen: it prints the first member's ticker where its label belongs.
+    const unscreened: FirstRun = (given, closes, asOf) => {
+      const result = alerts(adapterRun(given, closes, asOf));
+      const first = given.underlyings.members[0]?.ticker ?? "";
+      const printed = (text: string): string => text.replaceAll("underlying 1", first);
+      return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, title: printed(firing.text.title), happened: printed(firing.text.happened) } })) };
+    };
+    const printing = alerts(unscreened(terms, [], day));
+    expect(printing.firings.map((firing) => firing.text.title)).toEqual(MEMBER_ORDER.map((label) => `No recent close for ${label}`));
+    expect(honestyFaults(terms, [], day, printing, unscreened)).toEqual(
+      clean.firings.flatMap((firing) => (["title", "happened"] as const).filter((field) => firing.text[field].includes("underlying 1")).map((field) => `identifier ${firing.key} ${field}`)),
+    );
+    expect(honestyFaults(terms, [], day, printing, unscreened)).toContain(`identifier ${key} title`);
+
+    // The issuer is a word of every title and a ticker in another case: the word stays fixed copy,
+    // with no closes and with closes that put the screened member in a band.
+    const worded = g03With("close", "CLOSE");
+    expect(worded.underlyings.members.map((member) => member.ticker)).toEqual(["CLOSE", "BRVO", "CHRL", "DLTA"]);
+    const none = alerts(adapterRun(worded, [], day));
+    expect(none.firings.map((firing) => firing.text.title)).toEqual(screened);
+    expect(honestyFaults(worded, [], day, none)).toEqual([]);
+    const closes = MEMBER_ORDER.map((member) => ({ ...closeFor(member, day, "13/20"), ticker: member === "ALFA" ? "CLOSE" : member }));
+    const banded = alerts(adapterRun(worded, closes, day));
+    expect(brief(banded.firings)).toEqual(["A1 A1:elevated:2028-01-14 A1 info"]);
+    expect(banded.firings.map((firing) => fieldsOf(firing).filter(([, text]) => text.toLowerCase().includes("close")).map(([name]) => name))).toEqual([["happened"]]);
+    expect(banded.firings.map((firing) => fieldsOf(firing).filter(([, text]) => text.includes("underlying 1")).map(([name]) => name))).toEqual([["happened"]]);
+    expect(honestyFaults(worded, closes, day, banded)).toEqual([]);
+
+    // The marker run renames the ticker with its value, in the terms and in the closes, and nothing else.
+    const renamed = marked(terms, g03.closes);
+    const ticker = spelled(`${MARKER}1`, 1);
+    expect(ticker).not.toBe(`${MARKER}1`);
+    expect(ticker.toLowerCase()).toBe(`${MARKER}1`.toLowerCase());
+    expect(identifying(renamed.terms)).toEqual([`${MARKER}1`]);
+    expect(renamed.terms.underlyings.members.map((member) => member.ticker)).toEqual([ticker, "BRVO", "CHRL", "DLTA"]);
+    expect(g03.closes.some((close) => close.ticker === "ALFA")).toBe(true);
+    expect(renamed.closes).toEqual(g03.closes.map((close) => (close.ticker === "ALFA" ? { ...close, ticker } : close)));
+    expect(alerts(adapterRun(renamed.terms, [], day)).firings).toEqual(clean.firings);
+    // Two tickers that equal the value, which no loaded terms hold, get two spellings of its marker.
+    const twice = clone(terms);
+    const second = twice.underlyings.members[1];
+    if (second === undefined) throw new Error("no second member");
+    second.ticker = "Alfa";
+    expect(marked(twice, []).terms.underlyings.members.map((member) => member.ticker)).toEqual([ticker, spelled(`${MARKER}1`, 2), "CHRL", "DLTA"]);
+    expect(new Set([`${MARKER}1`, ticker, spelled(`${MARKER}1`, 2)].map((name) => name.toLowerCase())).size).toBe(1);
+    expect(new Set([`${MARKER}1`, ticker, spelled(`${MARKER}1`, 2)]).size).toBe(3);
+
+    // The same for a ticker that equals an identifier. The value is built here, nine characters
+    // with a check digit the loader warns about and takes: so it is no CUSIP, and the rules screen
+    // the ticker only because it equals the identifier.
+    const body = ["KEEL", "X".repeat(4)].join("");
+    const identifiedBy = (value: string, identifier: boolean): { terms: Terms; warnings: string[] } => {
+      const block = ["identifiers:", "  cusip:", `    value: "${value}"`, "    status: primary", '    source: "supplement"', "issuer:"].join("\n");
+      const yaml = readGolden("g03-live").yaml.replace('ticker: "ALFA"', `ticker: "${value}"`);
+      const loaded = loadTerms(identifier ? yaml.replace(/^issuer:/m, block) : yaml, "terms.yaml");
+      if (!loaded.ok) throw new Error("the terms with that ticker did not load");
+      return { terms: loaded.terms, warnings: loaded.warnings.map((warning) => warning.code) };
+    };
+    const loose = [..."0123456789"].map((digit) => `${body}${digit}`).find((value) => identifiedBy(value, true).warnings.includes("cusip-check-digit")) ?? "";
+    expect(loose).toMatch(/^[0-9A-Z]{9}$/);
+    const alone = identifiedBy(loose, false).terms;
+    const equal = identifiedBy(loose, true).terms;
+    expect(identifying(equal)).toEqual(["Example Bank SA", loose]);
+    expect(equal.underlyings.members.map((member) => member.ticker)).toEqual([loose, "BRVO", "CHRL", "DLTA"]);
+    // With no identifier the ticker is printed; with it, the member is "underlying 1" and nothing is a fault.
+    expect(alerts(adapterRun(alone, [], day)).firings.map((firing) => firing.text.title)).toEqual([loose, "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`));
+    const held = alerts(adapterRun(equal, [], day));
+    expect(held.firings.map((firing) => firing.text.title)).toEqual(screened);
+    expect(honestyFaults(equal, [], day, held)).toEqual([]);
+    // A build that prints that ticker where its label belongs, and one that copies the identifier into detail.
+    const shown = alerts(unscreened(equal, [], day));
+    expect(shown.firings.map((firing) => firing.text.title)).toEqual([loose, "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`));
+    expect(honestyFaults(equal, [], day, shown, unscreened)).toEqual(honestyFaults(terms, [], day, printing, unscreened));
+    const copying = substituting("detail", (given) => valueOf(given.identifiers?.cusip));
+    expect(honestyFaults(equal, [], day, alerts(copying(equal, [], day)), copying)).toEqual(STALE.map((stale) => `identifier ${stale} detail`));
+    // The ticker is renamed with the identifier's marker, the second.
+    expect(marked(equal, []).terms.underlyings.members.map((member) => member.ticker)).toEqual([spelled(`${MARKER}2`, 1), "BRVO", "CHRL", "DLTA"]);
+  });
+
+  test("a marker is never a value or a ticker of the terms: an issuer that is the first marker, in any case, and a ticker that is", () => {
+    const g03 = golden("g03-live");
+    const first = `${MARKER}1`;
+    const g03With = (issuer: string, ticker = "ALFA"): Terms =>
+      loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', `value: "${issuer}"`).replace('ticker: "ALFA"', `ticker: "${ticker}"`));
+
+    // The issuer is the first marker. A build that copies it into detail is a fault in every
+    // firing: with the first marker for it, the marker run would hold the same text.
+    const CASES: Array<[issuer: string, written: (value: string) => string]> = [
+      [first, (value) => value],
+      [first.toUpperCase(), (value) => value],
+      [first.toLowerCase(), (value) => value.toUpperCase()],
+    ];
+    for (const [issuer, written] of CASES) {
+      const terms = g03With(issuer);
+      expect(identifying(terms)).toEqual([issuer]);
+      const clean = adapterRun(terms, [], g03.asOf);
+      if (clean.kind !== "alerts") throw new Error("invalid");
+      expect(clean.firings.map((firing) => firing.key)).toEqual(["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"]);
+      expect(honestyFaults(terms, [], g03.asOf, clean), issuer).toEqual([]);
+      const build = substituting("detail", (given) => written(valueOf(given.issuer)));
+      const leaky = build(terms, [], g03.asOf);
+      if (leaky.kind !== "alerts") throw new Error("invalid");
+      expect(leaky.firings.map((firing) => firing.text.detail)).toEqual(clean.firings.map((firing) => `${firing.text.detail} ${written(issuer)}`));
+      expect(honestyFaults(terms, [], g03.asOf, leaky, build), issuer).toEqual(clean.firings.map((firing) => `identifier ${firing.key} detail`));
+      expect(identifying(marked(terms, []).terms), issuer).toEqual([`${MARKER}2`]);
+    }
+
+    // A ticker is the first marker, and the issuer a word of every title. The adapter's own result
+    // breaks no rule: with the first marker for the issuer, the marker run alone would screen the ticker.
+    const ticker = first.toUpperCase();
+    const terms = g03With("close", ticker);
+    expect(terms.underlyings.members.map((member) => member.ticker)).toEqual([ticker, "BRVO", "CHRL", "DLTA"]);
+    const clean = adapterRun(terms, [], g03.asOf);
+    if (clean.kind !== "alerts") throw new Error("invalid");
+    expect(clean.firings.map((firing) => firing.text.title)).toEqual([ticker, "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`));
+    expect(honestyFaults(terms, [], g03.asOf, clean)).toEqual([]);
+    expect(identifying(marked(terms, []).terms)).toEqual([`${MARKER}2`]);
+
+    // Each number is the first free one: past the values, the tickers and the markers before it.
+    const crowded = clone(g03.terms);
+    crowded.issuer = conflictTerm(first, `${MARKER}2`.toLowerCase());
+    crowded.identifiers = { cusip: primary(`${MARKER}4`.toUpperCase()), isin: primary(first) };
+    const third = crowded.underlyings.members[2];
+    if (third === undefined) throw new Error("no third member");
+    third.ticker = `${MARKER}3`.toUpperCase();
+    expect(identifying(marked(crowded, []).terms)).toEqual([`${MARKER}5`, `${MARKER}6`, `${MARKER}7`, `${MARKER}5`]);
+  });
+
+  test("a marker is never a ticker of the closes: a close no member has, whose ticker spells the first marker, is in neither run a close of the renamed member", () => {
+    const g03 = golden("g03-live");
+    const day = g03.asOf;
+    const first = `${MARKER}1`;
+    const STALE = ["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"];
+    const g03With = (issuer: string, ticker: string): Terms =>
+      loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', `value: "${issuer}"`).replace('ticker: "ALFA"', `ticker: "${ticker}"`));
+    const alerts = (result: AlertResult): Alerts => {
+      if (result.kind !== "alerts") throw new Error("invalid");
+      return result;
+    };
+    /** A close on the day, at its member's initial level, under a ticker no member has. */
+    const orphan = (ticker: string): Close => ({ ...closeFor("ALFA", day, "1/1"), ticker });
+
+    // The issuer is the first ticker in lower case, so the marker run renames that ticker. The one
+    // close is under the ticker it would get were the first marker free, or under another spelling
+    // of that marker. No member has that ticker: the rules give what they give with no closes, and
+    // the result breaks no rule. Were the renamed member to take the close, the marker run would
+    // lose its first firing.
+    const terms = g03With("alfa", "ALFA");
+    const none = alerts(adapterRun(terms, [], day));
+    expect(none.firings.map((firing) => firing.key)).toEqual(STALE);
+    for (const ticker of [spelled(first, 1), spelled(first, 2), first, first.toUpperCase(), first.toLowerCase()]) {
+      const closes = [orphan(ticker)];
+      const plain = alerts(adapterRun(terms, closes, day));
+      expect(plain, ticker).toEqual(none);
+      expect(plain.firings[0]?.text.title, ticker).toBe("No recent close for underlying 1");
+      expect(honestyFaults(terms, closes, day, plain), ticker).toEqual([]);
+      // A build that copies the issuer is still a fault in every firing, with that close given.
+      const build = substituting("detail", (given) => valueOf(given.issuer).toUpperCase());
+      const leaky = alerts(build(terms, closes, day));
+      expect(leaky.firings.map((firing) => firing.text.detail), ticker).toEqual(none.firings.map((firing) => `${firing.text.detail} ALFA`));
+      expect(honestyFaults(terms, closes, day, leaky, build), ticker).toEqual(STALE.map((stale) => `identifier ${stale} detail`));
+      // The marker is the second, the member is renamed to a spelling of it, and the close is as it came.
+      const renamed = marked(terms, closes);
+      expect(identifying(renamed.terms), ticker).toEqual([`${MARKER}2`]);
+      expect(renamed.terms.underlyings.members.map((member) => member.ticker), ticker).toEqual([spelled(`${MARKER}2`, 1), "BRVO", "CHRL", "DLTA"]);
+      expect(renamed.closes, ticker).toEqual(closes);
+    }
+    // The same close as a close of the first member is one the rules use: its firing is gone.
+    expect(alerts(adapterRun(terms, [orphan("ALFA")], day)).firings.map((firing) => firing.key)).toEqual(STALE.slice(1));
+
+    // With closes the rules do use, renamed with their member, and the close no member has: the
+    // band firing of the screened member holds, where the issuer is also a word of the copy.
+    const worded = g03With("close", "CLOSE");
+    const used = MEMBER_ORDER.map((member) => ({ ...closeFor(member, day, "13/20"), ticker: member === "ALFA" ? "CLOSE" : member }));
+    const banded = alerts(adapterRun(worded, used, day));
+    expect(brief(banded.firings)).toEqual(["A1 A1:elevated:2028-01-14 A1 info"]);
+    for (const closes of [[...used, orphan(spelled(first, 1))], [orphan(spelled(first, 1)), ...used]]) {
+      expect(alerts(adapterRun(worded, closes, day))).toEqual(banded);
+      expect(honestyFaults(worded, closes, day, banded)).toEqual([]);
+      const renamed = marked(worded, closes);
+      expect(renamed.terms.underlyings.members.map((member) => member.ticker)).toEqual([spelled(`${MARKER}2`, 1), "BRVO", "CHRL", "DLTA"]);
+      expect(renamed.closes.map((close) => close.ticker).sort()).toEqual(["BRVO", "CHRL", "DLTA", spelled(first, 1), spelled(`${MARKER}2`, 1)].sort());
+    }
+    // A marker past the tickers of the closes as well: the first free number is the fourth.
+    const crowded = marked(terms, [orphan(first.toUpperCase()), orphan(`${MARKER}2`.toLowerCase()), orphan(spelled(`${MARKER}3`, 1))]);
+    expect(identifying(crowded.terms)).toEqual([`${MARKER}4`]);
+    expect(crowded.terms.underlyings.members.map((member) => member.ticker)).toEqual([spelled(`${MARKER}4`, 1), "BRVO", "CHRL", "DLTA"]);
+  });
+
+  test("the firings of the two runs pair by key, one to one: a firing either run lacks or repeats is a fault of its own, and its fixed footer is no substitution", () => {
+    const g03 = golden("g03-live");
+    const day = g03.asOf;
+    // The issuer is a word of every footer, so a firing judged against no firing would be a fault in its footer.
+    const terms = loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', 'value: "Information"'));
+    const alerts = (result: AlertResult): Alerts => {
+      if (result.kind !== "alerts") throw new Error("invalid");
+      return result;
+    };
+    const clean = alerts(adapterRun(terms, [], day));
+    const keys = clean.firings.map((firing) => firing.key);
+    expect(keys).toEqual(["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"]);
+    expect(clean.firings.map((firing) => fieldsOf(firing).filter(([, text]) => text.includes("Information")).map(([name]) => name))).toEqual([["footer"], ["footer"], ["footer"], ["footer"]]);
+    const first = keys[0] ?? "";
+
+    /** The adapter's run with its firings changed in one run only: the first run, on the terms as they are, or the marker run. */
+    type Side = "first" | "marker" | "both";
+    const changing =
+      (side: Side, change: (firings: Firing[]) => Firing[]): FirstRun =>
+      (given, closes, asOf) => {
+        const result = alerts(adapterRun(given, closes, asOf));
+        const run = identifying(given).includes("Information") ? "first" : "marker";
+        return side === "both" || side === run ? { ...result, firings: change(result.firings) } : result;
+      };
+    const faults = (build: FirstRun): string[] => {
+      const result = alerts(build(terms, [], day));
+      // Whatever the build did to the firings, each footer is the fixed one.
+      expect(result.firings.every((firing) => firing.text.footer === FOOTER)).toBe(true);
+      return honestyFaults(terms, [], day, result, build);
+    };
+    const dropped = (firings: Firing[]): Firing[] => firings.slice(1);
+    const repeated = (firings: Firing[]): Firing[] => [...firings.slice(0, 1), ...firings];
+
+    // The control: the same firings in another order pair as they did.
+    expect(faults(changing("both", (firings) => firings))).toEqual([]);
+    expect(faults(changing("first", (firings) => [...firings].reverse()))).toEqual([]);
+    expect(faults(changing("marker", (firings) => [...firings].reverse()))).toEqual([]);
+    // A firing one run lacks: named for the run that holds it, and no footer is a substitution.
+    expect(alerts(changing("first", dropped)(terms, [], day)).firings.map((firing) => firing.key)).toEqual(keys.slice(1));
+    expect(faults(changing("first", dropped))).toEqual([`unmatched ${first} in the marker run`]);
+    expect(faults(changing("marker", dropped))).toEqual([`unmatched ${first}`]);
+    // A firing a run repeats.
+    expect(faults(changing("first", repeated))).toEqual([`duplicate ${first}`, `unmatched ${first}`]);
+    expect(faults(changing("marker", repeated))).toEqual([`duplicate ${first} in the marker run`, `unmatched ${first} in the marker run`]);
+    expect(faults(changing("both", repeated))).toEqual([`duplicate ${first}`, `duplicate ${first} in the marker run`]);
+    // A repeated key has no one firing to be compared with: a copy that differs is a duplicate, and is judged no further.
+    const differing = (firings: Firing[]): Firing[] => [...firings.slice(0, 1).map((firing) => ({ ...firing, text: { ...firing.text, title: "Information" } })), ...firings];
+    expect(faults(changing("first", differing))).toEqual([`duplicate ${first}`, `unmatched ${first}`]);
+    expect(faults(changing("both", differing))).toEqual([`duplicate ${first}`, `duplicate ${first} in the marker run`]);
+    // The pairs that match one to one are still judged: a build that also copies the issuer into every title.
+    for (const side of ["first", "marker"] as const) {
+      const build: FirstRun = (given, closes, asOf) => changing(side, dropped)(given, closes, asOf);
+      const leaking: FirstRun = (given, closes, asOf) => {
+        const result = alerts(build(given, closes, asOf));
+        return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, title: `${firing.text.title} ${valueOf(given.issuer)}` } })) };
+      };
+      const unmatched = side === "first" ? `unmatched ${first} in the marker run` : `unmatched ${first}`;
+      expect(faults(leaking), side).toEqual([unmatched, ...keys.slice(1).map((key) => `identifier ${key} title`)]);
+    }
+  });
+
+  test("identifiers in the shapes the loader takes: every golden case holds with a CUSIP and an ISIN, and a build that copies either one is a fault", () => {
+    // Both values are built here, so that no string in the shape of an identifier is written in
+    // this file: eight characters and the one check digit the loader takes, then that CUSIP inside
+    // an ISIN. Neither is a real security's.
+    const stem = ["KEEL", "X".repeat(4)].join("");
+    const isinOf = (cusip: string): string => ["ZZ", cusip, "0"].join("");
+    const identified = (id: string, cusip: string): { terms: Terms; warnings: string[] } => {
+      const term = (name: string, value: string): string[] => [`  ${name}:`, `    value: "${value}"`, "    status: primary", '    source: "supplement"'];
+      const block = ["identifiers:", ...term("cusip", cusip), ...term("isin", isinOf(cusip)), "issuer:"].join("\n");
+      const loaded = loadTerms(readGolden(id).yaml.replace(/^issuer:/m, block), "terms.yaml");
+      if (!loaded.ok) throw new Error(`${id}: the terms with identifiers did not load`);
+      return { terms: loaded.terms, warnings: loaded.warnings.map((warning) => warning.code) };
+    };
+    const digits = [..."0123456789"].map((digit) => ({ digit, warnings: identified("g03-live", `${stem}${digit}`).warnings }));
+    expect(digits.filter((tried) => tried.warnings.length > 0).map((tried) => tried.warnings)).toEqual(Array.from({ length: 9 }, () => ["cusip-check-digit"]));
+    const cusip = `${stem}${digits.find((tried) => tried.warnings.length === 0)?.digit ?? ""}`;
+    const isin = isinOf(cusip);
+    expect(cusip).toMatch(/^[0-9A-Z]{9}$/);
+    expect(isin).toMatch(/^[A-Z]{2}[0-9A-Z]{9}[0-9]$/);
+
+    // Every golden case on its own date: the loader takes the identifiers, and they change no firing.
+    let firings = 0;
+    for (const id of goldenIds()) {
+      const own = golden(id);
+      const { terms, warnings } = identified(id, cusip);
+      expect(warnings, id).toEqual([]);
+      expect(terms, id).toEqual({ ...own.terms, identifiers: { cusip: primary(cusip), isin: primary(isin) } });
+      expect(identifying(terms).slice(-2), id).toEqual([cusip, isin]);
+      const plain = adapterRun(own.terms, own.closes, own.asOf);
+      const result = adapterRun(terms, own.closes, own.asOf);
+      if (plain.kind !== "alerts" || result.kind !== "alerts") {
+        expect(result, id).toEqual(plain);
+        continue;
+      }
+      expect(honestyFaults(terms, own.closes, own.asOf, result), id).toEqual([]);
+      expect(result.firings, id).toEqual(plain.firings);
+      firings += result.firings.length;
+    }
+    expect(firings).toBe(11);
+
+    // A build that copies an identifier into a field of every firing, as written or in lower case,
+    // and one that copies only a value in the shape of an ISIN, as a check written for words would miss.
+    const shaped: FirstRun = (given, closes, asOf) => {
+      const result = adapterRun(given, closes, asOf);
+      const found = identifying(given).find((value) => /^[A-Z]{2}[0-9A-Z]{9}[0-9]$/.test(value));
+      if (result.kind !== "alerts" || found === undefined) return result;
+      return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, detail: `${firing.text.detail} ${found}` } })) };
+    };
+    const BUILDS: Array<[field: keyof Firing["text"], build: FirstRun, written: string]> = [
+      ["title", substituting("title", (given) => valueOf(given.identifiers?.cusip)), cusip],
+      ["notMeaning", substituting("notMeaning", (given) => valueOf(given.identifiers?.cusip).toLowerCase()), cusip.toLowerCase()],
+      ["detail", substituting("detail", (given) => valueOf(given.identifiers?.isin)), isin],
+      ["happened", substituting("happened", (given) => valueOf(given.identifiers?.isin).toLowerCase()), isin.toLowerCase()],
+      ["detail", shaped, isin],
+    ];
+    // Four stale rows with no closes, and a call with its amount in detail.
+    const g02 = golden("g02-called-second");
+    const RUNS: Array<[id: string, closes: Close[], asOf: string, keys: string[]]> = [
+      ["g03-live", [], golden("g03-live").asOf, ["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"]],
+      ["g02-called-second", g02.closes.filter((close) => close.date <= "2026-12-01"), "2026-12-01", ["A4:2026-12-01"]],
+    ];
+    for (const [id, closes, asOf, keys] of RUNS) {
+      const { terms } = identified(id, cusip);
+      const clean = adapterRun(terms, closes, asOf);
+      if (clean.kind !== "alerts") throw new Error("invalid");
+      expect(clean.firings.map((firing) => firing.key), id).toEqual(keys);
+      expect(honestyFaults(terms, closes, asOf, clean), id).toEqual([]);
+      for (const [field, build, written] of BUILDS) {
+        const faulty = build(terms, closes, asOf);
+        if (faulty.kind !== "alerts") throw new Error("invalid");
+        expect(faulty.firings.map((firing) => firing.text[field]), `${id} ${field}`).toEqual(clean.firings.map((firing) => `${firing.text[field]} ${written}`));
+        expect(honestyFaults(terms, closes, asOf, faulty, build), `${id} ${field}`).toEqual(keys.map((key) => `identifier ${key} ${field}`));
+      }
+    }
   });
 
   test("the run checks can fail: a state that fires again, and a state another order of closes would not give", () => {
@@ -990,7 +1661,7 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     let firings = 0;
     for (const run of goldenRuns()) {
       if (run.result.kind !== "alerts") continue;
-      expect(honestyFaults(run.terms, run.result), run.name).toEqual([]);
+      expect(honestyFaults(run.terms, run.closes, run.asOf, run.result), run.name).toEqual([]);
       firings += run.result.firings.length;
     }
     expect(firings).toBe(50);
