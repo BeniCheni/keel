@@ -443,11 +443,19 @@ describe("AC8: alertView copies the engine's results", () => {
   const DEEP_FINAL = "g07-final-deep";
   const ABOVE_CALL = "g04-final-above-call";
   const BELOW_BOUNDARY = "g06-final-below-boundary";
-  const WORST_AT_BOUNDARY = "g06-final-below-boundary on 2031-02-26, its final valuation date";
+  const WORST_AT_BOUNDARY = "g06-final-below-boundary on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
     return { terms: g05.terms, closes: [...g05.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, "1/1"))], asOf: day };
+  };
+  /** The same input with barrier.level at document and only its closes up to `last`. */
+  const documented = (given: { terms: Terms; closes: Close[]; asOf: string }, last: string): { terms: Terms; closes: Close[]; asOf: string } => {
+    const terms = clone(given.terms);
+    const level = terms.barrier.level;
+    if (level.status === "unknown" || level.status === "conflict") throw new Error("no barrier level");
+    terms.barrier.level = sourced(level.value, "document");
+    return { terms, closes: given.closes.filter((close) => close.date <= last), asOf: given.asOf };
   };
   /** The rows that carry a payout, each with its place in the schedule. */
   const paying = (rows: ReadonlyArray<{ kind: string; scheduleIndex: number | null; date: string; outcome: string; payoutCents: number | null }>): string[] =>
@@ -478,9 +486,13 @@ describe("AC8: alertView copies the engine's results", () => {
     // so the row's outcome, worst and payoutCents are compared at that boundary: the one final row
     // below the barrier above is far below it (#87, F10).
     [BELOW_BOUNDARY, () => golden(BELOW_BOUNDARY)],
-    // And the same golden on its final valuation date, so the metrics' worst is compared one step
-    // below the barrier too: no metrics above have a worst at 59.99% (#87, the metrics copy).
-    [WORST_AT_BOUNDARY, () => ({ ...golden(BELOW_BOUNDARY), asOf: "2031-02-26" })],
+    // And the same golden a day after its final valuation date, with the closes up to that date,
+    // so the metrics' worst is compared one step below the barrier too: no metrics above have a
+    // worst at 59.99%. Its metrics rest on a barrier level that is not primary, so their unverified
+    // paths are compared below the barrier as well: the one case above with a worst below the
+    // barrier has none. And they are dated a day before asOf, so the date compared at 59.99% is
+    // not asOf (#87, the metrics copy).
+    [WORST_AT_BOUNDARY, () => documented({ ...golden(BELOW_BOUNDARY), asOf: "2031-02-27" }, "2031-02-26")],
   ];
 
   for (const [name, input] of CASES) {
@@ -564,13 +576,20 @@ describe("AC8: alertView copies the engine's results", () => {
       }
       if (name === WORST_AT_BOUNDARY) {
         // The metrics this case was added for are there, in the engine's result and in the view:
-        // dated the final valuation date, with the worst member at 5999/10000. The view's barrier
-        // beside it is 3/5, so that worst is one step below the barrier.
-        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst } : null).toEqual({ date: "2031-02-26", worst: { ticker: "CHRL", ratio: "5999/10000" } });
-        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier } : null).toEqual({
+        // dated the final valuation date, a day before asOf, with the worst member at 5999/10000
+        // and barrier.level unverified. The view's barrier beside it is 3/5, so that worst is one
+        // step below the barrier.
+        expect(asOf).toBe("2031-02-27");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "CHRL", ratio: "5999/10000" },
+          unverified: ["barrier.level"],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
           date: "2031-02-26",
           worst: { ticker: "CHRL", ratio: "5999/10000" },
           barrier: "3/5",
+          unverified: ["barrier.level"],
         });
       }
 
