@@ -156,17 +156,29 @@ const adapterRun: FirstRun = (terms, closes, asOf) => evaluateAlerts({ terms, vi
 // The stem of every marker, built here: it occurs in no fixed copy.
 const MARKER = ["Zq", "x".repeat(3), "Jv"].join("");
 
+/** A marker in another spelling: its letter `i` changes case when bit `i` of `spelling` is set. */
+function spelled(marker: string, spelling: number): string {
+  let letter = 0;
+  const other = (char: string): string => (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase());
+  return [...marker].map((char) => (other(char) !== char && ((spelling >> letter++) & 1) === 1 ? other(char) : char)).join("");
+}
+
 /**
- * The same terms with each issuer and identifier value, a conflict's candidates included, replaced
- * by a marker: one marker for each distinct value, so a conflict keeps as many values as it had.
- * Every status and source stays.
+ * The same terms and closes under one renaming. Each issuer and identifier value, a conflict's
+ * candidates included, is replaced by a marker: one marker for each distinct value, so a conflict
+ * keeps as many values as it had. Every status and source stays.
  *
  * A marker is the stem and a number: the first number whose marker is, in any case, no issuer or
  * identifier value of the terms, no member ticker and no marker already chosen. So no terms can
  * hold their own marker. As a value it would stand for itself, and the marker run would repeat its
  * substitution; as a ticker, the marker run alone would screen it.
+ *
+ * A member ticker that equals one of those values in some case is renamed with it, in the terms and
+ * in the closes: to another spelling of that value's marker, one for each such ticker. The rules
+ * screen a ticker that equals a value in any case, so the marker run screens that ticker as the
+ * first run does. Every other ticker stays.
  */
-function marked(terms: Terms): Terms {
+function marked(terms: Terms, closes: readonly Close[]): { terms: Terms; closes: Close[] } {
   const copy = clone(terms);
   const taken = new Set([...identifying(terms), ...terms.underlyings.members.map((member) => member.ticker)].map((name) => name.toLowerCase()));
   const markers = new Map<string, string>();
@@ -189,7 +201,19 @@ function marked(terms: Terms): Terms {
   mark(copy.issuer);
   mark(copy.identifiers?.cusip);
   mark(copy.identifiers?.isin);
-  return copy;
+  const tickers = new Map<string, string>();
+  const spellings = new Map<string, number>();
+  for (const member of copy.underlyings.members) {
+    const marker = [...markers].find(([value]) => value.toLowerCase() === member.ticker.toLowerCase())?.[1];
+    if (marker === undefined) continue;
+    if (!tickers.has(member.ticker)) {
+      const spelling = (spellings.get(marker) ?? 0) + 1;
+      spellings.set(marker, spelling);
+      tickers.set(member.ticker, spelled(marker, spelling));
+    }
+    member.ticker = tickers.get(member.ticker) ?? member.ticker;
+  }
+  return { terms: copy, closes: closes.map((close) => ({ ...close, ticker: tickers.get(close.ticker) ?? close.ticker })) };
 }
 
 /** A firing's five text fields and its thread, by name. */
@@ -231,18 +255,17 @@ function loadedGolden(id: string, edit: (yaml: string) => string): Terms {
  *
  * Fixed copy that happens to equal an issuer or identifier value is not a substitution (S05, Text).
  * So a field that holds such a value, in any case, is a fault only when it differs from the same
- * field of the same firing in the marker run: `evaluate` on the same closes and day, given the terms
- * with those values replaced by markers. Text the values did not put there is the same in both
- * runs. A member ticker equal to one of the values is screened in one run and not in the other, so
- * the comparison cannot judge such terms and refuses them: the core honesty file's adversarial
- * members hold that case.
+ * field of the same firing in the marker run: `evaluate` on the same day, given the terms and closes
+ * that `marked` renames. Text the values did not put there is the same in both runs, the label of a
+ * member whose ticker equals a value included: `marked` renames that ticker with its value, so both
+ * runs screen it.
  */
 function honestyFaults(terms: Terms, closes: Close[], asOf: string, result: Alerts, evaluate: FirstRun = adapterRun): string[] {
   const faults: string[] = [];
   const count = result.state.members.length;
   const named = identifying(terms).map((value) => value.toLowerCase());
-  if (terms.underlyings.members.some((member) => named.includes(member.ticker.toLowerCase()))) throw new Error("a member ticker equals an issuer or identifier value");
-  const twin = evaluate(marked(terms), closes, asOf);
+  const renamed = marked(terms, closes);
+  const twin = evaluate(renamed.terms, renamed.closes, asOf);
   if (twin.kind !== "alerts") throw new Error("the marker run is invalid");
   const twins = new Map(twin.firings.map((firing) => [firing.key, new Map(fieldsOf(firing))]));
   for (const firing of result.firings) {
@@ -1110,20 +1133,105 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     }
 
     // The marker run replaces each value, with one marker for each distinct value, and nothing else.
-    expect(identifying(marked(terms))).toEqual([`${MARKER}1`, `${MARKER}2`, `${MARKER}3`]);
-    expect({ ...marked(terms), issuer: terms.issuer, identifiers: terms.identifiers }).toEqual(terms);
-    expect(marked(terms).issuer).toEqual(revalued(terms.issuer, `${MARKER}1`));
+    expect(identifying(marked(terms, []).terms)).toEqual([`${MARKER}1`, `${MARKER}2`, `${MARKER}3`]);
+    expect({ ...marked(terms, []).terms, issuer: terms.issuer, identifiers: terms.identifiers }).toEqual(terms);
+    expect(marked(terms, []).terms.issuer).toEqual(revalued(terms.issuer, `${MARKER}1`));
+    // No ticker of these terms equals a value, so the closes are the same closes.
+    expect(marked(terms, g02.closes).closes).toEqual(g02.closes);
     const conflicted = clone(terms);
     conflicted.issuer = conflictTerm("Worst", "Information");
     expect(identifying(conflicted)).toEqual(["Worst", "Information", "Observation", "Worst"]);
-    expect(identifying(marked(conflicted))).toEqual([`${MARKER}1`, `${MARKER}2`, `${MARKER}3`, `${MARKER}1`]);
-    // A ticker equal to a value is screened in one run and not in the other: such terms are refused.
-    expect(terms.underlyings.members[0]?.ticker).toBe("ALFA");
-    const equal = clone(terms);
-    equal.issuer = revalued(equal.issuer, "alfa");
-    const refused = adapterRun(equal, g02.closes, g02.asOf);
-    if (refused.kind !== "alerts") throw new Error("invalid");
-    expect(() => honestyFaults(equal, g02.closes, g02.asOf, refused)).toThrow("a member ticker equals an issuer or identifier value");
+    expect(identifying(marked(conflicted, []).terms)).toEqual([`${MARKER}1`, `${MARKER}2`, `${MARKER}3`, `${MARKER}1`]);
+  });
+
+  test("a member ticker that equals the issuer is screened in both runs: the adapter's result holds, each rule still fails, and a build that prints the value or the ticker is a fault", () => {
+    const g03 = golden("g03-live");
+    const day = g03.asOf;
+    const g03With = (issuer: string, ticker = "ALFA"): Terms =>
+      loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', `value: "${issuer}"`).replace('ticker: "ALFA"', `ticker: "${ticker}"`));
+    const alerts = (result: AlertResult): Alerts => {
+      if (result.kind !== "alerts") throw new Error("invalid");
+      return result;
+    };
+    const STALE = ["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"];
+    const screened = ["underlying 1", "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`);
+
+    // The issuer is the first ticker in lower case. The rules screen that ticker, and nothing is a fault.
+    const terms = g03With("alfa");
+    expect(terms.underlyings.members.map((member) => member.ticker)).toEqual(["ALFA", "BRVO", "CHRL", "DLTA"]);
+    const clean = alerts(adapterRun(terms, [], day));
+    expect(clean.firings.map((firing) => firing.key)).toEqual(STALE);
+    expect(clean.firings.map((firing) => firing.text.title)).toEqual(screened);
+    expect(honestyFaults(terms, [], day, clean)).toEqual([]);
+
+    // Every other rule is still held on these terms: the footer, an amount, a digit run, a copy word, a key and the state.
+    const key = STALE[0] ?? "";
+    const withFirst = (change: (firing: Firing) => Firing): Alerts => ({ ...clean, firings: clean.firings.map((firing, index) => (index === 0 ? change(clone(firing)) : firing)) });
+    const withText = (field: keyof Firing["text"], value: string): Alerts => withFirst((firing) => ({ ...firing, text: { ...firing.text, [field]: value } }));
+    const faults = (result: Alerts): string[] => honestyFaults(terms, [], day, result);
+    expect(faults(withText("footer", `${FOOTER} `))).toEqual([`footer ${key}`]);
+    expect(faults(withText("title", "$1"))).toEqual([`dollar ${key} title`]);
+    expect(faults(withText("detail", String(10 ** 8)))).toEqual([`nine-digits ${key} detail`]);
+    expect(faults(withText("notMeaning", "on hold."))).toEqual([`copy-word ${key} notMeaning`]);
+    expect(faults(withFirst((firing) => ({ ...firing, thread: "A8:stale:ALFA" })))).toEqual([`identifier ${key} thread`, `thread ${key} A8:stale:ALFA`]);
+    expect(faults({ ...clean, state: { ...clean.state, a8: { ...clean.state.a8, stale: ["ALFA"] } } })).toEqual(["a8.stale ALFA"]);
+    // And the value in a result that no build of the marker run repeats: by hand, in any case.
+    expect(faults(withText("title", "No recent close for ALFA"))).toEqual([`identifier ${key} title`]);
+    expect(faults(withText("happened", "Alfa"))).toEqual([`identifier ${key} happened`]);
+
+    // A build that copies the issuer into a field, as it is written or in the ticker's case.
+    for (const written of [(value: string) => value, (value: string) => value.toUpperCase()]) {
+      const build = substituting("happened", (given) => written(valueOf(given.issuer)));
+      const leaky = alerts(build(terms, [], day));
+      expect(leaky.firings.map((firing) => firing.text.happened)).toEqual(clean.firings.map((firing) => `${firing.text.happened} ${written("alfa")}`));
+      expect(honestyFaults(terms, [], day, leaky, build)).toEqual(STALE.map((stale) => `identifier ${stale} happened`));
+    }
+    // A build that does not screen: it prints the first member's ticker where its label belongs.
+    const unscreened: FirstRun = (given, closes, asOf) => {
+      const result = alerts(adapterRun(given, closes, asOf));
+      const first = given.underlyings.members[0]?.ticker ?? "";
+      const printed = (text: string): string => text.replaceAll("underlying 1", first);
+      return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, title: printed(firing.text.title), happened: printed(firing.text.happened) } })) };
+    };
+    const printing = alerts(unscreened(terms, [], day));
+    expect(printing.firings.map((firing) => firing.text.title)).toEqual(MEMBER_ORDER.map((label) => `No recent close for ${label}`));
+    expect(honestyFaults(terms, [], day, printing, unscreened)).toEqual(
+      clean.firings.flatMap((firing) => (["title", "happened"] as const).filter((field) => firing.text[field].includes("underlying 1")).map((field) => `identifier ${firing.key} ${field}`)),
+    );
+    expect(honestyFaults(terms, [], day, printing, unscreened)).toContain(`identifier ${key} title`);
+
+    // The issuer is a word of every title and a ticker in another case: the word stays fixed copy,
+    // with no closes and with closes that put the screened member in a band.
+    const worded = g03With("close", "CLOSE");
+    expect(worded.underlyings.members.map((member) => member.ticker)).toEqual(["CLOSE", "BRVO", "CHRL", "DLTA"]);
+    const none = alerts(adapterRun(worded, [], day));
+    expect(none.firings.map((firing) => firing.text.title)).toEqual(screened);
+    expect(honestyFaults(worded, [], day, none)).toEqual([]);
+    const closes = MEMBER_ORDER.map((member) => ({ ...closeFor(member, day, "13/20"), ticker: member === "ALFA" ? "CLOSE" : member }));
+    const banded = alerts(adapterRun(worded, closes, day));
+    expect(brief(banded.firings)).toEqual(["A1 A1:elevated:2028-01-14 A1 info"]);
+    expect(banded.firings.map((firing) => fieldsOf(firing).filter(([, text]) => text.toLowerCase().includes("close")).map(([name]) => name))).toEqual([["happened"]]);
+    expect(banded.firings.map((firing) => fieldsOf(firing).filter(([, text]) => text.includes("underlying 1")).map(([name]) => name))).toEqual([["happened"]]);
+    expect(honestyFaults(worded, closes, day, banded)).toEqual([]);
+
+    // The marker run renames the ticker with its value, in the terms and in the closes, and nothing else.
+    const renamed = marked(terms, g03.closes);
+    const ticker = spelled(`${MARKER}1`, 1);
+    expect(ticker).not.toBe(`${MARKER}1`);
+    expect(ticker.toLowerCase()).toBe(`${MARKER}1`.toLowerCase());
+    expect(identifying(renamed.terms)).toEqual([`${MARKER}1`]);
+    expect(renamed.terms.underlyings.members.map((member) => member.ticker)).toEqual([ticker, "BRVO", "CHRL", "DLTA"]);
+    expect(g03.closes.some((close) => close.ticker === "ALFA")).toBe(true);
+    expect(renamed.closes).toEqual(g03.closes.map((close) => (close.ticker === "ALFA" ? { ...close, ticker } : close)));
+    expect(alerts(adapterRun(renamed.terms, [], day)).firings).toEqual(clean.firings);
+    // Two tickers that equal the value, which no loaded terms hold, get two spellings of its marker.
+    const twice = clone(terms);
+    const second = twice.underlyings.members[1];
+    if (second === undefined) throw new Error("no second member");
+    second.ticker = "Alfa";
+    expect(marked(twice, []).terms.underlyings.members.map((member) => member.ticker)).toEqual([ticker, spelled(`${MARKER}1`, 2), "CHRL", "DLTA"]);
+    expect(new Set([`${MARKER}1`, ticker, spelled(`${MARKER}1`, 2)].map((name) => name.toLowerCase())).size).toBe(1);
+    expect(new Set([`${MARKER}1`, ticker, spelled(`${MARKER}1`, 2)]).size).toBe(3);
   });
 
   test("a marker is never a value or a ticker of the terms: an issuer that is the first marker, in any case, and a ticker that is", () => {
@@ -1151,7 +1259,7 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
       if (leaky.kind !== "alerts") throw new Error("invalid");
       expect(leaky.firings.map((firing) => firing.text.detail)).toEqual(clean.firings.map((firing) => `${firing.text.detail} ${written(issuer)}`));
       expect(honestyFaults(terms, [], g03.asOf, leaky, build), issuer).toEqual(clean.firings.map((firing) => `identifier ${firing.key} detail`));
-      expect(identifying(marked(terms)), issuer).toEqual([`${MARKER}2`]);
+      expect(identifying(marked(terms, []).terms), issuer).toEqual([`${MARKER}2`]);
     }
 
     // A ticker is the first marker, and the issuer a word of every title. The adapter's own result
@@ -1163,7 +1271,7 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     if (clean.kind !== "alerts") throw new Error("invalid");
     expect(clean.firings.map((firing) => firing.text.title)).toEqual([ticker, "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`));
     expect(honestyFaults(terms, [], g03.asOf, clean)).toEqual([]);
-    expect(identifying(marked(terms))).toEqual([`${MARKER}2`]);
+    expect(identifying(marked(terms, []).terms)).toEqual([`${MARKER}2`]);
 
     // Each number is the first free one: past the values, the tickers and the markers before it.
     const crowded = clone(g03.terms);
@@ -1172,7 +1280,7 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     const third = crowded.underlyings.members[2];
     if (third === undefined) throw new Error("no third member");
     third.ticker = `${MARKER}3`.toUpperCase();
-    expect(identifying(marked(crowded))).toEqual([`${MARKER}5`, `${MARKER}6`, `${MARKER}7`, `${MARKER}5`]);
+    expect(identifying(marked(crowded, []).terms)).toEqual([`${MARKER}5`, `${MARKER}6`, `${MARKER}7`, `${MARKER}5`]);
   });
 
   test("the run checks can fail: a state that fires again, and a state another order of closes would not give", () => {
