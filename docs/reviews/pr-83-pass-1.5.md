@@ -213,3 +213,23 @@ Added by the PM on 2026-12-09 (America/New_York), after Beni merged #83.
   - The fix for #84, as an ordinary sensitive-path PR.
   - A spec correction naming the four export pins the S05 spec missed ("Yes, widen").
   - The `AGENTS.md` line for the records seat's no-CI-re-run ruling of 2026-12-05, still owed from before.
+
+## The records PR's merge
+
+- **The merge:** this brief's records PR, #85, merged at 13:50:42 EST on 2026-12-09 (18:50:42Z) as squash `c7780ef`, from the reviewed head `2d6e6a1` (`gh pr view 85 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`).
+  - Its parent is `e426800`, #83's squash (`git rev-parse 'c7780ef^'`).
+  - Its tree equals the reviewed head's. After `git fetch origin pull/85/head`, `git rev-parse 'c7780ef^{tree}' 'FETCH_HEAD^{tree}'` prints `3e0c18b…` twice.
+  - The squash changes 5 files, with 549 insertions (`git diff --shortstat c7780ef^ c7780ef`).
+  - It carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B c7780ef`).
+- **CI on the push to `main`:** run 48378742883 is red, though nothing in the squash caused it.
+  - GitHub never gave its `cell (macos-latest, node 26)` job a runner. That job was cancelled with "The job was not acquired by Runner of type hosted even after multiple attempts", so `verify` failed. The other four jobs passed. The sources are `gh api repos/BeniCheni/keel/commits/c7780ef2494cf3caba7aead2dcf5ec7641f63c16/check-runs` and the cancelled job's `annotations`.
+  - Nobody re-ran it.
+  - The same tree had six check-runs `success` on the reviewed head `2d6e6a1`, after the authorized re-run below (`gh api repos/BeniCheni/keel/commits/2d6e6a1a88f51c06bbcef0d2a88a65dd11a6d424/check-runs`).
+- **The reviews:**
+  - Its records cold read ([7558828471](https://github.com/BeniCheni/keel/pull/85#issuecomment-7558828471), Codex) found F1 to F3 (Medium).
+  - Re-read 1 ([7560411647](https://github.com/BeniCheni/keel/pull/85#issuecomment-7560411647)) found F1 and F3 fixed, F2 fixed in part, and F4 (Medium) new.
+  - Re-read 2 ([7561552593](https://github.com/BeniCheni/keel/pull/85#issuecomment-7561552593)), the last a records PR gets, found F1 to F4 fixed and F5 High: the reviewed head's macOS runner was never acquired. It gave the verdict "Not mergeable".
+    - On Beni's ruling "PM re-runs it (Recommended)", the PM ran `gh run rerun 48368520820 --failed`. Attempt 2 passed at 13:44:50 EST (`gh api repos/BeniCheni/keel/actions/runs/48368520820`), and Beni then merged.
+  - Findings: F1 to F5.
+
+This merge line rides in PR #86's records PR.
