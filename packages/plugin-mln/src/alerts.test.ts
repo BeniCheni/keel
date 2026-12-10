@@ -153,19 +153,31 @@ type FirstRun = (terms: Terms, closes: Close[], asOf: string) => AlertResult;
 
 const adapterRun: FirstRun = (terms, closes, asOf) => evaluateAlerts({ terms, view: alertView(terms, closes, asOf, cal), closes, asOf }, null, cal);
 
-// A marker built here, which occurs in no fixed copy.
+// The stem of every marker, built here: it occurs in no fixed copy.
 const MARKER = ["Zq", "x".repeat(3), "Jv"].join("");
 
 /**
  * The same terms with each issuer and identifier value, a conflict's candidates included, replaced
  * by a marker: one marker for each distinct value, so a conflict keeps as many values as it had.
  * Every status and source stays.
+ *
+ * A marker is the stem and a number: the first number whose marker is, in any case, no issuer or
+ * identifier value of the terms, no member ticker and no marker already chosen. So no terms can
+ * hold their own marker. As a value it would stand for itself, and the marker run would repeat its
+ * substitution; as a ticker, the marker run alone would screen it.
  */
 function marked(terms: Terms): Terms {
   const copy = clone(terms);
+  const taken = new Set([...identifying(terms), ...terms.underlyings.members.map((member) => member.ticker)].map((name) => name.toLowerCase()));
   const markers = new Map<string, string>();
   const markerOf = (value: string): string => {
-    const made = markers.get(value) ?? `${MARKER}${String(markers.size + 1)}`;
+    let made = markers.get(value);
+    for (let number = 1; made === undefined; number += 1) {
+      const next = `${MARKER}${String(number)}`;
+      if (taken.has(next.toLowerCase())) continue;
+      taken.add(next.toLowerCase());
+      made = next;
+    }
     markers.set(value, made);
     return made;
   };
@@ -183,6 +195,31 @@ function marked(terms: Terms): Terms {
 /** A firing's five text fields and its thread, by name. */
 function fieldsOf(firing: Firing): Array<[string, string]> {
   return [...Object.entries(firing.text), ["thread", firing.thread]];
+}
+
+/** A term's one value. */
+function valueOf(term: Term<string> | undefined): string {
+  if (term === undefined || term.status === "unknown" || term.status === "conflict") throw new Error("term has no value");
+  return term.value;
+}
+
+/** The adapter's run with one value of the terms it is given added to a field of every firing, as a build that substitutes would. */
+function substituting(field: keyof Firing["text"], value: (given: Terms) => string): FirstRun {
+  return (given, closes, asOf) => {
+    const result = adapterRun(given, closes, asOf);
+    if (result.kind !== "alerts") return result;
+    return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, [field]: `${firing.text[field]} ${value(given)}` } })) };
+  };
+}
+
+/** A golden's terms as the loader gives them once `edit` has changed their YAML: every value in them is one the loader accepts. */
+function loadedGolden(id: string, edit: (yaml: string) => string): Terms {
+  const yaml = readGolden(id).yaml;
+  const edited = edit(yaml);
+  if (edited === yaml) throw new Error(`${id}: the edit changed nothing`);
+  const loaded = loadTerms(edited, "terms.yaml");
+  if (!loaded.ok) throw new Error(`${id}: the edited terms did not load`);
+  return loaded.terms;
 }
 
 /**
@@ -1039,18 +1076,6 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     const terms = clone(g02.terms);
     terms.issuer = revalued(terms.issuer, "Information");
     terms.identifiers = { cusip: primary("Observation"), isin: primary("Worst") };
-    const valueOf = (term: Term<string> | undefined): string => {
-      if (term === undefined || term.status === "unknown" || term.status === "conflict") throw new Error("term has no value");
-      return term.value;
-    };
-    /** The adapter's run with one value of the terms it is given added to a field of every firing, as a build that substitutes would. */
-    const substituting =
-      (field: keyof Firing["text"], value: (given: Terms) => string): FirstRun =>
-      (given, closes, asOf) => {
-        const result = adapterRun(given, closes, asOf);
-        if (result.kind !== "alerts") return result;
-        return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, [field]: `${firing.text[field]} ${value(given)}` } })) };
-      };
     const BUILDS: Array<[field: keyof Firing["text"], value: (given: Terms) => string]> = [
       ["title", (given) => valueOf(given.issuer)],
       ["detail", (given) => valueOf(given.identifiers?.cusip)],
@@ -1099,6 +1124,55 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     const refused = adapterRun(equal, g02.closes, g02.asOf);
     if (refused.kind !== "alerts") throw new Error("invalid");
     expect(() => honestyFaults(equal, g02.closes, g02.asOf, refused)).toThrow("a member ticker equals an issuer or identifier value");
+  });
+
+  test("a marker is never a value or a ticker of the terms: an issuer that is the first marker, in any case, and a ticker that is", () => {
+    const g03 = golden("g03-live");
+    const first = `${MARKER}1`;
+    const g03With = (issuer: string, ticker = "ALFA"): Terms =>
+      loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', `value: "${issuer}"`).replace('ticker: "ALFA"', `ticker: "${ticker}"`));
+
+    // The issuer is the first marker. A build that copies it into detail is a fault in every
+    // firing: with the first marker for it, the marker run would hold the same text.
+    const CASES: Array<[issuer: string, written: (value: string) => string]> = [
+      [first, (value) => value],
+      [first.toUpperCase(), (value) => value],
+      [first.toLowerCase(), (value) => value.toUpperCase()],
+    ];
+    for (const [issuer, written] of CASES) {
+      const terms = g03With(issuer);
+      expect(identifying(terms)).toEqual([issuer]);
+      const clean = adapterRun(terms, [], g03.asOf);
+      if (clean.kind !== "alerts") throw new Error("invalid");
+      expect(clean.firings.map((firing) => firing.key)).toEqual(["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"]);
+      expect(honestyFaults(terms, [], g03.asOf, clean), issuer).toEqual([]);
+      const build = substituting("detail", (given) => written(valueOf(given.issuer)));
+      const leaky = build(terms, [], g03.asOf);
+      if (leaky.kind !== "alerts") throw new Error("invalid");
+      expect(leaky.firings.map((firing) => firing.text.detail)).toEqual(clean.firings.map((firing) => `${firing.text.detail} ${written(issuer)}`));
+      expect(honestyFaults(terms, [], g03.asOf, leaky, build), issuer).toEqual(clean.firings.map((firing) => `identifier ${firing.key} detail`));
+      expect(identifying(marked(terms)), issuer).toEqual([`${MARKER}2`]);
+    }
+
+    // A ticker is the first marker, and the issuer a word of every title. The adapter's own result
+    // breaks no rule: with the first marker for the issuer, the marker run alone would screen the ticker.
+    const ticker = first.toUpperCase();
+    const terms = g03With("close", ticker);
+    expect(terms.underlyings.members.map((member) => member.ticker)).toEqual([ticker, "BRVO", "CHRL", "DLTA"]);
+    const clean = adapterRun(terms, [], g03.asOf);
+    if (clean.kind !== "alerts") throw new Error("invalid");
+    expect(clean.firings.map((firing) => firing.text.title)).toEqual([ticker, "BRVO", "CHRL", "DLTA"].map((label) => `No recent close for ${label}`));
+    expect(honestyFaults(terms, [], g03.asOf, clean)).toEqual([]);
+    expect(identifying(marked(terms))).toEqual([`${MARKER}2`]);
+
+    // Each number is the first free one: past the values, the tickers and the markers before it.
+    const crowded = clone(g03.terms);
+    crowded.issuer = conflictTerm(first, `${MARKER}2`.toLowerCase());
+    crowded.identifiers = { cusip: primary(`${MARKER}4`.toUpperCase()), isin: primary(first) };
+    const third = crowded.underlyings.members[2];
+    if (third === undefined) throw new Error("no third member");
+    third.ticker = `${MARKER}3`.toUpperCase();
+    expect(identifying(marked(crowded))).toEqual([`${MARKER}5`, `${MARKER}6`, `${MARKER}7`, `${MARKER}5`]);
   });
 
   test("the run checks can fail: a state that fires again, and a state another order of closes would not give", () => {
