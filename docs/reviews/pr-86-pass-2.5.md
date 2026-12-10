@@ -9,6 +9,8 @@
 
 *#86 merged from `3c2ca29` as `fe04b7e`. The handoff block below is the one that ran, with the seat's `#NNN` replaced by `#87`, the issue the PM filed for F10.*
 
+*By #88's records cold read, F2, the PM corrected one count in the Verification table. The seat's chat reply said 4 checker edits were killed; its comment says 3, and that dropping the outcome test's `views` equals `engine` line survives as a repeat of the row-by-row test.*
+
 *The seat's reply ended with notes on its own conduct and its folders. Those are summarized in `pr-86-pass-1.5.md`, "After Pass 2.5", and left out here.*
 
 **Seat.** A fresh Claude Code session, `claude-opus-5-5` at `xhigh` per `get_session self`. The head `3c2ca29db35d12e2a624ab22b9fb8518aa7e61ba`, tree `00c5e8c5bd1fb29c3bf74105fa680d676a5d0259` and base `c7780ef2494cf3caba7aead2dcf5ec7641f63c16` matched `git ls-remote` at 11:00, at 11:17 and again before posting.
@@ -63,7 +65,7 @@ At Pass 2, the builder's round 1 had accepted and fixed F1–F6.
 | After each run | `git status` printed 0 lines; `KEEL_DATA_DIR` had 0 entries |
 | Determinism (the skill's command) and `pnpm verify:network` | Exit 0 |
 | Pass M (`payoff.py fixtures/golden/`) | 13 cases, 0 disagreements |
-| Mutants | 25 of the body's 50 rows reproduce their claimed counts. The sweep over the six outcome values: 4 killed, and the 2 that pass (`not-called`, `unknown`) behave the same as the code, since the engine never pays on them. My 7 boundary edits to the adapter: 4 killed, 3 at 59.99% survive (F10). 4 edits to the checker and a 1-cent overpay: all killed. |
+| Mutants | 25 of the body's 50 rows reproduce their claimed counts. The sweep over the six outcome values: 4 killed, and the 2 that pass (`not-called`, `unknown`) behave the same as the code, since the engine never pays on them. My 7 boundary edits to the adapter: 4 killed, 3 at 59.99% survive (F10). 3 edits to the checker and a 1-cent overpay: all killed. |
 | CI | All 11 commits show 6 of 6 checks `success` |
 | Authorship | 11 commits, all by Claude (Fable 5.2 trailer), none by Codex; Codex cold-read all 11 |
 | Privacy | Tripwire 0 hits per class, with planted controls hitting once in each; the private-list scan found 0 lines in every source, exit 0 |

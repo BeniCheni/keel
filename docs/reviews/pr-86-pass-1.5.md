@@ -323,7 +323,7 @@ Pass 2.5 is https://github.com/BeniCheni/keel/pull/86#issuecomment-7592584329, p
 
 The PM accepts F10 and F11.
 
-**Conduct disclosures in Pass 2.5's reply to the PM.** The public comment gives only a short form of the first of these.
+**Conduct disclosures in Pass 2.5's reply to the PM.** The public comment's "Setup notes" give a short form of all three. (This sentence was corrected after #88's records cold read, F3; it had said the comment covered only the first.)
 - **A private folder.** One command ran `ls` on a private folder outside the repo, with its output discarded. Nothing in it was opened, read or printed. The comment says the same.
 - **The guard.** One shell call that only touched the scratchpad ran without the step-3 guard. No package code ran in it.
 - **The command sandbox.** The clone, `gh` calls, the gate and the mutant runs ran with the app's command sandbox off. A sandboxed gate run failed on sandbox limits and was discarded.
@@ -347,6 +347,11 @@ Added by the PM on 2026-12-10 (America/New_York), after Beni merged #86.
   - Its parent is `c7780ef` and its tree is `00c5e8c`, the reviewed head's (`git log -1 --format='%T %P' fe04b7e`).
   - It changes 1 file, 687 insertions and 16 deletions (`git diff --shortstat fe04b7e^ fe04b7e`).
   - Its message is Pass 2.5's handoff, with `#NNN` replaced by `#87`. It carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B fe04b7e`).
+- **CI on the push to `main`:** run 48610879283 is red, though nothing in the squash caused it.
+  - GitHub never gave its `swift` job a runner. That job was cancelled with "The job was not acquired by Runner of type hosted even after multiple attempts", so `verify` failed. The four cells passed. The sources are `gh api repos/BeniCheni/keel/commits/fe04b7e7065de893004d264ec5aded785b145660/check-runs` and `gh api repos/BeniCheni/keel/check-runs/149382632323/annotations`.
+  - Nobody re-ran it.
+  - The same tree had six check-runs `success` at the reviewed head `3c2ca29` (`gh api repos/BeniCheni/keel/commits/3c2ca29db35d12e2a624ab22b9fb8518aa7e61ba/check-runs`).
+  - This line was added after #88's records cold read, F1.
 - **In all:**
   - 11 commits, all Claude's (`git log --format='%h %an' c7780ef..3c2ca29`). Each was cold-read by Codex: 2 at Pass 1, 7 at Pass 2 and 2 at the re-read.
   - Findings F1 to F11:
