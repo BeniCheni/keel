@@ -1373,6 +1373,82 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     }
   });
 
+  test("identifiers in the shapes the loader takes: every golden case holds with a CUSIP and an ISIN, and a build that copies either one is a fault", () => {
+    // Both values are built here, so that no string in the shape of an identifier is written in
+    // this file: eight characters and the one check digit the loader takes, then that CUSIP inside
+    // an ISIN. Neither is a real security's.
+    const stem = ["KEEL", "X".repeat(4)].join("");
+    const isinOf = (cusip: string): string => ["ZZ", cusip, "0"].join("");
+    const identified = (id: string, cusip: string): { terms: Terms; warnings: string[] } => {
+      const term = (name: string, value: string): string[] => [`  ${name}:`, `    value: "${value}"`, "    status: primary", '    source: "supplement"'];
+      const block = ["identifiers:", ...term("cusip", cusip), ...term("isin", isinOf(cusip)), "issuer:"].join("\n");
+      const loaded = loadTerms(readGolden(id).yaml.replace(/^issuer:/m, block), "terms.yaml");
+      if (!loaded.ok) throw new Error(`${id}: the terms with identifiers did not load`);
+      return { terms: loaded.terms, warnings: loaded.warnings.map((warning) => warning.code) };
+    };
+    const digits = [..."0123456789"].map((digit) => ({ digit, warnings: identified("g03-live", `${stem}${digit}`).warnings }));
+    expect(digits.filter((tried) => tried.warnings.length > 0).map((tried) => tried.warnings)).toEqual(Array.from({ length: 9 }, () => ["cusip-check-digit"]));
+    const cusip = `${stem}${digits.find((tried) => tried.warnings.length === 0)?.digit ?? ""}`;
+    const isin = isinOf(cusip);
+    expect(cusip).toMatch(/^[0-9A-Z]{9}$/);
+    expect(isin).toMatch(/^[A-Z]{2}[0-9A-Z]{9}[0-9]$/);
+
+    // Every golden case on its own date: the loader takes the identifiers, and they change no firing.
+    let firings = 0;
+    for (const id of goldenIds()) {
+      const own = golden(id);
+      const { terms, warnings } = identified(id, cusip);
+      expect(warnings, id).toEqual([]);
+      expect(terms, id).toEqual({ ...own.terms, identifiers: { cusip: primary(cusip), isin: primary(isin) } });
+      expect(identifying(terms).slice(-2), id).toEqual([cusip, isin]);
+      const plain = adapterRun(own.terms, own.closes, own.asOf);
+      const result = adapterRun(terms, own.closes, own.asOf);
+      if (plain.kind !== "alerts" || result.kind !== "alerts") {
+        expect(result, id).toEqual(plain);
+        continue;
+      }
+      expect(honestyFaults(terms, own.closes, own.asOf, result), id).toEqual([]);
+      expect(result.firings, id).toEqual(plain.firings);
+      firings += result.firings.length;
+    }
+    expect(firings).toBe(11);
+
+    // A build that copies an identifier into a field of every firing, as written or in lower case,
+    // and one that copies only a value in the shape of an ISIN, as a check written for words would miss.
+    const shaped: FirstRun = (given, closes, asOf) => {
+      const result = adapterRun(given, closes, asOf);
+      const found = identifying(given).find((value) => /^[A-Z]{2}[0-9A-Z]{9}[0-9]$/.test(value));
+      if (result.kind !== "alerts" || found === undefined) return result;
+      return { ...result, firings: result.firings.map((firing) => ({ ...firing, text: { ...firing.text, detail: `${firing.text.detail} ${found}` } })) };
+    };
+    const BUILDS: Array<[field: keyof Firing["text"], build: FirstRun, written: string]> = [
+      ["title", substituting("title", (given) => valueOf(given.identifiers?.cusip)), cusip],
+      ["notMeaning", substituting("notMeaning", (given) => valueOf(given.identifiers?.cusip).toLowerCase()), cusip.toLowerCase()],
+      ["detail", substituting("detail", (given) => valueOf(given.identifiers?.isin)), isin],
+      ["happened", substituting("happened", (given) => valueOf(given.identifiers?.isin).toLowerCase()), isin.toLowerCase()],
+      ["detail", shaped, isin],
+    ];
+    // Four stale rows with no closes, and a call with its amount in detail.
+    const g02 = golden("g02-called-second");
+    const RUNS: Array<[id: string, closes: Close[], asOf: string, keys: string[]]> = [
+      ["g03-live", [], golden("g03-live").asOf, ["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"]],
+      ["g02-called-second", g02.closes.filter((close) => close.date <= "2026-12-01"), "2026-12-01", ["A4:2026-12-01"]],
+    ];
+    for (const [id, closes, asOf, keys] of RUNS) {
+      const { terms } = identified(id, cusip);
+      const clean = adapterRun(terms, closes, asOf);
+      if (clean.kind !== "alerts") throw new Error("invalid");
+      expect(clean.firings.map((firing) => firing.key), id).toEqual(keys);
+      expect(honestyFaults(terms, closes, asOf, clean), id).toEqual([]);
+      for (const [field, build, written] of BUILDS) {
+        const faulty = build(terms, closes, asOf);
+        if (faulty.kind !== "alerts") throw new Error("invalid");
+        expect(faulty.firings.map((firing) => firing.text[field]), `${id} ${field}`).toEqual(clean.firings.map((firing) => `${firing.text[field]} ${written}`));
+        expect(honestyFaults(terms, closes, asOf, faulty, build), `${id} ${field}`).toEqual(keys.map((key) => `identifier ${key} ${field}`));
+      }
+    }
+  });
+
   test("the run checks can fail: a state that fires again, and a state another order of closes would not give", () => {
     const g03 = golden("g03-live");
     const view = alertView(g03.terms, g03.closes, "2028-01-21", cal);
