@@ -169,9 +169,10 @@ function spelled(marker: string, spelling: number): string {
  * keeps as many values as it had. Every status and source stays.
  *
  * A marker is the stem and a number: the first number whose marker is, in any case, no issuer or
- * identifier value of the terms, no member ticker and no marker already chosen. So no terms can
- * hold their own marker. As a value it would stand for itself, and the marker run would repeat its
- * substitution; as a ticker, the marker run alone would screen it.
+ * identifier value of the terms, no member ticker, no ticker of the closes and no marker already
+ * chosen. So no input can hold its own marker. As a value it would stand for itself, and the marker
+ * run would repeat its substitution; as a ticker, the marker run alone would screen it; as the
+ * ticker of a close no member has, a renamed member would take that close in the marker run alone.
  *
  * A member ticker that equals one of those values in some case is renamed with it, in the terms and
  * in the closes: to another spelling of that value's marker, one for each such ticker. The rules
@@ -180,7 +181,7 @@ function spelled(marker: string, spelling: number): string {
  */
 function marked(terms: Terms, closes: readonly Close[]): { terms: Terms; closes: Close[] } {
   const copy = clone(terms);
-  const taken = new Set([...identifying(terms), ...terms.underlyings.members.map((member) => member.ticker)].map((name) => name.toLowerCase()));
+  const taken = new Set([...identifying(terms), ...terms.underlyings.members.map((member) => member.ticker), ...closes.map((close) => close.ticker)].map((name) => name.toLowerCase()));
   const markers = new Map<string, string>();
   const markerOf = (value: string): string => {
     let made = markers.get(value);
@@ -1370,6 +1371,67 @@ describe("AC9 on golden terms: the honesty rules hold on the adapter's view of e
     if (third === undefined) throw new Error("no third member");
     third.ticker = `${MARKER}3`.toUpperCase();
     expect(identifying(marked(crowded, []).terms)).toEqual([`${MARKER}5`, `${MARKER}6`, `${MARKER}7`, `${MARKER}5`]);
+  });
+
+  test("a marker is never a ticker of the closes: a close no member has, whose ticker spells the first marker, is in neither run a close of the renamed member", () => {
+    const g03 = golden("g03-live");
+    const day = g03.asOf;
+    const first = `${MARKER}1`;
+    const STALE = ["A8:stale:m1:2028-01-14", "A8:stale:m2:2028-01-14", "A8:stale:m3:2028-01-14", "A8:stale:m4:2028-01-14"];
+    const g03With = (issuer: string, ticker: string): Terms =>
+      loadedGolden("g03-live", (yaml) => yaml.replace('value: "Example Bank SA"', `value: "${issuer}"`).replace('ticker: "ALFA"', `ticker: "${ticker}"`));
+    const alerts = (result: AlertResult): Alerts => {
+      if (result.kind !== "alerts") throw new Error("invalid");
+      return result;
+    };
+    /** A close on the day, at its member's initial level, under a ticker no member has. */
+    const orphan = (ticker: string): Close => ({ ...closeFor("ALFA", day, "1/1"), ticker });
+
+    // The issuer is the first ticker in lower case, so the marker run renames that ticker. The one
+    // close is under the ticker it would get were the first marker free, or under another spelling
+    // of that marker. No member has that ticker: the rules give what they give with no closes, and
+    // the result breaks no rule. Were the renamed member to take the close, the marker run would
+    // lose its first firing.
+    const terms = g03With("alfa", "ALFA");
+    const none = alerts(adapterRun(terms, [], day));
+    expect(none.firings.map((firing) => firing.key)).toEqual(STALE);
+    for (const ticker of [spelled(first, 1), spelled(first, 2), first, first.toUpperCase(), first.toLowerCase()]) {
+      const closes = [orphan(ticker)];
+      const plain = alerts(adapterRun(terms, closes, day));
+      expect(plain, ticker).toEqual(none);
+      expect(plain.firings[0]?.text.title, ticker).toBe("No recent close for underlying 1");
+      expect(honestyFaults(terms, closes, day, plain), ticker).toEqual([]);
+      // A build that copies the issuer is still a fault in every firing, with that close given.
+      const build = substituting("detail", (given) => valueOf(given.issuer).toUpperCase());
+      const leaky = alerts(build(terms, closes, day));
+      expect(leaky.firings.map((firing) => firing.text.detail), ticker).toEqual(none.firings.map((firing) => `${firing.text.detail} ALFA`));
+      expect(honestyFaults(terms, closes, day, leaky, build), ticker).toEqual(STALE.map((stale) => `identifier ${stale} detail`));
+      // The marker is the second, the member is renamed to a spelling of it, and the close is as it came.
+      const renamed = marked(terms, closes);
+      expect(identifying(renamed.terms), ticker).toEqual([`${MARKER}2`]);
+      expect(renamed.terms.underlyings.members.map((member) => member.ticker), ticker).toEqual([spelled(`${MARKER}2`, 1), "BRVO", "CHRL", "DLTA"]);
+      expect(renamed.closes, ticker).toEqual(closes);
+    }
+    // The same close as a close of the first member is one the rules use: its firing is gone.
+    expect(alerts(adapterRun(terms, [orphan("ALFA")], day)).firings.map((firing) => firing.key)).toEqual(STALE.slice(1));
+
+    // With closes the rules do use, renamed with their member, and the close no member has: the
+    // band firing of the screened member holds, where the issuer is also a word of the copy.
+    const worded = g03With("close", "CLOSE");
+    const used = MEMBER_ORDER.map((member) => ({ ...closeFor(member, day, "13/20"), ticker: member === "ALFA" ? "CLOSE" : member }));
+    const banded = alerts(adapterRun(worded, used, day));
+    expect(brief(banded.firings)).toEqual(["A1 A1:elevated:2028-01-14 A1 info"]);
+    for (const closes of [[...used, orphan(spelled(first, 1))], [orphan(spelled(first, 1)), ...used]]) {
+      expect(alerts(adapterRun(worded, closes, day))).toEqual(banded);
+      expect(honestyFaults(worded, closes, day, banded)).toEqual([]);
+      const renamed = marked(worded, closes);
+      expect(renamed.terms.underlyings.members.map((member) => member.ticker)).toEqual([spelled(`${MARKER}2`, 1), "BRVO", "CHRL", "DLTA"]);
+      expect(renamed.closes.map((close) => close.ticker).sort()).toEqual(["BRVO", "CHRL", "DLTA", spelled(first, 1), spelled(`${MARKER}2`, 1)].sort());
+    }
+    // A marker past the tickers of the closes as well: the first free number is the fourth.
+    const crowded = marked(terms, [orphan(first.toUpperCase()), orphan(`${MARKER}2`.toLowerCase()), orphan(spelled(`${MARKER}3`, 1))]);
+    expect(identifying(crowded.terms)).toEqual([`${MARKER}4`]);
+    expect(crowded.terms.underlyings.members.map((member) => member.ticker)).toEqual([spelled(`${MARKER}4`, 1), "BRVO", "CHRL", "DLTA"]);
   });
 
   test("the firings of the two runs pair by key, one to one: a firing either run lacks or repeats is a fault of its own, and its fixed footer is no substitution", () => {
