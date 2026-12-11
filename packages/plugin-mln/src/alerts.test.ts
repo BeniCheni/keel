@@ -450,12 +450,22 @@ describe("AC8: alertView copies the engine's results", () => {
     const day = "2029-06-01";
     return { terms: g05.terms, closes: [...g05.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, "1/1"))], asOf: day };
   };
-  /** The same input with barrier.level at document and only its closes up to `last`. */
+  // A second source, of kind document, for the term that `documented` moves to document.
+  const TERM_SHEET = "term-sheet";
+  const TERM_SHEET_FILE = "sources/term-sheet.pdf";
+  /**
+   * The same input with barrier.level at document and only its closes up to `last`. The level cites
+   * a source of kind document, registered here beside the supplement, which stays primary for every
+   * other term: the loader takes a term only when its status and its source's kind agree (S01,
+   * Schema versus loader), so these are terms a note can be loaded with (#89, F1).
+   */
   const documented = (given: { terms: Terms; closes: Close[]; asOf: string }, last: string): { terms: Terms; closes: Close[]; asOf: string } => {
     const terms = clone(given.terms);
     const level = terms.barrier.level;
     if (level.status === "unknown" || level.status === "conflict") throw new Error("no barrier level");
-    terms.barrier.level = sourced(level.value, "document");
+    if (TERM_SHEET in terms.sources) throw new Error("the terms already have this source");
+    terms.sources[TERM_SHEET] = { kind: "document", file: TERM_SHEET_FILE };
+    terms.barrier.level = { value: level.value, status: "document", source: TERM_SHEET };
     return { terms, closes: given.closes.filter((close) => close.date <= last), asOf: given.asOf };
   };
   /** The rows that carry a payout, each with its place in the schedule. */
@@ -743,6 +753,46 @@ describe("AC8: alertView copies the engine's results", () => {
     const view = alertView(terms, closes, asOf, cal);
     expect(view.metrics.kind === "metrics" ? view.metrics.unverified : null).toEqual(["barrier.level"]);
     expect(view.metrics.kind === "metrics" ? view.metrics.barrier : null).toBe("3/5");
+  });
+
+  test("the two cases with barrier.level at document hold terms the loader gives, with the level on a source of kind document, and their views list it unverified", () => {
+    // The same change written in a golden's YAML: the level's status, the source it cites and that
+    // source's entry. Each of the three is made once, or the YAML is not the one this was written for.
+    const once = (yaml: string, find: string, put: string): string => {
+      if (yaml.split(find).length !== 2) throw new Error(`expected once: ${find}`);
+      return yaml.replace(find, put);
+    };
+    const LEVEL = 'barrier:\n  level:\n    value: 6000\n    status: primary\n    source: "supplement"\n';
+    const SUPPLEMENT = 'sources:\n  supplement:\n    kind: primary\n    file: "sources/supplement.pdf"\n';
+    const atDocumentStatus = (yaml: string): string => once(yaml, LEVEL, LEVEL.replace("status: primary", "status: document"));
+    const onTermSheet = (yaml: string): string =>
+      once(
+        once(atDocumentStatus(yaml), 'status: document\n    source: "supplement"\n', `status: document\n    source: "${TERM_SHEET}"\n`),
+        SUPPLEMENT,
+        `${SUPPLEMENT}  ${TERM_SHEET}:\n    kind: document\n    file: "${TERM_SHEET_FILE}"\n`,
+      );
+    for (const [name, id] of [
+      [WORST_AT_BOUNDARY, BELOW_BOUNDARY],
+      [WORST_AT_BARRIER, FINAL_PAYOUT],
+    ] as const) {
+      const input = CASES.find(([given]) => given === name)?.[1];
+      if (input === undefined) throw new Error(`${name} is not a case`);
+      const { terms, closes, asOf } = input();
+      // The case's terms are, value for value, the terms the loader gives for that YAML.
+      expect(terms, name).toStrictEqual(loadedGolden(id, onTermSheet));
+      const level = terms.barrier.level;
+      expect(level, name).toEqual({ value: 6000, status: "document", source: TERM_SHEET });
+      expect(terms.sources, name).toEqual({ supplement: { kind: "primary", file: "sources/supplement.pdf" }, [TERM_SHEET]: { kind: "document", file: TERM_SHEET_FILE } });
+      // This check can fail: the same level left on the supplement, a source of kind primary, is
+      // refused by the loader, at that term's source.
+      const refused = loadTerms(atDocumentStatus(readGolden(id).yaml), "terms.yaml");
+      expect(refused.ok ? "loaded" : refused.errors.map((error) => `${error.code} ${error.path}`), name).toEqual(["source-kind barrier.level.source"]);
+      // And on loadable terms the engine and the view still list the level as unverified.
+      const metrics = noteMetrics(terms, closes, asOf);
+      const view = alertView(terms, closes, asOf, cal);
+      expect(metrics.kind === "metrics" ? metrics.unverified : null, name).toEqual(["barrier.level"]);
+      expect(view.metrics.kind === "metrics" ? view.metrics.unverified : null, name).toEqual(["barrier.level"]);
+    }
   });
 
   test("g03-live: the barrier is 3/5, and the engine's metrics have no barrier field", () => {
