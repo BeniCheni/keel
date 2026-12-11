@@ -451,6 +451,7 @@ describe("AC8: alertView copies the engine's results", () => {
   const BELOW_FULL_CALL = "g04-final-above-call on 2031-02-26, with call.level at 100.00%, its closes before that date and every member at 99.99% on it";
   const AT_FULL_CALL = "g04-final-above-call on 2031-02-26, with call.level at 100.00%, its closes before that date and every member at 100.00% on it";
   const UNDER_HIGHER_CALL = "g04-final-above-call on 2031-02-26, with call.level at 100.01%, its closes before that date and every member at 100.00% on it";
+  const ON_CALL = "g04-final-above-call on 2031-02-26, with its closes before that date and every member at 95.00% on it";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
@@ -557,6 +558,12 @@ describe("AC8: alertView copies the engine's results", () => {
     // the call and pays par. The one final row at 1/1 above is on its call level, where writing
     // final-above-call for every final row at 1/1 changes nothing; here it does (#89, F5).
     [UNDER_HIGHER_CALL, () => finalAt("1/1", 10001)],
+    // And metrics whose worst is exactly on the golden's call level, 95.00%, while the evaluation
+    // is final-fixed: on the final valuation date, with every member at 95.00% on it. The golden
+    // on its own date holds a final row at 95.00%, but its evaluation is matured and its metrics
+    // measure a later close, so the metrics' worst was compared at 95.00% in no final-fixed
+    // case (#89, F6).
+    [ON_CALL, () => finalAt("19/20")],
   ];
 
   for (const [name, input] of CASES) {
@@ -781,6 +788,35 @@ describe("AC8: alertView copies the engine's results", () => {
           unverified: [],
         });
       }
+      if (name === ON_CALL) {
+        // The metrics this case was added for are there, in the engine's result and in the view,
+        // beside a final-fixed evaluation: dated the final valuation date, which is asOf, with the
+        // worst exactly on the call level of 19/20. The final row of that date holds the same
+        // worst: on the call level is above the call, so it pays the principal and the premium,
+        // 142500 cents. The four members are level, and the engine names the first.
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        expect(asOf).toBe("2031-02-26");
+        expect(valueOf(terms.dates.final_valuation)).toBe("2031-02-26");
+        expect(formatRatio(levelRatio(called.value))).toBe("19/20");
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("final-fixed");
+        expect(view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind).toBe("final-fixed");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "19/20" },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "19/20" },
+          barrier: "3/5",
+          unverified: [],
+        });
+        expect(evaluation.kind === "evaluated" ? finalRows(evaluation.rows) : null).toEqual(["2031-02-26 final-above-call ALFA 19/20 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? finalRows(view.evaluation.rows) : null).toEqual(["2031-02-26 final-above-call ALFA 19/20 142500"]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+      }
 
       if (metrics.kind === "metrics") {
         if (view.metrics.kind !== "metrics") throw new Error("the view dropped the metrics");
@@ -881,7 +917,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics"]);
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
