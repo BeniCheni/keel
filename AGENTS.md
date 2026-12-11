@@ -15,7 +15,7 @@ Claude builds slices by default. Codex builds a slice only on Beni's word for th
 | Seat | Who | Model pin | Fallback | Does | Never |
 | --- | --- | --- | --- | --- | --- |
 | Owner | Beni (human) | n/a | n/a | Rules on scope, numbering and forks; runs the merge and tag commands (Merge gate names the one exception); merges and tags every release; merges every sensitive-path PR | n/a |
-| Planner (PM) | Claude, in Claude Code or Cowork | Sonnet 5.5 High on records, docs and logistics slices (Sonnet 5.5 Medium allowed for pure logistics), Opus 5.5 High on code slices, Opus 5.5 Extra High or Fable 5.2 on sensitive-path planning and hard design as Beni rules | Opus 5.5 High for the Sonnet pins, none for the Opus and Fable pins | Slice specs, build prompts, Executive Handoff Briefs for design, Pass 0 and 1.5 briefs, the Pass 2.5 seat's prompt, records; before a Fable build, checks the Fable share and asks Beni whether a Fable cold review is waiting | Plans on Haiku; writes code; reviews a PR it wrote any line of |
+| Planner (PM) | Claude, in Claude Code or Cowork | Sonnet 5.5 High on records, docs and logistics planning (Sonnet 5.5 Medium allowed for pure logistics), Opus 5.5 High on code planning, and on sensitive-path planning and hard design, as Beni rules each time, either Opus 5.5 Extra High or Fable 5.2 at the effort Beni rules each time | Opus 5.5 High for the Sonnet pins, none for the Opus and Fable pins | Slice specs, build prompts, Executive Handoff Briefs for design, Pass 0 and 1.5 briefs, the Pass 2.5 seat's prompt, records; before a Fable build, checks the Fable share and asks Beni whether a Fable cold review is waiting | Plans on Haiku; writes code; reviews a PR it wrote any line of |
 | Designer | Claude Design | n/a | n/a | Design briefs and prototypes against `packages/ui/tokens.css` | Commits prototypes (`design/` stays local) |
 | Builder | Claude Code, in a session that is not the PM's; Codex on Beni's word for that slice | Claude: Fable 5.2 High on sensitive-path slices, Opus 5.5 Extra High otherwise. Codex: GPT-6.2 Sol High | none | One slice per draft PR, every commit green, a claims list in the PR body; every fix and every rework that review sends back | Reviews its own work; merges a release |
 | Pre-read | Claude Code, a fresh session that is neither the builder's nor the PM's, on a sensitive-path slice Claude builds on Fable 5.2 | Opus 5.5 Extra High | none | Reads the build before the Pass 0 brief; its findings go only to the builder | Posts on the PR; writes a record; reaches a brief or a reviewer; counts as a cold read |
@@ -25,7 +25,7 @@ Claude builds slices by default. Codex builds a slice only on Beni's word for th
 | Pass 2.5 synthesis | Claude, fresh session, not the PM's, the builder's or the pre-read's | On a Codex build: Fable 5.2 High on sensitive-path PRs, Opus 5.5 High otherwise. On a Claude build, never the builder's model: Opus 5.5 Extra High after a Fable build, Fable 5.2 High after an Opus build | On a Codex build: Opus 5.5 High. On a Claude build: none | Re-runs every number at the head, gives the cold read of any Codex-authored commit, writes the executive brief, evaluates the merge gate; findings only | Runs in a session that wrote the build or any fix; commits a fix |
 | Records and fast-track cold read | Codex, fresh session; a fresh Claude session when Codex wrote any of the PR's commits | Codex: GPT-6.2 Sol High. Claude: Sonnet 5.5 High | none | The one cold read of a records or fast-track PR, one short PR comment | Gives the cold read of a commit its vendor wrote |
 
-By Beni's ruling of 2026-12-11, the PM stops at sensitive-path work, a release or version number, or a seat-routing ruling and asks Beni “Switch?”, even at the first prompt, and changes model only on Beni's word at one of those triggers.
+By Beni's ruling of 2026-12-11, the PM stops at sensitive-path work, a release or version number, or a seat-routing ruling and asks Beni, in one word, to switch model. The PM does not judge for itself whether its model is enough, even at the first prompt. The PM changes model or effort on Beni's word at one of those triggers, never silently mid-pass. A switch Beni gives at a trigger is the one change the PM may make within a pass. The fallback is the only other way the PM may change model or effort.
 
 Independence rules:
 
@@ -47,7 +47,7 @@ Seat conduct:
 - A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing. The builder pushes its fix commits one at a time, so that each gets its own CI run.
 - Review seats save no memory notes. Memory is a channel between seats that no brief or seat prompt covers.
 
-Model pins are as of 2026-11-29, re-dated by Beni's rulings of that day; the Claude pins on a Codex build carried forward unchanged. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
+Model pins are as of 2026-11-29, re-dated by Beni's rulings of that day, except the Planner row, as of Beni's ruling of 2026-12-11; the Claude pins on a Codex build carried forward unchanged. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
 
 ## Hard rules
 
