@@ -447,6 +447,8 @@ describe("AC8: alertView copies the engine's results", () => {
   const WORST_AT_BARRIER = "g05-final-fixed-par on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
   const LIVE_BELOW_BARRIER = "g03-live on 2028-01-14, with its closes before that date and every member at 59.99% on it";
   const LIVE_AT_BARRIER = "g03-live on 2028-01-14, with its closes before that date and every member at 60.00% on it";
+  const BELOW_CALL = "g04-final-above-call on 2031-02-26, with its closes before that date and every member at 94.99% on it";
+  const BELOW_FULL_CALL = "g04-final-above-call on 2031-02-26, with call.level at 100.00%, its closes before that date and every member at 99.99% on it";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
@@ -456,6 +458,17 @@ describe("AC8: alertView copies the engine's results", () => {
   const liveAt = (ratio: string): { terms: Terms; closes: Close[]; asOf: string } => {
     const g03 = golden("g03-live");
     return { terms: g03.terms, closes: [...g03.closes.filter((close) => close.date < g03.asOf), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, g03.asOf, ratio))], asOf: g03.asOf };
+  };
+  /**
+   * g04-final-above-call on its final valuation date, 2031-02-26, with its closes before that date
+   * and, on it, every member at `ratio` of its initial. With `callLevel`, in basis points, the terms
+   * are the ones the loader gives for the golden's YAML with that call level in place of its 9500.
+   */
+  const finalAt = (ratio: string, callLevel?: number): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g04 = golden(ABOVE_CALL);
+    const day = "2031-02-26";
+    const terms = callLevel === undefined ? g04.terms : loadedGolden(ABOVE_CALL, (yaml) => yaml.replace("call:\n  level:\n    value: 9500\n", `call:\n  level:\n    value: ${String(callLevel)}\n`));
+    return { terms, closes: [...g04.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, ratio))], asOf: day };
   };
   // A second source, of kind document, for the term that `documented` moves to document.
   const TERM_SHEET = "term-sheet";
@@ -475,6 +488,9 @@ describe("AC8: alertView copies the engine's results", () => {
     terms.barrier.level = { value: level.value, status: "document", source: TERM_SHEET };
     return { terms, closes: given.closes.filter((close) => close.date <= last), asOf: given.asOf };
   };
+  /** The final rows, each with its outcome, its worst member and ratio, and its payout. */
+  const finalRows = (rows: ReadonlyArray<{ kind: string; date: string; outcome: string; worst: { ticker: string; ratio: string } | null; payoutCents: number | null }>): string[] =>
+    rows.filter((row) => row.kind === "final").map((row) => `${row.date} ${row.outcome} ${row.worst === null ? "no worst" : `${row.worst.ticker} ${row.worst.ratio}`} ${String(row.payoutCents)}`);
   /** The rows that carry a payout, each with its place in the schedule. */
   const paying = (rows: ReadonlyArray<{ kind: string; scheduleIndex: number | null; date: string; outcome: string; payoutCents: number | null }>): string[] =>
     rows.filter((row) => row.payoutCents !== null).map((row) => `${row.kind} ${String(row.scheduleIndex)} ${row.date} ${row.outcome} ${String(row.payoutCents)}`);
@@ -521,6 +537,13 @@ describe("AC8: alertView copies the engine's results", () => {
     // initial on g03-live's own date, after its history (#89, F2).
     [LIVE_BELOW_BARRIER, () => liveAt("5999/10000")],
     [LIVE_AT_BARRIER, () => liveAt("3/5")],
+    // And one step below the call level, on the final valuation date: a final row and metrics
+    // whose worst is at 94.99% under the golden's call level of 95.00%, and at 99.99% under a call
+    // level of 100.00%. Every final row and every metrics above sits on a call level or far from
+    // one, so the copy of the row's outcome, worst and payoutCents, and of the metrics' worst, was
+    // compared on no input where one step decides between par and the premium (#89, F3 and F4).
+    [BELOW_CALL, () => finalAt("9499/10000")],
+    [BELOW_FULL_CALL, () => finalAt("9999/10000", 10000)],
   ];
 
   for (const [name, input] of CASES) {
@@ -658,6 +681,35 @@ describe("AC8: alertView copies the engine's results", () => {
           unverified: [],
         });
       }
+      if (name === BELOW_CALL || name === BELOW_FULL_CALL) {
+        // The row and the metrics this case was added for are there, in the engine's results and
+        // in the view, on the final valuation date itself. The final row's worst is one step below
+        // the call level, so it is not above the call: it pays par, 100000 cents, and no premium.
+        // The metrics of that date hold the same worst. The four members are level, and the engine
+        // names the first.
+        const [ratio, call] = name === BELOW_CALL ? ["9499/10000", "19/20"] : ["9999/10000", "1/1"];
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        expect(asOf).toBe("2031-02-26");
+        expect(valueOf(terms.dates.final_valuation)).toBe("2031-02-26");
+        expect(formatRatio(levelRatio(called.value))).toBe(call);
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("final-fixed");
+        expect(evaluation.kind === "evaluated" ? finalRows(evaluation.rows) : null).toEqual([`2031-02-26 final-at-or-above-barrier ALFA ${ratio} 100000`]);
+        expect(view.evaluation.kind === "evaluated" ? finalRows(view.evaluation.rows) : null).toEqual([`2031-02-26 final-at-or-above-barrier ALFA ${ratio} 100000`]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio },
+          barrier: "3/5",
+          unverified: [],
+        });
+      }
 
       if (metrics.kind === "metrics") {
         if (view.metrics.kind !== "metrics") throw new Error("the view dropped the metrics");
@@ -758,7 +810,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics"]);
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
