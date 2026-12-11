@@ -445,10 +445,17 @@ describe("AC8: alertView copies the engine's results", () => {
   const BELOW_BOUNDARY = "g06-final-below-boundary";
   const WORST_AT_BOUNDARY = "g06-final-below-boundary on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
   const WORST_AT_BARRIER = "g05-final-fixed-par on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
+  const LIVE_BELOW_BARRIER = "g03-live on 2028-01-14, with its closes before that date and every member at 59.99% on it";
+  const LIVE_AT_BARRIER = "g03-live on 2028-01-14, with its closes before that date and every member at 60.00% on it";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
     return { terms: g05.terms, closes: [...g05.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, "1/1"))], asOf: day };
+  };
+  /** g03-live on its own date, with its closes before that date and, on it, every member at `ratio` of its initial. */
+  const liveAt = (ratio: string): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g03 = golden("g03-live");
+    return { terms: g03.terms, closes: [...g03.closes.filter((close) => close.date < g03.asOf), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, g03.asOf, ratio))], asOf: g03.asOf };
   };
   // A second source, of kind document, for the term that `documented` moves to document.
   const TERM_SHEET = "term-sheet";
@@ -508,6 +515,12 @@ describe("AC8: alertView copies the engine's results", () => {
     // dated a day before asOf and resting on a barrier level that is not primary. No metrics above
     // have a worst equal to their barrier (#87, the metrics copy).
     [WORST_AT_BARRIER, () => documented(golden(FINAL_PAYOUT), "2031-02-26")],
+    // And the same two sides of the barrier on a live note, the one state where the alert rules
+    // read the metrics' worst against the barrier: A1 does not run on the two cases above, whose
+    // evaluations are final-fixed. Every member closes at 59.99%, and then at 60.00%, of its
+    // initial on g03-live's own date, after its history (#89, F2).
+    [LIVE_BELOW_BARRIER, () => liveAt("5999/10000")],
+    [LIVE_AT_BARRIER, () => liveAt("3/5")],
   ];
 
   for (const [name, input] of CASES) {
@@ -625,6 +638,26 @@ describe("AC8: alertView copies the engine's results", () => {
           unverified: ["barrier.level"],
         });
       }
+      if (name === LIVE_BELOW_BARRIER || name === LIVE_AT_BARRIER) {
+        // The metrics this case was added for are there, in the engine's result and in the view,
+        // beside a live evaluation: dated asOf, with the worst at the case's ratio under a barrier
+        // of 3/5. The four members are level, and the engine names the first.
+        const ratio = name === LIVE_BELOW_BARRIER ? "5999/10000" : "3/5";
+        expect(asOf).toBe("2028-01-14");
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("live");
+        expect(view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind).toBe("live");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2028-01-14",
+          worst: { ticker: "ALFA", ratio },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2028-01-14",
+          worst: { ticker: "ALFA", ratio },
+          barrier: "3/5",
+          unverified: [],
+        });
+      }
 
       if (metrics.kind === "metrics") {
         if (view.metrics.kind !== "metrics") throw new Error("the view dropped the metrics");
@@ -725,7 +758,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics"]);
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
@@ -824,6 +857,25 @@ describe("AC8: alertView copies the engine's results", () => {
     const bare = alertView(g03.terms, [], g03.asOf, cal);
     expect(bare.metrics).toEqual({ kind: "unavailable", reasons: [{ code: "no-close" }] });
     expect(bare.metrics).toEqual(noteMetrics(g03.terms, [], g03.asOf));
+  });
+
+  test("g03-live with every member at 59.99% and then at 60.00% on 2028-01-14: a first run on the view fires A1 Below and then A1 Elevated", () => {
+    // The alert rules read the band from the view's worst and barrier: Below when the worst is
+    // under the barrier, Elevated when it is on the barrier, which is not Below (S05, A1, Bands).
+    // The key is A1, the band and asOf. So a view with another worst at either ratio fires another
+    // band, or none (#89, F2).
+    for (const [name, ratio, band] of [
+      [LIVE_BELOW_BARRIER, "5999/10000", "below"],
+      [LIVE_AT_BARRIER, "3/5", "elevated"],
+    ] as const) {
+      const input = CASES.find(([given]) => given === name)?.[1];
+      if (input === undefined) throw new Error(`${name} is not a case`);
+      const { terms, closes, asOf } = input();
+      const { view, result } = firstRun(terms, closes, asOf);
+      expect(brief(of(result, "A1")), name).toEqual([`A1 A1:${band}:2028-01-14 A1 notice`]);
+      expect(result.state.a1, name).toEqual({ band, lastFired: { band, date: "2028-01-14" } });
+      expect(view.metrics.kind === "metrics" ? `${view.metrics.worst.ratio} under ${view.metrics.barrier}` : null, name).toBe(`${ratio} under 3/5`);
+    }
   });
 
   test("g01-called-first on 2026-11-30, one trading day before its next scheduled date: no A3 reminder", () => {
