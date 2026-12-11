@@ -25,7 +25,7 @@ Claude builds slices by default. Codex builds a slice only on Beni's word for th
 | Pass 2.5 synthesis | Claude, fresh session, not the PM's, the builder's or the pre-read's | On a Codex build: Fable 5.2 High on sensitive-path PRs, Opus 5.5 High otherwise. On a Claude build, never the builder's model: Opus 5.5 Extra High after a Fable build, Fable 5.2 High after an Opus build | On a Codex build: Opus 5.5 High. On a Claude build: none | Re-runs every number at the head, gives the cold read of any Codex-authored commit, writes the executive brief, evaluates the merge gate; findings only | Runs in a session that wrote the build or any fix; commits a fix |
 | Records and fast-track cold read | Codex, fresh session; a fresh Claude session when Codex wrote any of the PR's commits | Codex: GPT-6.2 Sol High. Claude: Sonnet 5.5 High | none | The one cold read of a records or fast-track PR, one short PR comment | Gives the cold read of a commit its vendor wrote |
 
-By Beni's ruling of 2026-12-11, the PM stops at Tier 3 or sensitive-path work, a release or version number, or a seat-routing ruling and asks Beni “Switch?”, even at the first prompt, and changes model only on Beni's word at one of those triggers.
+By Beni's ruling of 2026-12-11, the PM stops at sensitive-path work, a release or version number, or a seat-routing ruling and asks Beni “Switch?”, even at the first prompt, and changes model only on Beni's word at one of those triggers.
 
 Independence rules:
 
