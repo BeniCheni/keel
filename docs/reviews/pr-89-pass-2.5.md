@@ -1,6 +1,6 @@
 # Executive brief: PR #89, Pass 2.5, 2026-12-11 America/New_York
 
-*The PM copied this from the executive brief the Pass 2.5 seat returned in chat with its comment [7625279491](https://github.com/BeniCheni/keel/pull/89#issuecomment-7625279491). The seat posted that comment at 10:25:21 EST on 2026-12-11, at `71dfa8fc5178d16504576bfaf57e8e7d51cf6c0c`. The comment holds the decision, the findings, the as-run list, the Retro and the seat record; this copy adds the sections the seat gave in chat.*
+*The PM copied this from the executive brief the Pass 2.5 seat returned in chat with its comment [7625279491](https://github.com/BeniCheni/keel/pull/89#issuecomment-7625279491). The seat posted that comment at 10:25:21 EST on 2026-12-11, at `71dfa8fc5178d16504576bfaf57e8e7d51cf6c0c`. The comment holds the decision, the findings, the as-run list, the Retro and the seat record; this copy adds the sections the seat gave in chat. It leaves out what the comment already holds as the seat's own public record: its header with the seat setup, its findings tables, its "As run" list with the detailed scan account, the Retro and the seat record. Each stays in the linked comment so that one place holds it.*
 
 *Beni's answers to the questions below are the Pass 3 rulings in `pr-89-pass-1.5.md`, "Pass 3 rulings":*
 - *Questions 1 and 2: F7, F8 and F9 carried to one issue, #90.*
