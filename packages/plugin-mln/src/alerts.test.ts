@@ -442,11 +442,58 @@ describe("AC8: alertView copies the engine's results", () => {
   const LATE_CALL = "g05-final-fixed-par with every member at its initial on 2029-06-01";
   const DEEP_FINAL = "g07-final-deep";
   const ABOVE_CALL = "g04-final-above-call";
+  const BELOW_BOUNDARY = "g06-final-below-boundary";
+  const WORST_AT_BOUNDARY = "g06-final-below-boundary on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
+  const WORST_AT_BARRIER = "g05-final-fixed-par on 2031-02-27, with its closes up to 2031-02-26 and barrier.level at document";
+  const LIVE_BELOW_BARRIER = "g03-live on 2028-01-14, with its closes before that date and every member at 59.99% on it";
+  const LIVE_AT_BARRIER = "g03-live on 2028-01-14, with its closes before that date and every member at 60.00% on it";
+  const BELOW_CALL = "g04-final-above-call on 2031-02-26, with its closes before that date and every member at 94.99% on it";
+  const BELOW_FULL_CALL = "g04-final-above-call on 2031-02-26, with call.level at 100.00%, its closes before that date and every member at 99.99% on it";
+  const AT_FULL_CALL = "g04-final-above-call on 2031-02-26, with call.level at 100.00%, its closes before that date and every member at 100.00% on it";
+  const UNDER_HIGHER_CALL = "g04-final-above-call on 2031-02-26, with call.level at 100.01%, its closes before that date and every member at 100.00% on it";
+  const ON_CALL = "g04-final-above-call on 2031-02-26, with its closes before that date and every member at 95.00% on it";
   const lateCall = (): { terms: Terms; closes: Close[]; asOf: string } => {
     const g05 = golden("g05-final-fixed-par");
     const day = "2029-06-01";
     return { terms: g05.terms, closes: [...g05.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, "1/1"))], asOf: day };
   };
+  /** g03-live on its own date, with its closes before that date and, on it, every member at `ratio` of its initial. */
+  const liveAt = (ratio: string): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g03 = golden("g03-live");
+    return { terms: g03.terms, closes: [...g03.closes.filter((close) => close.date < g03.asOf), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, g03.asOf, ratio))], asOf: g03.asOf };
+  };
+  /**
+   * g04-final-above-call on its final valuation date, 2031-02-26, with its closes before that date
+   * and, on it, every member at `ratio` of its initial. With `callLevel`, in basis points, the terms
+   * are the ones the loader gives for the golden's YAML with that call level in place of its 9500.
+   */
+  const finalAt = (ratio: string, callLevel?: number): { terms: Terms; closes: Close[]; asOf: string } => {
+    const g04 = golden(ABOVE_CALL);
+    const day = "2031-02-26";
+    const terms = callLevel === undefined ? g04.terms : loadedGolden(ABOVE_CALL, (yaml) => yaml.replace("call:\n  level:\n    value: 9500\n", `call:\n  level:\n    value: ${String(callLevel)}\n`));
+    return { terms, closes: [...g04.closes.filter((close) => close.date < day), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, ratio))], asOf: day };
+  };
+  // A second source, of kind document, for the term that `documented` moves to document.
+  const TERM_SHEET = "term-sheet";
+  const TERM_SHEET_FILE = "sources/term-sheet.pdf";
+  /**
+   * The same input with barrier.level at document and only its closes up to `last`. The level cites
+   * a source of kind document, registered here beside the supplement, which stays primary for every
+   * other term: the loader takes a term only when its status and its source's kind agree (S01,
+   * Schema versus loader), so these are terms a note can be loaded with (#89, F1).
+   */
+  const documented = (given: { terms: Terms; closes: Close[]; asOf: string }, last: string): { terms: Terms; closes: Close[]; asOf: string } => {
+    const terms = clone(given.terms);
+    const level = terms.barrier.level;
+    if (level.status === "unknown" || level.status === "conflict") throw new Error("no barrier level");
+    if (TERM_SHEET in terms.sources) throw new Error("the terms already have this source");
+    terms.sources[TERM_SHEET] = { kind: "document", file: TERM_SHEET_FILE };
+    terms.barrier.level = { value: level.value, status: "document", source: TERM_SHEET };
+    return { terms, closes: given.closes.filter((close) => close.date <= last), asOf: given.asOf };
+  };
+  /** The final rows, each with its outcome, its worst member and ratio, and its payout. */
+  const finalRows = (rows: ReadonlyArray<{ kind: string; date: string; outcome: string; worst: { ticker: string; ratio: string } | null; payoutCents: number | null }>): string[] =>
+    rows.filter((row) => row.kind === "final").map((row) => `${row.date} ${row.outcome} ${row.worst === null ? "no worst" : `${row.worst.ticker} ${row.worst.ratio}`} ${String(row.payoutCents)}`);
   /** The rows that carry a payout, each with its place in the schedule. */
   const paying = (rows: ReadonlyArray<{ kind: string; scheduleIndex: number | null; date: string; outcome: string; payoutCents: number | null }>): string[] =>
     rows.filter((row) => row.payoutCents !== null).map((row) => `${row.kind} ${String(row.scheduleIndex)} ${row.date} ${row.outcome} ${String(row.payoutCents)}`);
@@ -472,6 +519,51 @@ describe("AC8: alertView copies the engine's results", () => {
     // And one whose final row is at the call level, so payoutCents is compared on a row of each
     // outcome that carries a payout: no final row above has this one (#86, F8).
     [ABOVE_CALL, () => golden(ABOVE_CALL)],
+    // And one whose final row is one step below the barrier, at 59.99% under a barrier of 60.00%,
+    // so the row's outcome, worst and payoutCents are compared at that boundary: the one final row
+    // below the barrier above is far below it (#87, F10).
+    [BELOW_BOUNDARY, () => golden(BELOW_BOUNDARY)],
+    // And the same golden a day after its final valuation date, with the closes up to that date,
+    // so the metrics' worst is compared one step below the barrier too: no metrics above have a
+    // worst at 59.99%. Its metrics rest on a barrier level that is not primary, so their unverified
+    // paths are compared below the barrier as well: the one case above with a worst below the
+    // barrier has none. And they are dated a day before asOf, so the date compared at 59.99% is
+    // not asOf (#87, the metrics copy).
+    [WORST_AT_BOUNDARY, () => documented({ ...golden(BELOW_BOUNDARY), asOf: "2031-02-27" }, "2031-02-26")],
+    // And the other side of that boundary: metrics whose worst is exactly at the barrier, 60.00%,
+    // dated a day before asOf and resting on a barrier level that is not primary. No metrics above
+    // have a worst equal to their barrier (#87, the metrics copy).
+    [WORST_AT_BARRIER, () => documented(golden(FINAL_PAYOUT), "2031-02-26")],
+    // And the same two sides of the barrier on a live note, the one state where the alert rules
+    // read the metrics' worst against the barrier: A1 does not run on the two cases above, whose
+    // evaluations are final-fixed. Every member closes at 59.99%, and then at 60.00%, of its
+    // initial on g03-live's own date, after its history (#89, F2).
+    [LIVE_BELOW_BARRIER, () => liveAt("5999/10000")],
+    [LIVE_AT_BARRIER, () => liveAt("3/5")],
+    // And one step below the call level, on the final valuation date: a final row and metrics
+    // whose worst is at 94.99% under the golden's call level of 95.00%, and at 99.99% under a call
+    // level of 100.00%. Every final row and every metrics above sits on a call level or far from
+    // one, so the copy of the row's outcome, worst and payoutCents, and of the metrics' worst, was
+    // compared on no input where one step decides between par and the premium (#89, F3 and F4).
+    [BELOW_CALL, () => finalAt("9499/10000")],
+    [BELOW_FULL_CALL, () => finalAt("9999/10000", 10000)],
+    // And the other side of that 100.00% call level: a final row whose worst is exactly on it, at
+    // 100.00%, which is above the call and pays the principal and the premium. The final row
+    // above that sits on its call level has a worst of 95.00%, and no final row above has a worst
+    // of 100.00%, so the copy of a final row's outcome was compared on no row at 1/1 (#89, the
+    // 100.00% side of F3's call level).
+    [AT_FULL_CALL, () => finalAt("1/1", 10000)],
+    // And the same worst of 100.00% one step under its call level: the schema takes any call level
+    // from 1 to 20000 basis points (S01), so under one of 100.01% a final row at 1/1 is not above
+    // the call and pays par. The one final row at 1/1 above is on its call level, where writing
+    // final-above-call for every final row at 1/1 changes nothing; here it does (#89, F5).
+    [UNDER_HIGHER_CALL, () => finalAt("1/1", 10001)],
+    // And metrics whose worst is exactly on the golden's call level, 95.00%, while the evaluation
+    // is final-fixed: on the final valuation date, with every member at 95.00% on it. The golden
+    // on its own date holds a final row at 95.00%, but its evaluation is matured and its metrics
+    // measure a later close, so the metrics' worst was compared at 95.00% in no final-fixed
+    // case (#89, F6).
+    [ON_CALL, () => finalAt("19/20")],
   ];
 
   for (const [name, input] of CASES) {
@@ -534,6 +626,194 @@ describe("AC8: alertView copies the engine's results", () => {
           rows.filter((row) => row.kind === "final").map((row) => row.worst?.ratio ?? null);
         expect(asOf).toBe("2031-03-03");
         expect(evaluation.kind === "evaluated" ? worstAtFinal(evaluation.rows) : null).toEqual([formatRatio(levelRatio(called.value))]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+      }
+      if (name === BELOW_BOUNDARY) {
+        // The row this case was added for is there, in the engine's result and in the view: a
+        // final row whose worst member is at 5999/10000 under a barrier of 3/5, which is below the
+        // barrier and pays one-for-one, 59990 cents. Its outcome, its worst member and ratio and
+        // its payout are each written here, so the rows compared above held this one.
+        const barrier = terms.barrier.level;
+        if (barrier.status === "unknown" || barrier.status === "conflict") throw new Error("no barrier level");
+        const finals = (rows: ReadonlyArray<{ kind: string; date: string; outcome: string; worst: { ticker: string; ratio: string } | null; payoutCents: number | null }>): string[] =>
+          rows
+            .filter((row) => row.kind === "final")
+            .map((row) => `${row.date} ${row.outcome} ${row.worst === null ? "no worst" : `${row.worst.ticker} ${row.worst.ratio}`} ${String(row.payoutCents)}`);
+        expect(asOf).toBe("2031-03-03");
+        expect(formatRatio(levelRatio(barrier.value))).toBe("3/5");
+        expect(evaluation.kind === "evaluated" ? finals(evaluation.rows) : null).toEqual(["2031-02-26 final-below-barrier CHRL 5999/10000 59990"]);
+        expect(view.evaluation.kind === "evaluated" ? finals(view.evaluation.rows) : null).toEqual(["2031-02-26 final-below-barrier CHRL 5999/10000 59990"]);
+      }
+      if (name === WORST_AT_BOUNDARY) {
+        // The metrics this case was added for are there, in the engine's result and in the view:
+        // dated the final valuation date, a day before asOf, with the worst member at 5999/10000
+        // and barrier.level unverified. The view's barrier beside it is 3/5, so that worst is one
+        // step below the barrier.
+        expect(asOf).toBe("2031-02-27");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "CHRL", ratio: "5999/10000" },
+          unverified: ["barrier.level"],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "CHRL", ratio: "5999/10000" },
+          barrier: "3/5",
+          unverified: ["barrier.level"],
+        });
+      }
+      if (name === WORST_AT_BARRIER) {
+        // The metrics this case was added for are there, in the engine's result and in the view:
+        // dated the final valuation date, a day before asOf, with the worst member at 3/5 and
+        // barrier.level unverified. The view's barrier beside it is 3/5 too, so that worst is
+        // exactly at the barrier.
+        expect(asOf).toBe("2031-02-27");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "BRVO", ratio: "3/5" },
+          unverified: ["barrier.level"],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "BRVO", ratio: "3/5" },
+          barrier: "3/5",
+          unverified: ["barrier.level"],
+        });
+      }
+      if (name === LIVE_BELOW_BARRIER || name === LIVE_AT_BARRIER) {
+        // The metrics this case was added for are there, in the engine's result and in the view,
+        // beside a live evaluation: dated asOf, with the worst at the case's ratio under a barrier
+        // of 3/5. The four members are level, and the engine names the first.
+        const ratio = name === LIVE_BELOW_BARRIER ? "5999/10000" : "3/5";
+        expect(asOf).toBe("2028-01-14");
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("live");
+        expect(view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind).toBe("live");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2028-01-14",
+          worst: { ticker: "ALFA", ratio },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2028-01-14",
+          worst: { ticker: "ALFA", ratio },
+          barrier: "3/5",
+          unverified: [],
+        });
+      }
+      if (name === BELOW_CALL || name === BELOW_FULL_CALL) {
+        // The row and the metrics this case was added for are there, in the engine's results and
+        // in the view, on the final valuation date itself. The final row's worst is one step below
+        // the call level, so it is not above the call: it pays par, 100000 cents, and no premium.
+        // The metrics of that date hold the same worst. The four members are level, and the engine
+        // names the first.
+        const [ratio, call] = name === BELOW_CALL ? ["9499/10000", "19/20"] : ["9999/10000", "1/1"];
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        expect(asOf).toBe("2031-02-26");
+        expect(valueOf(terms.dates.final_valuation)).toBe("2031-02-26");
+        expect(formatRatio(levelRatio(called.value))).toBe(call);
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("final-fixed");
+        expect(evaluation.kind === "evaluated" ? finalRows(evaluation.rows) : null).toEqual([`2031-02-26 final-at-or-above-barrier ALFA ${ratio} 100000`]);
+        expect(view.evaluation.kind === "evaluated" ? finalRows(view.evaluation.rows) : null).toEqual([`2031-02-26 final-at-or-above-barrier ALFA ${ratio} 100000`]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio },
+          barrier: "3/5",
+          unverified: [],
+        });
+      }
+      if (name === AT_FULL_CALL) {
+        // The row this case was added for is there, in the engine's result and in the view, on
+        // the final valuation date itself: a final row whose worst is exactly on a call level of
+        // 1/1. On the call level is above the call, so it pays the principal and the premium,
+        // 142500 cents, where the row one step below pays par. The metrics of that date hold the
+        // same worst. The four members are level, and the engine names the first.
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        expect(asOf).toBe("2031-02-26");
+        expect(valueOf(terms.dates.final_valuation)).toBe("2031-02-26");
+        expect(formatRatio(levelRatio(called.value))).toBe("1/1");
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("final-fixed");
+        expect(evaluation.kind === "evaluated" ? finalRows(evaluation.rows) : null).toEqual(["2031-02-26 final-above-call ALFA 1/1 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? finalRows(view.evaluation.rows) : null).toEqual(["2031-02-26 final-above-call ALFA 1/1 142500"]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "1/1" },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "1/1" },
+          barrier: "3/5",
+          unverified: [],
+        });
+      }
+      if (name === UNDER_HIGHER_CALL) {
+        // The row this case was added for is there, in the engine's result and in the view, on
+        // the final valuation date itself: a final row whose worst is at 1/1 under a call level
+        // of 10001/10000. It is one step below the call, so it is not above it: it pays par,
+        // 100000 cents, and no premium, where the same worst on a call level of 1/1 pays 142500.
+        // The metrics of that date hold the same worst. The four members are level, and the
+        // engine names the first.
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        expect(asOf).toBe("2031-02-26");
+        expect(valueOf(terms.dates.final_valuation)).toBe("2031-02-26");
+        expect(called.value).toBe(10001);
+        expect(formatRatio(levelRatio(called.value))).toBe("10001/10000");
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("final-fixed");
+        expect(evaluation.kind === "evaluated" ? finalRows(evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier ALFA 1/1 100000"]);
+        expect(view.evaluation.kind === "evaluated" ? finalRows(view.evaluation.rows) : null).toEqual(["2031-02-26 final-at-or-above-barrier ALFA 1/1 100000"]);
+        expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-at-or-above-barrier 100000"]);
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "1/1" },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "1/1" },
+          barrier: "3/5",
+          unverified: [],
+        });
+      }
+      if (name === ON_CALL) {
+        // The metrics this case was added for are there, in the engine's result and in the view,
+        // beside a final-fixed evaluation: dated the final valuation date, which is asOf, with the
+        // worst exactly on the call level of 19/20. The final row of that date holds the same
+        // worst: on the call level is above the call, so it pays the principal and the premium,
+        // 142500 cents. The four members are level, and the engine names the first.
+        const called = terms.call.level;
+        if (called.status === "unknown" || called.status === "conflict") throw new Error("no call level");
+        expect(asOf).toBe("2031-02-26");
+        expect(valueOf(terms.dates.final_valuation)).toBe("2031-02-26");
+        expect(formatRatio(levelRatio(called.value))).toBe("19/20");
+        expect(evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind).toBe("final-fixed");
+        expect(view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind).toBe("final-fixed");
+        expect(metrics.kind === "metrics" ? { date: metrics.date, worst: metrics.worst, unverified: metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "19/20" },
+          unverified: [],
+        });
+        expect(view.metrics.kind === "metrics" ? { date: view.metrics.date, worst: view.metrics.worst, barrier: view.metrics.barrier, unverified: view.metrics.unverified } : null).toEqual({
+          date: "2031-02-26",
+          worst: { ticker: "ALFA", ratio: "19/20" },
+          barrier: "3/5",
+          unverified: [],
+        });
+        expect(evaluation.kind === "evaluated" ? finalRows(evaluation.rows) : null).toEqual(["2031-02-26 final-above-call ALFA 19/20 142500"]);
+        expect(view.evaluation.kind === "evaluated" ? finalRows(view.evaluation.rows) : null).toEqual(["2031-02-26 final-above-call ALFA 19/20 142500"]);
         expect(evaluation.kind === "evaluated" ? paying(evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
         expect(view.evaluation.kind === "evaluated" ? paying(view.evaluation.rows) : null).toEqual(["final null 2031-02-26 final-above-call 142500"]);
       }
@@ -637,7 +917,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics"]);
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
@@ -665,6 +945,46 @@ describe("AC8: alertView copies the engine's results", () => {
     const view = alertView(terms, closes, asOf, cal);
     expect(view.metrics.kind === "metrics" ? view.metrics.unverified : null).toEqual(["barrier.level"]);
     expect(view.metrics.kind === "metrics" ? view.metrics.barrier : null).toBe("3/5");
+  });
+
+  test("the two cases with barrier.level at document hold terms the loader gives, with the level on a source of kind document, and their views list it unverified", () => {
+    // The same change written in a golden's YAML: the level's status, the source it cites and that
+    // source's entry. Each of the three is made once, or the YAML is not the one this was written for.
+    const once = (yaml: string, find: string, put: string): string => {
+      if (yaml.split(find).length !== 2) throw new Error(`expected once: ${find}`);
+      return yaml.replace(find, put);
+    };
+    const LEVEL = 'barrier:\n  level:\n    value: 6000\n    status: primary\n    source: "supplement"\n';
+    const SUPPLEMENT = 'sources:\n  supplement:\n    kind: primary\n    file: "sources/supplement.pdf"\n';
+    const atDocumentStatus = (yaml: string): string => once(yaml, LEVEL, LEVEL.replace("status: primary", "status: document"));
+    const onTermSheet = (yaml: string): string =>
+      once(
+        once(atDocumentStatus(yaml), 'status: document\n    source: "supplement"\n', `status: document\n    source: "${TERM_SHEET}"\n`),
+        SUPPLEMENT,
+        `${SUPPLEMENT}  ${TERM_SHEET}:\n    kind: document\n    file: "${TERM_SHEET_FILE}"\n`,
+      );
+    for (const [name, id] of [
+      [WORST_AT_BOUNDARY, BELOW_BOUNDARY],
+      [WORST_AT_BARRIER, FINAL_PAYOUT],
+    ] as const) {
+      const input = CASES.find(([given]) => given === name)?.[1];
+      if (input === undefined) throw new Error(`${name} is not a case`);
+      const { terms, closes, asOf } = input();
+      // The case's terms are, value for value, the terms the loader gives for that YAML.
+      expect(terms, name).toStrictEqual(loadedGolden(id, onTermSheet));
+      const level = terms.barrier.level;
+      expect(level, name).toEqual({ value: 6000, status: "document", source: TERM_SHEET });
+      expect(terms.sources, name).toEqual({ supplement: { kind: "primary", file: "sources/supplement.pdf" }, [TERM_SHEET]: { kind: "document", file: TERM_SHEET_FILE } });
+      // This check can fail: the same level left on the supplement, a source of kind primary, is
+      // refused by the loader, at that term's source.
+      const refused = loadTerms(atDocumentStatus(readGolden(id).yaml), "terms.yaml");
+      expect(refused.ok ? "loaded" : refused.errors.map((error) => `${error.code} ${error.path}`), name).toEqual(["source-kind barrier.level.source"]);
+      // And on loadable terms the engine and the view still list the level as unverified.
+      const metrics = noteMetrics(terms, closes, asOf);
+      const view = alertView(terms, closes, asOf, cal);
+      expect(metrics.kind === "metrics" ? metrics.unverified : null, name).toEqual(["barrier.level"]);
+      expect(view.metrics.kind === "metrics" ? view.metrics.unverified : null, name).toEqual(["barrier.level"]);
+    }
   });
 
   test("g03-live: the barrier is 3/5, and the engine's metrics have no barrier field", () => {
@@ -696,6 +1016,25 @@ describe("AC8: alertView copies the engine's results", () => {
     const bare = alertView(g03.terms, [], g03.asOf, cal);
     expect(bare.metrics).toEqual({ kind: "unavailable", reasons: [{ code: "no-close" }] });
     expect(bare.metrics).toEqual(noteMetrics(g03.terms, [], g03.asOf));
+  });
+
+  test("g03-live with every member at 59.99% and then at 60.00% on 2028-01-14: a first run on the view fires A1 Below and then A1 Elevated", () => {
+    // The alert rules read the band from the view's worst and barrier: Below when the worst is
+    // under the barrier, Elevated when it is on the barrier, which is not Below (S05, A1, Bands).
+    // The key is A1, the band and asOf. So a view with another worst at either ratio fires another
+    // band, or none (#89, F2).
+    for (const [name, ratio, band] of [
+      [LIVE_BELOW_BARRIER, "5999/10000", "below"],
+      [LIVE_AT_BARRIER, "3/5", "elevated"],
+    ] as const) {
+      const input = CASES.find(([given]) => given === name)?.[1];
+      if (input === undefined) throw new Error(`${name} is not a case`);
+      const { terms, closes, asOf } = input();
+      const { view, result } = firstRun(terms, closes, asOf);
+      expect(brief(of(result, "A1")), name).toEqual([`A1 A1:${band}:2028-01-14 A1 notice`]);
+      expect(result.state.a1, name).toEqual({ band, lastFired: { band, date: "2028-01-14" } });
+      expect(view.metrics.kind === "metrics" ? `${view.metrics.worst.ratio} under ${view.metrics.barrier}` : null, name).toBe(`${ratio} under 3/5`);
+    }
   });
 
   test("g01-called-first on 2026-11-30, one trading day before its next scheduled date: no A3 reminder", () => {
