@@ -367,3 +367,23 @@ Added by the PM on 2026-12-10 (America/New_York), after Beni merged #86.
   - The fix for #87, as an ordinary sensitive-path PR.
   - A spec correction naming the four export pins the S05 spec missed ("Yes, widen", from #83).
   - The `AGENTS.md` line for the records seat's no-CI-re-run ruling of 2026-12-05, still owed from before.
+
+## The records PR's merge
+
+- **The merge:** this brief's records PR, #88, merged at 15:09:46 EST on 2026-12-10 (20:09:46Z) as squash `e1ff66d`, from the reviewed head `c414b19` (`gh pr view 88 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`).
+  - Its parent is `fe04b7e`, #86's squash, and its tree is `3d612ee`, the reviewed head's (`git rev-parse 'e1ff66d^' 'e1ff66d^{tree}' 'c414b19^{tree}'`).
+  - It changes 5 files, with 650 insertions (`git diff --shortstat e1ff66d^ e1ff66d`).
+  - It carries only the Claude `Co-authored-by:` trailer (`git log -1 --format=%B e1ff66d | grep -i co-authored-by`). Codex gave the records cold read and both re-reads, and the trailer is missing; #85's and #86's squashes carried both.
+- **CI on the push to `main`:** run 48636664458 is red, though nothing in the squash caused it.
+  - GitHub never gave its `cell (macos-latest, node 24)` and `cell (macos-latest, node 26)` jobs a runner. Both were cancelled with "The job was not acquired by Runner of type hosted even after multiple attempts", so `verify` failed. The two ubuntu cells and `swift` passed. The sources are `gh api repos/BeniCheni/keel/commits/e1ff66de2155376351fd4f6e66847d3199d6dc9a/check-runs` and `gh api repos/BeniCheni/keel/check-runs/149474798517/annotations` (and `149474798472` for Node 26).
+  - Nobody re-ran it.
+  - The same tree had six check-runs `success` at the reviewed head `c414b19`, after the authorized re-run (`gh api repos/BeniCheni/keel/commits/c414b198d438387761fa031c8f1e72d5d152661e/check-runs`).
+- **The reviews:**
+  - Its records cold read ([7596320777](https://github.com/BeniCheni/keel/pull/88#issuecomment-7596320777), Codex) found F1 to F4: F1 to F3 Medium, F4 High.
+  - Re-read 1 ([7597096416](https://github.com/BeniCheni/keel/pull/88#issuecomment-7597096416)) found F1 to F3 fixed, F4 still open and F5 (Medium) new.
+  - Re-read 2 ([7598371645](https://github.com/BeniCheni/keel/pull/88#issuecomment-7598371645)), the last a records PR gets, found F1 to F3 and F5 fixed and F4 High open only: both macOS cells at `c414b19` were never acquired.
+    - On Beni's ruling "Yes, re-run them" of 2026-12-10, the PM ran `gh run rerun 48629083694 --failed`. Attempt 2 passed, and Beni then merged.
+  - Findings: F1 to F5.
+
+This merge line was added in #89's records PR.
+
