@@ -632,6 +632,35 @@ describe("AC8: alertView copies the engine's results", () => {
     status: cell.status,
     input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, (yaml) => yaml.replace("barrier:\n  level:\n    value: 6000\n", `barrier:\n  level:\n    value: ${String(GRID_BARRIER)}\n`)) }),
   }));
+  // Three cells off a boundary (#90). No case above is live with the final valuation as its next
+  // event, or with a next event that has no date, and none lists a member's initial unverified,
+  // or more than two paths. So: a live cell under the golden's call level on the day after the
+  // last call observation date, 2030-12-02, whose next event is the final valuation; the cell on
+  // the call observation date 2028-03-01 one step under that call level, which is not called,
+  // with the next schedule entry, 2028-06-01, at unknown, so its next event has no date and is
+  // not evidenced; and the live provenance cell with call.level and the first member's initial at
+  // document too, on the same source, so its metrics list three paths.
+  const threePaths = (yaml: string): string =>
+    atTermSheet(yaml)
+      .replace('call:\n  level:\n    value: 9500\n    status: primary\n    source: "supplement"\n', `call:\n  level:\n    value: 9500\n    status: document\n    source: "${TERM_SHEET}"\n`)
+      .replace('  - ticker: "ALFA"\n    initial:\n      value: "100.25"\n      status: primary\n      source: "supplement"\n', `  - ticker: "ALFA"\n    initial:\n      value: "100.25"\n      status: document\n      source: "${TERM_SHEET}"\n`);
+  const OFF_BOUNDARY: Array<{ name: string; next: string; unverified: string[]; input: () => { terms: Terms; closes: Close[]; asOf: string } }> = [
+    ...gridOf([["2030-12-03", "2030-12-03", null, "live", "live", null, { levels: [9500] }]])
+      .filter((cell) => cell.ratio === "19/20")
+      .map((cell) => ({ name: cell.name, next: "final null 2031-02-26 evidenced", unverified: [], input: cell.input })),
+    ...GRID.filter((cell) => cell.day === "2028-03-01" && cell.level === 9500 && cell.ratio === "9499/10000").map((cell) => ({
+      name: `${cell.name}, and the observation date 2028-06-01 at unknown`,
+      next: "call 7 null not evidenced",
+      unverified: [],
+      input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, (yaml) => yaml.replace('  - value: "2028-06-01"\n    status: primary\n    source: "supplement"\n', "  - value: null\n    status: unknown\n")) }),
+    })),
+    ...PROVENANCE.filter((cell) => cell.status === "live").map((cell) => ({
+      name: `${cell.name}, and call.level and ALFA's initial at document`,
+      next: "call 6 2028-03-01 evidenced",
+      unverified: ["underlyings.members[0].initial", "call.level", "barrier.level"],
+      input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, threePaths) }),
+    })),
+  ];
   const CASES: Array<[name: string, input: () => { terms: Terms; closes: Close[]; asOf: string }]> = [
     ["g03-live", () => golden("g03-live")],
     ["g01-called-first", () => golden("g01-called-first")],
@@ -714,6 +743,9 @@ describe("AC8: alertView copies the engine's results", () => {
     ...GRID_MORE.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
     // And the barrier cells, so each test of a case runs in each status on a barrier that is not 60.00%.
     ...BARRIER.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
+    // And the three cells off a boundary, so each test of a case runs on a next event that is the
+    // final valuation, on one with no date, and on metrics that list three paths.
+    ...OFF_BOUNDARY.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
   ];
 
   for (const [name, input] of CASES) {
@@ -1067,7 +1099,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", ...GRID.map((cell) => `${cell.status} metrics`), ...PROVENANCE.map((cell) => `${cell.status} metrics`), ...UNEVIDENCED_NEXT.map((cell) => `${cell.status} metrics`), ...GRID_MORE.map((cell) => `${cell.status} metrics`), ...BARRIER.map((cell) => `${cell.status} metrics`)]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", ...GRID.map((cell) => `${cell.status} metrics`), ...PROVENANCE.map((cell) => `${cell.status} metrics`), ...UNEVIDENCED_NEXT.map((cell) => `${cell.status} metrics`), ...GRID_MORE.map((cell) => `${cell.status} metrics`), ...BARRIER.map((cell) => `${cell.status} metrics`), ...OFF_BOUNDARY.map(() => "live metrics")]);
   });
 
   /** Holds each cell to its name: its call level, its status, its worst in the row of its day, if that day has one, and its metrics, in the engine's results and in the view. */
@@ -1155,6 +1187,19 @@ describe("AC8: alertView copies the engine's results", () => {
       const named = { status: cell.status, next: cell.next, unverified: cell.unverified };
       for (const [side, evaluation, metrics] of [["engine", evaluateNote(terms, cal, closes, asOf), noteMetrics(terms, closes, asOf)], ["view", view.evaluation, view.metrics]] as const) {
         const next = evaluation.kind !== "evaluated" ? evaluation.kind : evaluation.next === null ? null : `${evaluation.next.kind} ${String(evaluation.next.scheduleIndex)} ${evaluation.next.date} ${evaluation.next.evidenced ? "evidenced" : "not evidenced"}`;
+        expect({ status: evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind, next, unverified: metrics.kind === "metrics" ? metrics.unverified : metrics.kind }, `${cell.name}: ${side}`).toEqual(named);
+      }
+    }
+  });
+
+  test("the three cells off a boundary are the ones they are named for: each is live, with its next event and the paths its metrics list unverified, in the engine's results and in the view", () => {
+    expect(OFF_BOUNDARY.map((cell) => cell.next)).toEqual(["final null 2031-02-26 evidenced", "call 7 null not evidenced", "call 6 2028-03-01 evidenced"]);
+    for (const cell of OFF_BOUNDARY) {
+      const { terms, closes, asOf } = cell.input();
+      const view = alertView(terms, closes, asOf, cal);
+      const named = { status: "live", next: cell.next, unverified: cell.unverified };
+      for (const [side, evaluation, metrics] of [["engine", evaluateNote(terms, cal, closes, asOf), noteMetrics(terms, closes, asOf)], ["view", view.evaluation, view.metrics]] as const) {
+        const next = evaluation.kind !== "evaluated" ? evaluation.kind : evaluation.next === null ? null : `${evaluation.next.kind} ${String(evaluation.next.scheduleIndex)} ${String(evaluation.next.date)} ${evaluation.next.evidenced ? "evidenced" : "not evidenced"}`;
         expect({ status: evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind, next, unverified: metrics.kind === "metrics" ? metrics.unverified : metrics.kind }, `${cell.name}: ${side}`).toEqual(named);
       }
     }
