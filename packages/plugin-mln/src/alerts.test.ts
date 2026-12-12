@@ -559,6 +559,26 @@ describe("AC8: alertView copies the engine's results", () => {
     next: GRID_NEXT[cell.status] ?? null,
     input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, atTermSheet) }),
   }));
+  // The sixth cell (#90, Beni's later rulings on PR #93). The next event of every case above is
+  // evidenced, so `true` written in place of the copy of next.evidenced changed no test. And no
+  // case above lists more than one path unverified, so a list cut to its first entry changed none
+  // either. This is the live provenance cell once more, with two more terms that are not primary:
+  // the schedule's 2028-03-01 date at assumed, which is the date of its next event, and call.level
+  // at document on the same source as barrier.level. The assumed date is unverified in the
+  // evaluation, which the view does not copy, and not in the metrics, whose scope has no date; the
+  // call level is what gives the metrics a second path. The five cells above stay as they are, and
+  // this one is a list of its own, so their five statuses stay the five moments'.
+  const sixthTerms = (yaml: string): string =>
+    atTermSheet(yaml)
+      .replace('  - value: "2028-03-01"\n    status: primary\n    source: "supplement"\n', '  - value: "2028-03-01"\n    status: assumed\n    note: "assumed for this cell"\n')
+      .replace('call:\n  level:\n    value: 9500\n    status: primary\n    source: "supplement"\n', `call:\n  level:\n    value: 9500\n    status: document\n    source: "${TERM_SHEET}"\n`);
+  const UNEVIDENCED_NEXT = PROVENANCE.filter((cell) => cell.status === "live").map((cell) => ({
+    name: `${cell.name}, call.level at document and the observation date 2028-03-01 at assumed`,
+    status: cell.status,
+    next: "call 6 2028-03-01 not evidenced",
+    unverified: ["call.level", "barrier.level"],
+    input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, sixthTerms) }),
+  }));
   const CASES: Array<[name: string, input: () => { terms: Terms; closes: Close[]; asOf: string }]> = [
     ["g03-live", () => golden("g03-live")],
     ["g01-called-first", () => golden("g01-called-first")],
@@ -633,6 +653,8 @@ describe("AC8: alertView copies the engine's results", () => {
     // And the provenance cells, so each test of a case runs in each status on metrics that list a
     // term unverified (#90, Beni's ruling on PR #93).
     ...PROVENANCE.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
+    // And the sixth cell, so each test of a case runs on a next event that is not evidenced.
+    ...UNEVIDENCED_NEXT.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
   ];
 
   for (const [name, input] of CASES) {
@@ -986,7 +1008,7 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", ...GRID.map((cell) => `${cell.status} metrics`), ...PROVENANCE.map((cell) => `${cell.status} metrics`)]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", ...GRID.map((cell) => `${cell.status} metrics`), ...PROVENANCE.map((cell) => `${cell.status} metrics`), ...UNEVIDENCED_NEXT.map((cell) => `${cell.status} metrics`)]);
   });
 
   test("the grid's cells are the ones they are named for: each has its status, its call level, and its worst in the row of its day and in the metrics, in the engine's results and in the view", () => {
@@ -995,6 +1017,8 @@ describe("AC8: alertView copies the engine's results", () => {
     expect(["live", "unknown", "called", "final-fixed", "matured"].map((status) => GRID.filter((cell) => cell.status === status).length)).toEqual([35, 21, 7, 21, 21]);
     // And one provenance cell for each moment, which is one for each status.
     expect(PROVENANCE.map((cell) => cell.status)).toEqual(["live", "unknown", "called", "final-fixed", "matured"]);
+    // And the sixth cell, which is live.
+    expect(UNEVIDENCED_NEXT.map((cell) => cell.status)).toEqual(["live"]);
     // No two cases have one name, so a case found by its name is that case.
     expect(new Set(CASES.map(([name]) => name)).size).toBe(CASES.length);
     for (const cell of GRID) {
@@ -1012,12 +1036,20 @@ describe("AC8: alertView copies the engine's results", () => {
   });
 
   test("the provenance cells are the ones they are named for: each has its status, barrier.level at document and unverified in its metrics, and its next event if its status has one, in the engine's results and in the view", () => {
-    for (const cell of PROVENANCE) {
+    // The sixth cell with them. Its next event is the live cell's, and is not evidenced, because
+    // its date is the one date of the six cells' schedules that is not primary. And its metrics
+    // list two paths, because its call level is the one call level of the six that is not primary.
+    const cells = [...PROVENANCE.map((cell) => ({ ...cell, unverified: ["barrier.level"] })), ...UNEVIDENCED_NEXT];
+    expect(cells.map((cell) => [cell.input().terms.dates.observation_schedule?.[6], cell.input().terms.call.level])).toEqual([
+      ...PROVENANCE.map(() => [{ value: "2028-03-01", status: "primary", source: "supplement" }, { value: 9500, status: "primary", source: "supplement" }]),
+      [{ value: "2028-03-01", status: "assumed", note: "assumed for this cell" }, { value: 9500, status: "document", source: TERM_SHEET }],
+    ]);
+    for (const cell of cells) {
       const { terms, closes, asOf } = cell.input();
       const view = alertView(terms, closes, asOf, cal);
       expect(terms.barrier.level, cell.name).toEqual({ value: 6000, status: "document", source: TERM_SHEET });
       expect(terms.sources, cell.name).toEqual({ supplement: { kind: "primary", file: "sources/supplement.pdf" }, [TERM_SHEET]: { kind: "document", file: TERM_SHEET_FILE } });
-      const named = { status: cell.status, next: cell.next, unverified: ["barrier.level"] };
+      const named = { status: cell.status, next: cell.next, unverified: cell.unverified };
       for (const [side, evaluation, metrics] of [["engine", evaluateNote(terms, cal, closes, asOf), noteMetrics(terms, closes, asOf)], ["view", view.evaluation, view.metrics]] as const) {
         const next = evaluation.kind !== "evaluated" ? evaluation.kind : evaluation.next === null ? null : `${evaluation.next.kind} ${String(evaluation.next.scheduleIndex)} ${evaluation.next.date} ${evaluation.next.evidenced ? "evidenced" : "not evidenced"}`;
         expect({ status: evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind, next, unverified: metrics.kind === "metrics" ? metrics.unverified : metrics.kind }, `${cell.name}: ${side}`).toEqual(named);
