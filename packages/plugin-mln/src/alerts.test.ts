@@ -497,6 +497,88 @@ describe("AC8: alertView copies the engine's results", () => {
   /** The rows that carry a payout, each with its place in the schedule. */
   const paying = (rows: ReadonlyArray<{ kind: string; scheduleIndex: number | null; date: string; outcome: string; payoutCents: number | null }>): string[] =>
     rows.filter((row) => row.payoutCents !== null).map((row) => `${row.kind} ${String(row.scheduleIndex)} ${row.date} ${row.outcome} ${String(row.payoutCents)}`);
+  // The grid (#90, F7 to F9). "Each boundary" (AGENTS.md, Engineering) is each boundary in each
+  // state of the evaluation, so the copy is compared at every cell of moment x call level x worst,
+  // and not at one more case for each cell a review finds open. A moment is the day on which every
+  // member closes at the cell's worst, the day the note is evaluated, the kind of the row that day
+  // has, the status the engine gives with the worst below the call level and with it on or above
+  // the call level, and an earlier date whose closes are left out, if any. Together they reach each
+  // status an evaluated note has:
+  const GRID_MOMENTS: Array<[day: string, asOf: string, row: "call" | "final" | null, below: string, onOrAbove: string, without: string | null]> = [
+    // between two observation dates, where the note is live and only the metrics have the worst;
+    ["2028-01-14", "2028-01-14", null, "live", "live", null],
+    // the same day with no close on the observation date before it, where the status is unknown;
+    ["2028-01-14", "2028-01-14", null, "unknown", "unknown", "2027-12-01"],
+    // on a call observation date, where the call row has it: not called and live, or called;
+    ["2028-03-01", "2028-03-01", "call", "live", "called", null],
+    // on the final valuation date, where the final row has it;
+    ["2031-02-26", "2031-02-26", "final", "final-fixed", "final-fixed", null],
+    // and at maturity, with the closes up to the final valuation date.
+    ["2031-02-26", "2031-03-03", "final", "matured", "matured", null],
+  ];
+  // The call levels the cases above use: the golden's, 100.00%, and 100.01% (S01 takes 1 to 20000).
+  const GRID_CALL_LEVELS = [9500, 10000, 10001];
+  // One step below and exactly on the barrier, 60.00%, and each of those call levels, in basis
+  // points and as the ratio the engine prints.
+  const GRID_WORSTS: Array<[basisPoints: number, ratio: string]> = [[5999, "5999/10000"], [6000, "3/5"], [9499, "9499/10000"], [9500, "19/20"], [9999, "9999/10000"], [10000, "1/1"], [10001, "10001/10000"]];
+  const percent = (basisPoints: number): string => `${(basisPoints / 100).toFixed(2)}%`;
+  /** Each cell: g04-final-above-call's terms as the loader gives them with the cell's call level, and its closes before the cell's day with every member at the cell's worst on that day. */
+  const GRID = GRID_MOMENTS.flatMap(([day, asOf, row, below, onOrAbove, without]) =>
+    GRID_CALL_LEVELS.flatMap((level) =>
+      GRID_WORSTS.map(([basisPoints, ratio]) => ({
+        name: `the grid: ${ABOVE_CALL} on ${asOf}, with call.level at ${percent(level)}, its closes before ${day}${without === null ? "" : ` but those of ${without}`} and every member at ${percent(basisPoints)} on ${day}`,
+        day,
+        row,
+        level,
+        ratio,
+        status: basisPoints < level ? below : onOrAbove,
+        input: (): { terms: Terms; closes: Close[]; asOf: string } => {
+          const g04 = golden(ABOVE_CALL);
+          const terms = level === 9500 ? g04.terms : loadedGolden(ABOVE_CALL, (yaml) => yaml.replace("call:\n  level:\n    value: 9500\n", `call:\n  level:\n    value: ${String(level)}\n`));
+          return { terms, closes: [...g04.closes.filter((close) => close.date < day && close.date !== without), ...MEMBER_ORDER.map((ticker) => closeFor(ticker, day, ratio))], asOf };
+        },
+      })),
+    ),
+  );
+  // The provenance cells (#90, Beni's ruling on PR #93). Every cell of the grid has primary terms,
+  // so its metrics list nothing unverified, and an edit that drops the list in one status changed
+  // no test where no older case has that status with a term that is not primary. So one cell of
+  // each moment is taken again with barrier.level at document, on a source of kind document: the
+  // loader takes a term only when its status and its source's kind agree (S01, Schema versus
+  // loader). The cell is the one under the golden's call level with every member on it, at 95.00%,
+  // which is called on the call observation date, so the five cells have the five statuses. A
+  // live and a final-fixed evaluation have a next event, written here; the other three have none.
+  const GRID_NEXT: Record<string, string> = { live: "call 6 2028-03-01 evidenced", "final-fixed": "maturity null 2031-03-03 evidenced" };
+  const atTermSheet = (yaml: string): string =>
+    yaml
+      .replace('barrier:\n  level:\n    value: 6000\n    status: primary\n    source: "supplement"\n', `barrier:\n  level:\n    value: 6000\n    status: document\n    source: "${TERM_SHEET}"\n`)
+      .replace('sources:\n  supplement:\n    kind: primary\n    file: "sources/supplement.pdf"\n', `sources:\n  supplement:\n    kind: primary\n    file: "sources/supplement.pdf"\n  ${TERM_SHEET}:\n    kind: document\n    file: "${TERM_SHEET_FILE}"\n`);
+  const PROVENANCE = GRID.filter((cell) => cell.level === 9500 && cell.ratio === "19/20").map((cell) => ({
+    name: `${cell.name}, and barrier.level at document`,
+    status: cell.status,
+    next: GRID_NEXT[cell.status] ?? null,
+    input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, atTermSheet) }),
+  }));
+  // The sixth cell (#90, Beni's later rulings on PR #93). The next event of every case above is
+  // evidenced, so `true` written in place of the copy of next.evidenced changed no test. And no
+  // case above lists more than one path unverified, so a list cut to its first entry changed none
+  // either. This is the live provenance cell once more, with two more terms that are not primary:
+  // the schedule's 2028-03-01 date at assumed, which is the date of its next event, and call.level
+  // at document on the same source as barrier.level. The assumed date is unverified in the
+  // evaluation, which the view does not copy, and not in the metrics, whose scope has no date; the
+  // call level is what gives the metrics a second path. The five cells above stay as they are, and
+  // this one is a list of its own, so their five statuses stay the five moments'.
+  const sixthTerms = (yaml: string): string =>
+    atTermSheet(yaml)
+      .replace('  - value: "2028-03-01"\n    status: primary\n    source: "supplement"\n', '  - value: "2028-03-01"\n    status: assumed\n    note: "assumed for this cell"\n')
+      .replace('call:\n  level:\n    value: 9500\n    status: primary\n    source: "supplement"\n', `call:\n  level:\n    value: 9500\n    status: document\n    source: "${TERM_SHEET}"\n`);
+  const UNEVIDENCED_NEXT = PROVENANCE.filter((cell) => cell.status === "live").map((cell) => ({
+    name: `${cell.name}, call.level at document and the observation date 2028-03-01 at assumed`,
+    status: cell.status,
+    next: "call 6 2028-03-01 not evidenced",
+    unverified: ["call.level", "barrier.level"],
+    input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, sixthTerms) }),
+  }));
   const CASES: Array<[name: string, input: () => { terms: Terms; closes: Close[]; asOf: string }]> = [
     ["g03-live", () => golden("g03-live")],
     ["g01-called-first", () => golden("g01-called-first")],
@@ -564,6 +646,15 @@ describe("AC8: alertView copies the engine's results", () => {
     // measure a later close, so the metrics' worst was compared at 95.00% in no final-fixed
     // case (#89, F6).
     [ON_CALL, () => finalAt("19/20")],
+    // And every cell of the grid, so each test of a case runs at each boundary in each state: a
+    // case above sits on one cell, and an edit of the copy at another cell changed no test (#90,
+    // F7 at 100.01%, F8 in a matured evaluation, F9 on a live note).
+    ...GRID.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
+    // And the provenance cells, so each test of a case runs in each status on metrics that list a
+    // term unverified (#90, Beni's ruling on PR #93).
+    ...PROVENANCE.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
+    // And the sixth cell, so each test of a case runs on a next event that is not evidenced.
+    ...UNEVIDENCED_NEXT.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
   ];
 
   for (const [name, input] of CASES) {
@@ -917,7 +1008,91 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics"]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", ...GRID.map((cell) => `${cell.status} metrics`), ...PROVENANCE.map((cell) => `${cell.status} metrics`), ...UNEVIDENCED_NEXT.map((cell) => `${cell.status} metrics`)]);
+  });
+
+  test("the grid's cells are the ones they are named for: each has its status, its call level, and its worst in the row of its day and in the metrics, in the engine's results and in the view", () => {
+    // 5 moments x 3 call levels x 7 worsts. On the call observation date a worst on or above the
+    // call level is called: 4 of the 7 under 95.00%, 2 under 100.00% and 1 under 100.01%.
+    expect(["live", "unknown", "called", "final-fixed", "matured"].map((status) => GRID.filter((cell) => cell.status === status).length)).toEqual([35, 21, 7, 21, 21]);
+    // And one provenance cell for each moment, which is one for each status.
+    expect(PROVENANCE.map((cell) => cell.status)).toEqual(["live", "unknown", "called", "final-fixed", "matured"]);
+    // And the sixth cell, which is live.
+    expect(UNEVIDENCED_NEXT.map((cell) => cell.status)).toEqual(["live"]);
+    // No two cases have one name, so a case found by its name is that case.
+    expect(new Set(CASES.map(([name]) => name)).size).toBe(CASES.length);
+    for (const cell of GRID) {
+      const { terms, closes, asOf } = cell.input();
+      const view = alertView(terms, closes, asOf, cal);
+      expect(terms.call.level.status === "conflict" ? null : terms.call.level.value, cell.name).toBe(cell.level);
+      // The four members are level, and the engine names the first.
+      const named = { status: cell.status, rows: cell.row === null ? [] : [`${cell.row} ALFA ${cell.ratio}`], metrics: `${cell.day} ALFA ${cell.ratio}` };
+      for (const [side, evaluation, metrics] of [["engine", evaluateNote(terms, cal, closes, asOf), noteMetrics(terms, closes, asOf)], ["view", view.evaluation, view.metrics]] as const) {
+        const rows = evaluation.kind === "evaluated" ? evaluation.rows.filter((row) => row.date === cell.day).map((row) => `${row.kind} ${row.worst === null ? "no worst" : `${row.worst.ticker} ${row.worst.ratio}`}`) : null;
+        const worst = metrics.kind === "metrics" ? `${metrics.date} ${metrics.worst.ticker} ${metrics.worst.ratio}` : metrics.kind;
+        expect({ status: evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind, rows, metrics: worst }, `${cell.name}: ${side}`).toEqual(named);
+      }
+    }
+  });
+
+  test("the provenance cells are the ones they are named for: each has its status, barrier.level at document and unverified in its metrics, and its next event if its status has one, in the engine's results and in the view", () => {
+    // The sixth cell with them. Its next event is the live cell's, and is not evidenced, because
+    // its date is the one date of the six cells' schedules that is not primary. And its metrics
+    // list two paths, because its call level is the one call level of the six that is not primary.
+    const cells = [...PROVENANCE.map((cell) => ({ ...cell, unverified: ["barrier.level"] })), ...UNEVIDENCED_NEXT];
+    expect(cells.map((cell) => [cell.input().terms.dates.observation_schedule?.[6], cell.input().terms.call.level])).toEqual([
+      ...PROVENANCE.map(() => [{ value: "2028-03-01", status: "primary", source: "supplement" }, { value: 9500, status: "primary", source: "supplement" }]),
+      [{ value: "2028-03-01", status: "assumed", note: "assumed for this cell" }, { value: 9500, status: "document", source: TERM_SHEET }],
+    ]);
+    for (const cell of cells) {
+      const { terms, closes, asOf } = cell.input();
+      const view = alertView(terms, closes, asOf, cal);
+      expect(terms.barrier.level, cell.name).toEqual({ value: 6000, status: "document", source: TERM_SHEET });
+      expect(terms.sources, cell.name).toEqual({ supplement: { kind: "primary", file: "sources/supplement.pdf" }, [TERM_SHEET]: { kind: "document", file: TERM_SHEET_FILE } });
+      const named = { status: cell.status, next: cell.next, unverified: cell.unverified };
+      for (const [side, evaluation, metrics] of [["engine", evaluateNote(terms, cal, closes, asOf), noteMetrics(terms, closes, asOf)], ["view", view.evaluation, view.metrics]] as const) {
+        const next = evaluation.kind !== "evaluated" ? evaluation.kind : evaluation.next === null ? null : `${evaluation.next.kind} ${String(evaluation.next.scheduleIndex)} ${evaluation.next.date} ${evaluation.next.evidenced ? "evidenced" : "not evidenced"}`;
+        expect({ status: evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind, next, unverified: metrics.kind === "metrics" ? metrics.unverified : metrics.kind }, `${cell.name}: ${side}`).toEqual(named);
+      }
+    }
+  });
+
+  test("the 111 cells are built as they are named: the grid's seven worsts are one step below and exactly on the barrier and each call level, each at the ratio its basis points name, and each cell has its day, its call level, the golden's closes before its day without the date it leaves out, and its four members at its worst on its day", () => {
+    // The table of worsts against the levels it is said to sit on (PR #93, Pass 1 F7). The two
+    // tests above compare a cell's results with the ratio the cell was built from, so a table
+    // whose basis points and ratios moved together, or whose ratio is not its basis points',
+    // changed neither: the name is written from the basis points and the closes from the ratio.
+    const g04 = golden(ABOVE_CALL);
+    const barrier = g04.terms.barrier.level;
+    if (barrier.status === "unknown" || barrier.status === "conflict") throw new Error("the golden has no barrier level");
+    expect(GRID_WORSTS.map(([basisPoints]) => basisPoints)).toEqual([...new Set([barrier.value, ...GRID_CALL_LEVELS].flatMap((level) => [level - 1, level]))].sort((left, right) => left - right));
+    expect(GRID_WORSTS.map(([, ratio]) => ratio)).toEqual(GRID_WORSTS.map(([basisPoints]) => formatRatio(levelRatio(basisPoints))));
+    // And each cell's input against its own name: the 105 of the grid, the five provenance cells
+    // and the sixth, whose names begin with the grid cell they take again. What is compared is
+    // read from the name, never from the fields the cell was built from.
+    const cells = [...GRID, ...PROVENANCE, ...UNEVIDENCED_NEXT];
+    expect(cells).toHaveLength(111);
+    const NAMED = /^the grid: g04-final-above-call on (\d{4}-\d\d-\d\d), with call\.level at (\d+)\.(\d\d)%, its closes before (\d{4}-\d\d-\d\d)(?: but those of (\d{4}-\d\d-\d\d))? and every member at (\d+)\.(\d\d)% on (\d{4}-\d\d-\d\d)(?:,|$)/;
+    const worsts = new Set<string>();
+    for (const cell of cells) {
+      const [, asOf, levelWhole, levelCents, before, without, whole, cents, day] = NAMED.exec(cell.name) ?? [];
+      if (asOf === undefined || before === undefined || day === undefined) throw new Error(`${cell.name}: the name does not say what the cell is`);
+      const ratio = formatRatio(levelRatio(Number(whole) * 100 + Number(cents)));
+      worsts.add(ratio);
+      const { terms, closes, asOf: evaluatedOn } = cell.input();
+      expect([evaluatedOn, before], cell.name).toEqual([asOf, day]);
+      expect(terms.call.level.status === "unknown" || terms.call.level.status === "conflict" ? null : terms.call.level.value, cell.name).toBe(Number(levelWhole) * 100 + Number(levelCents));
+      expect(terms.underlyings.members.map((member) => member.ticker), cell.name).toEqual([...MEMBER_ORDER]);
+      // On its day: one close for each member, at the worst in the name.
+      expect(closes.filter((close) => close.date === day), cell.name).toEqual(MEMBER_ORDER.map((ticker) => closeFor(ticker, day, ratio)));
+      // Before it: the golden's closes, without those of the date the name leaves out. None after.
+      expect(closes.filter((close) => close.date !== day), cell.name).toEqual(g04.closes.filter((close) => close.date < day && close.date !== without));
+      // And measured by the engine on that day, each member is at that worst.
+      const measured = noteMetrics(terms, closes, day);
+      expect(measured.kind === "metrics" ? [measured.date, ...measured.members.map((member) => `${member.ticker} ${String(member.ratio)}`)] : [measured.kind], cell.name).toEqual([day, ...MEMBER_ORDER.map((ticker) => `${ticker} ${ratio}`)]);
+    }
+    // The names hold each of the seven worsts.
+    expect([...worsts].sort()).toEqual(GRID_WORSTS.map(([, ratio]) => ratio).sort());
   });
 
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
