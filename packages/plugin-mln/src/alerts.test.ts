@@ -540,6 +540,25 @@ describe("AC8: alertView copies the engine's results", () => {
       })),
     ),
   );
+  // The provenance cells (#90, Beni's ruling on PR #93). Every cell of the grid has primary terms,
+  // so its metrics list nothing unverified, and an edit that drops the list in one status changed
+  // no test where no older case has that status with a term that is not primary. So one cell of
+  // each moment is taken again with barrier.level at document, on a source of kind document: the
+  // loader takes a term only when its status and its source's kind agree (S01, Schema versus
+  // loader). The cell is the one under the golden's call level with every member on it, at 95.00%,
+  // which is called on the call observation date, so the five cells have the five statuses. A
+  // live and a final-fixed evaluation have a next event, written here; the other three have none.
+  const GRID_NEXT: Record<string, string> = { live: "call 6 2028-03-01 evidenced", "final-fixed": "maturity null 2031-03-03 evidenced" };
+  const atTermSheet = (yaml: string): string =>
+    yaml
+      .replace('barrier:\n  level:\n    value: 6000\n    status: primary\n    source: "supplement"\n', `barrier:\n  level:\n    value: 6000\n    status: document\n    source: "${TERM_SHEET}"\n`)
+      .replace('sources:\n  supplement:\n    kind: primary\n    file: "sources/supplement.pdf"\n', `sources:\n  supplement:\n    kind: primary\n    file: "sources/supplement.pdf"\n  ${TERM_SHEET}:\n    kind: document\n    file: "${TERM_SHEET_FILE}"\n`);
+  const PROVENANCE = GRID.filter((cell) => cell.level === 9500 && cell.ratio === "19/20").map((cell) => ({
+    name: `${cell.name}, and barrier.level at document`,
+    status: cell.status,
+    next: GRID_NEXT[cell.status] ?? null,
+    input: (): { terms: Terms; closes: Close[]; asOf: string } => ({ ...cell.input(), terms: loadedGolden(ABOVE_CALL, atTermSheet) }),
+  }));
   const CASES: Array<[name: string, input: () => { terms: Terms; closes: Close[]; asOf: string }]> = [
     ["g03-live", () => golden("g03-live")],
     ["g01-called-first", () => golden("g01-called-first")],
@@ -611,6 +630,9 @@ describe("AC8: alertView copies the engine's results", () => {
     // case above sits on one cell, and an edit of the copy at another cell changed no test (#90,
     // F7 at 100.01%, F8 in a matured evaluation, F9 on a live note).
     ...GRID.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
+    // And the provenance cells, so each test of a case runs in each status on metrics that list a
+    // term unverified (#90, Beni's ruling on PR #93).
+    ...PROVENANCE.map((cell): [string, () => { terms: Terms; closes: Close[]; asOf: string }] => [cell.name, cell.input]),
   ];
 
   for (const [name, input] of CASES) {
@@ -964,13 +986,15 @@ describe("AC8: alertView copies the engine's results", () => {
       const view = alertView(terms, closes, asOf, cal);
       return `${view.evaluation.kind === "evaluated" ? view.evaluation.status : view.evaluation.kind} ${view.metrics.kind}`;
     });
-    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", ...GRID.map((cell) => `${cell.status} metrics`)]);
+    expect(kinds).toEqual(["live metrics", "called metrics", "unknown metrics", "unknown metrics", "called metrics", "called metrics", "live metrics", "final-fixed metrics", "called metrics", "matured metrics", "matured metrics", "matured metrics", "final-fixed metrics", "final-fixed metrics", "live metrics", "live metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", "final-fixed metrics", ...GRID.map((cell) => `${cell.status} metrics`), ...PROVENANCE.map((cell) => `${cell.status} metrics`)]);
   });
 
   test("the grid's cells are the ones they are named for: each has its status, its call level, and its worst in the row of its day and in the metrics, in the engine's results and in the view", () => {
     // 5 moments x 3 call levels x 7 worsts. On the call observation date a worst on or above the
     // call level is called: 4 of the 7 under 95.00%, 2 under 100.00% and 1 under 100.01%.
     expect(["live", "unknown", "called", "final-fixed", "matured"].map((status) => GRID.filter((cell) => cell.status === status).length)).toEqual([35, 21, 7, 21, 21]);
+    // And one provenance cell for each moment, which is one for each status.
+    expect(PROVENANCE.map((cell) => cell.status)).toEqual(["live", "unknown", "called", "final-fixed", "matured"]);
     // No two cases have one name, so a case found by its name is that case.
     expect(new Set(CASES.map(([name]) => name)).size).toBe(CASES.length);
     for (const cell of GRID) {
@@ -983,6 +1007,20 @@ describe("AC8: alertView copies the engine's results", () => {
         const rows = evaluation.kind === "evaluated" ? evaluation.rows.filter((row) => row.date === cell.day).map((row) => `${row.kind} ${row.worst === null ? "no worst" : `${row.worst.ticker} ${row.worst.ratio}`}`) : null;
         const worst = metrics.kind === "metrics" ? `${metrics.date} ${metrics.worst.ticker} ${metrics.worst.ratio}` : metrics.kind;
         expect({ status: evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind, rows, metrics: worst }, `${cell.name}: ${side}`).toEqual(named);
+      }
+    }
+  });
+
+  test("the provenance cells are the ones they are named for: each has its status, barrier.level at document and unverified in its metrics, and its next event if its status has one, in the engine's results and in the view", () => {
+    for (const cell of PROVENANCE) {
+      const { terms, closes, asOf } = cell.input();
+      const view = alertView(terms, closes, asOf, cal);
+      expect(terms.barrier.level, cell.name).toEqual({ value: 6000, status: "document", source: TERM_SHEET });
+      expect(terms.sources, cell.name).toEqual({ supplement: { kind: "primary", file: "sources/supplement.pdf" }, [TERM_SHEET]: { kind: "document", file: TERM_SHEET_FILE } });
+      const named = { status: cell.status, next: cell.next, unverified: ["barrier.level"] };
+      for (const [side, evaluation, metrics] of [["engine", evaluateNote(terms, cal, closes, asOf), noteMetrics(terms, closes, asOf)], ["view", view.evaluation, view.metrics]] as const) {
+        const next = evaluation.kind !== "evaluated" ? evaluation.kind : evaluation.next === null ? null : `${evaluation.next.kind} ${String(evaluation.next.scheduleIndex)} ${evaluation.next.date} ${evaluation.next.evidenced ? "evidenced" : "not evidenced"}`;
+        expect({ status: evaluation.kind === "evaluated" ? evaluation.status : evaluation.kind, next, unverified: metrics.kind === "metrics" ? metrics.unverified : metrics.kind }, `${cell.name}: ${side}`).toEqual(named);
       }
     }
   });
