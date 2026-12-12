@@ -1057,6 +1057,44 @@ describe("AC8: alertView copies the engine's results", () => {
     }
   });
 
+  test("the 111 cells are built as they are named: the grid's seven worsts are one step below and exactly on the barrier and each call level, each at the ratio its basis points name, and each cell has its day, its call level, the golden's closes before its day without the date it leaves out, and its four members at its worst on its day", () => {
+    // The table of worsts against the levels it is said to sit on (PR #93, Pass 1 F7). The two
+    // tests above compare a cell's results with the ratio the cell was built from, so a table
+    // whose basis points and ratios moved together, or whose ratio is not its basis points',
+    // changed neither: the name is written from the basis points and the closes from the ratio.
+    const g04 = golden(ABOVE_CALL);
+    const barrier = g04.terms.barrier.level;
+    if (barrier.status === "unknown" || barrier.status === "conflict") throw new Error("the golden has no barrier level");
+    expect(GRID_WORSTS.map(([basisPoints]) => basisPoints)).toEqual([...new Set([barrier.value, ...GRID_CALL_LEVELS].flatMap((level) => [level - 1, level]))].sort((left, right) => left - right));
+    expect(GRID_WORSTS.map(([, ratio]) => ratio)).toEqual(GRID_WORSTS.map(([basisPoints]) => formatRatio(levelRatio(basisPoints))));
+    // And each cell's input against its own name: the 105 of the grid, the five provenance cells
+    // and the sixth, whose names begin with the grid cell they take again. What is compared is
+    // read from the name, never from the fields the cell was built from.
+    const cells = [...GRID, ...PROVENANCE, ...UNEVIDENCED_NEXT];
+    expect(cells).toHaveLength(111);
+    const NAMED = /^the grid: g04-final-above-call on (\d{4}-\d\d-\d\d), with call\.level at (\d+)\.(\d\d)%, its closes before (\d{4}-\d\d-\d\d)(?: but those of (\d{4}-\d\d-\d\d))? and every member at (\d+)\.(\d\d)% on (\d{4}-\d\d-\d\d)(?:,|$)/;
+    const worsts = new Set<string>();
+    for (const cell of cells) {
+      const [, asOf, levelWhole, levelCents, before, without, whole, cents, day] = NAMED.exec(cell.name) ?? [];
+      if (asOf === undefined || before === undefined || day === undefined) throw new Error(`${cell.name}: the name does not say what the cell is`);
+      const ratio = formatRatio(levelRatio(Number(whole) * 100 + Number(cents)));
+      worsts.add(ratio);
+      const { terms, closes, asOf: evaluatedOn } = cell.input();
+      expect([evaluatedOn, before], cell.name).toEqual([asOf, day]);
+      expect(terms.call.level.status === "unknown" || terms.call.level.status === "conflict" ? null : terms.call.level.value, cell.name).toBe(Number(levelWhole) * 100 + Number(levelCents));
+      expect(terms.underlyings.members.map((member) => member.ticker), cell.name).toEqual([...MEMBER_ORDER]);
+      // On its day: one close for each member, at the worst in the name.
+      expect(closes.filter((close) => close.date === day), cell.name).toEqual(MEMBER_ORDER.map((ticker) => closeFor(ticker, day, ratio)));
+      // Before it: the golden's closes, without those of the date the name leaves out. None after.
+      expect(closes.filter((close) => close.date !== day), cell.name).toEqual(g04.closes.filter((close) => close.date < day && close.date !== without));
+      // And measured by the engine on that day, each member is at that worst.
+      const measured = noteMetrics(terms, closes, day);
+      expect(measured.kind === "metrics" ? [measured.date, ...measured.members.map((member) => `${member.ticker} ${String(member.ratio)}`)] : [measured.kind], cell.name).toEqual([day, ...MEMBER_ORDER.map((ticker) => `${ticker} ${ratio}`)]);
+    }
+    // The names hold each of the seven worsts.
+    expect([...worsts].sort()).toEqual(GRID_WORSTS.map(([, ratio]) => ratio).sort());
+  });
+
   test("the cases hold a row with a payout for every outcome that pays, in the engine's results and in the views, and no row of another outcome pays", () => {
     const paid = (rows: ReadonlyArray<{ outcome: string; payoutCents: number | null }>): string[] => rows.map((row) => `${row.outcome} ${row.payoutCents === null ? "no payout" : "payout"}`);
     const engine: string[] = [];
