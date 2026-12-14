@@ -1,6 +1,7 @@
-import { loadTerms, type NoteView, type RowView, type Terms } from "@keel/core";
+import { loadTerms, scheduleDateFlags, type NoteView, type RowView, type Terms } from "@keel/core";
 import { describe, expect, test, vi } from "vitest";
 import { alertView } from "./alerts.ts";
+import { evaluateNote, noteMetrics } from "./engine.ts";
 import { calendar, readGolden } from "./test-support/access.test.ts";
 import type { Close, EngineResult, Metrics, MetricsResult, NextEvent, Outcome, Row } from "./types.ts";
 
@@ -14,23 +15,30 @@ import type { Close, EngineResult, Metrics, MetricsResult, NextEvent, Outcome, R
 // The given results agree with themselves (PR #93, round 1, item E): a field the engine derives
 // from a copied one, or from the terms' two levels, follows it by the engine's rule, written here.
 // So an edit keyed to such a field meets it at each value the copied fields give it.
+//
+// What is crossed is counted from what alertView was given (PR #93, round 2): after each view is
+// compared, the terms and the day the two functions were handed and the results they gave back
+// are read, and every tally below is filled from those, never from the loop that chose them. The
+// last test adds the tallies up: every two and every three listed values are met in one view.
 
-// The results the two functions give, and the call each one last had.
+// The results the two functions give, and the call each one last had with what it gave back.
 const GIVEN = vi.hoisted(() => ({
   evaluation: null as unknown,
   metrics: null as unknown,
-  evaluateNote: { calls: 0, terms: null as unknown, calendar: null as unknown, closes: null as unknown, asOf: null as unknown },
-  noteMetrics: { calls: 0, terms: null as unknown, closes: null as unknown, asOf: null as unknown },
+  evaluateNote: { calls: 0, terms: null as unknown, calendar: null as unknown, closes: null as unknown, asOf: null as unknown, gave: null as unknown },
+  noteMetrics: { calls: 0, terms: null as unknown, closes: null as unknown, asOf: null as unknown, gave: null as unknown },
 }));
 
 vi.mock("./engine.ts", () => ({
   evaluateNote: (terms: unknown, givenCalendar: unknown, closes: unknown, asOf: unknown) => {
-    GIVEN.evaluateNote = { calls: GIVEN.evaluateNote.calls + 1, terms, calendar: givenCalendar, closes, asOf };
-    return GIVEN.evaluation;
+    const gave = GIVEN.evaluation;
+    GIVEN.evaluateNote = { calls: GIVEN.evaluateNote.calls + 1, terms, calendar: givenCalendar, closes, asOf, gave };
+    return gave;
   },
   noteMetrics: (terms: unknown, closes: unknown, asOf: unknown) => {
-    GIVEN.noteMetrics = { calls: GIVEN.noteMetrics.calls + 1, terms, closes, asOf };
-    return GIVEN.metrics;
+    const gave = GIVEN.metrics;
+    GIVEN.noteMetrics = { calls: GIVEN.noteMetrics.calls + 1, terms, closes, asOf, gave };
+    return gave;
   },
 }));
 
@@ -51,17 +59,30 @@ const BARRIER_STATUSES = ["primary", "document", "advisor", "user", "estimate", 
 // The grid's seven worsts, then 90.00%, 94.98% and 100.02%.
 const RATIOS = ["5999/10000", "3/5", "9499/10000", "19/20", "9999/10000", "1/1", "10001/10000", "9/10", "4749/5000", "5001/5000"];
 const TICKERS = ["ALFA", "BRVO", "CHRL", "DLTA"];
-// Each day a view is taken on, with the day before it, for metrics measured before asOf.
+// Each day a view is taken on, with the trading day before it, for metrics measured before asOf.
 const DAYS: Array<[asOf: string, before: string]> = [["2028-01-14", "2028-01-13"], ["2028-03-01", "2028-02-29"], ["2031-02-26", "2031-02-25"], ["2031-03-03", "2031-02-28"]];
 const UNVERIFIED = [[], ["barrier.level"], ["call.level", "barrier.level"], ["underlyings.members[0].initial", "call.level", "barrier.level"]];
+// The three states of an evaluated result (PR #93, round 2, item G). The engine's listed schedule
+// is provisional whenever a term it uses is not primary, and its estimated schedule always is.
+const STATES = [
+  { provisional: false, schedule: "listed" },
+  { provisional: true, schedule: "listed" },
+  { provisional: true, schedule: "estimated" },
+] as const;
 const ROW_KINDS = ["call", "final"] as const;
 const OUTCOMES: Outcome[] = ["called", "not-called", "final-above-call", "final-at-or-above-barrier", "final-below-barrier", "unknown"];
 // No payout, par, and a call's principal with its premium.
 const PAYOUTS = [null, 100000, 119125];
-// A row takes one of these dates, and a schedule index or none, by its place and by the turn of
-// the row list it is in: over the fifteen turns each row has each date with and without an index.
+// A row's schedule index, the status of its date and its date are three lists of their own
+// (PR #93, round 2, item F): no index and nineteen numbers, six statuses and five dates.
+const ROW_INDEXES: Array<number | null> = [null, ...Array.from({ length: 19 }, (_, index) => index)];
+const DATE_STATUSES = BARRIER_STATUSES;
 const ROW_DATES = ["2027-12-01", "2028-01-14", "2028-03-01", "2031-02-26", "2031-03-03"];
-const ROW_TURNS = 15;
+// The 600 combinations of the three, and as many turns of the row list: on a turn each row has
+// one combination, seven places on from the row before it, and over the turns each row has all.
+const COMBINATIONS = ROW_INDEXES.length * DATE_STATUSES.length * ROW_DATES.length;
+const ROW_TURNS = COMBINATIONS;
+const ROW_STEP = 7;
 const NEXT_KINDS = ["call", "final", "observation", "maturity"] as const;
 // A next event's date and schedule index when it has one. The date is no day a view is taken on.
 const NEXT_DATES = [null, "2028-06-01"];
@@ -71,13 +92,16 @@ interface WorstSpec {
   ticker: string;
   ratio: string;
 }
-interface RowSpec {
+/** A row's four fields that every row list holds at each combination: 1,476 rows. */
+interface BaseRow {
   kind: "call" | "final";
+  outcome: Outcome;
+  payoutCents: number | null;
+  worst: WorstSpec | null;
+}
+interface RowSpec extends BaseRow {
   scheduleIndex: number | null;
   date: string;
-  outcome: Outcome;
-  worst: WorstSpec | null;
-  payoutCents: number | null;
   /** Not in the view: the status of the term the row's date comes from, which the engine's row has. */
   dateStatus: BarrierStatus;
 }
@@ -91,17 +115,26 @@ type ViewMetrics = NoteView["metrics"];
 /** No value, then every pair of a ticker and a ratio. */
 const WORSTS: Array<WorstSpec | null> = [null, ...TICKERS.flatMap((ticker) => RATIOS.map((ratio) => ({ ticker, ratio })))];
 
+/** Each kind with each outcome, each payout and each worst. */
+const BASE_ROWS: BaseRow[] = ROW_KINDS.flatMap((kind) => OUTCOMES.flatMap((outcome) => PAYOUTS.flatMap((payoutCents) => WORSTS.map((worst) => ({ kind, outcome, payoutCents, worst })))));
+
 /**
- * Every row, on one turn: each kind with each outcome, each payout and each worst. A row's date,
- * whether it has a schedule index, and its date's status go by its place plus the turn.
+ * Every row, on one turn of the 600. The row in place p has the combination of schedule index,
+ * date status and date in place (turn + 7p) mod 600: the index goes by that place mod 20, the
+ * status by its twenties and the date by its hundred-and-twenties. So over the turns every row
+ * has every index with every status on every date, and on any one turn the list holds each of
+ * the 600 combinations on some row.
  */
 const rowsOn = (turn: number): RowSpec[] =>
-  ROW_KINDS.flatMap((kind) => OUTCOMES.flatMap((outcome) => PAYOUTS.flatMap((payoutCents) => WORSTS.map((worst) => ({ kind, outcome, payoutCents, worst }))))).map((row, place) => ({
-    ...row,
-    scheduleIndex: (place + turn) % 3 === 0 ? null : place % 19,
-    date: ROW_DATES[(place + turn) % ROW_DATES.length] ?? "",
-    dateStatus: BARRIER_STATUSES[(place + turn) % BARRIER_STATUSES.length] ?? "primary",
-  }));
+  BASE_ROWS.map((row, place) => {
+    const at = (turn + ROW_STEP * place) % COMBINATIONS;
+    return {
+      ...row,
+      scheduleIndex: ROW_INDEXES[at % ROW_INDEXES.length] ?? null,
+      dateStatus: DATE_STATUSES[Math.floor(at / ROW_INDEXES.length) % DATE_STATUSES.length] ?? "primary",
+      date: ROW_DATES[Math.floor(at / (ROW_INDEXES.length * DATE_STATUSES.length))] ?? "",
+    };
+  });
 const ROWS: RowSpec[] = rowsOn(0);
 
 /** No next event, then each kind with and without a date, with and without a schedule index, evidenced and not. */
@@ -110,7 +143,7 @@ const NEXTS: NextSpec[] = [
   ...NEXT_KINDS.flatMap((kind) => NEXT_DATES.flatMap((date) => NEXT_INDEXES.flatMap((scheduleIndex) => [true, false].map((evidenced) => ({ kind, scheduleIndex, date, evidenced }))))),
 ];
 
-/** The metrics of a day: none, then each worst with each list of unverified paths, dated that day and the day before. */
+/** The metrics of a day: none, then each worst with each list of unverified paths, dated that day and the trading day before it. */
 const metricsOf = ([asOf, before]: [string, string]): MetricsSpec[] =>
   WORSTS.flatMap((worst) => (worst === null ? [null] : [asOf, before].flatMap((date) => UNVERIFIED.map((unverified) => ({ date, worst, unverified })))));
 
@@ -184,26 +217,36 @@ const UNAVAILABLE_REASONS = [{ code: "input-unknown", path: "call.frequency" }, 
 const UNSUPPORTED_REASONS = [{ code: "barrier-continuous", path: "barrier.observation" }, { code: "accrual-compound", path: "premium.accrual" }] as const;
 const UNMEASURED_REASONS = [{ code: "initial-unknown", ticker: "ALFA" }, { code: "no-close" }] as const;
 
+// What every given row holds outside the copied fields: one member, and one reason or none.
+const ROW_MEMBERS: Row["members"] = frozen([{ ticker: "ZULU", close: "1.00", sources: ["synthetic"], ratio: "1/7" }]);
+const ROW_REASON: Row["reasons"] = frozen([{ code: "close-missing", ticker: "ZULU" }]);
+const NO_REASON: Row["reasons"] = frozen([]);
+const NO_ROWS: readonly Row[] = frozen([]);
+
 /**
- * The engine's rows for these values. The fields the view does not copy hold values no copied
- * field has: an index that is not the schedule index, and a member level at another ratio. A row
- * has a reason exactly when its outcome is unknown, as the engine has it.
+ * The engine's rows for these values, frozen. The fields the view does not copy hold values no
+ * copied field has: an index that is not the schedule index, and a member level at another ratio.
+ * A row has a reason exactly when its outcome is unknown, as the engine has it.
  */
 const givenRows = (rows: readonly RowSpec[]): Row[] =>
-  rows.map((row, place) => ({
-    index: 1000 + place,
-    kind: row.kind,
-    scheduleIndex: row.scheduleIndex,
-    date: row.date,
-    dateOrigin: row.kind === "final" ? "final-valuation" : "listed",
-    dateStatus: row.dateStatus,
-    premiumMonths: 6,
-    members: [{ ticker: "ZULU", close: "1.00", sources: ["synthetic"], ratio: "1/7" }],
-    worst: row.worst === null ? null : { ticker: row.worst.ticker, ratio: row.worst.ratio },
-    outcome: row.outcome,
-    payoutCents: row.payoutCents,
-    reasons: row.outcome === "unknown" ? [{ code: "close-missing", ticker: "ZULU" }] : [],
-  }));
+  Object.freeze(
+    rows.map((row, place) =>
+      Object.freeze({
+        index: 1000 + place,
+        kind: row.kind,
+        scheduleIndex: row.scheduleIndex,
+        date: row.date,
+        dateOrigin: row.kind === "final" ? "final-valuation" : "listed",
+        dateStatus: row.dateStatus,
+        premiumMonths: 6,
+        members: ROW_MEMBERS,
+        worst: row.worst === null ? null : Object.freeze({ ticker: row.worst.ticker, ratio: row.worst.ratio }),
+        outcome: row.outcome,
+        payoutCents: row.payoutCents,
+        reasons: row.outcome === "unknown" ? ROW_REASON : NO_REASON,
+      }),
+    ),
+  ) as Row[];
 
 /** The rows of the view for the same values. */
 const viewRows = (rows: readonly RowSpec[]): RowView[] =>
@@ -217,27 +260,29 @@ const viewRows = (rows: readonly RowSpec[]): RowView[] =>
   }));
 
 /**
- * An evaluated result, as the engine's type has it. Its own asOf, payout, reasons and unverified
- * paths are values no field of the view has, so a view that took one of them differs. The fields
- * the engine derives follow its rules: a payout once the note is called, fixed or matured and
- * none before; a reason exactly when the status is unknown; provisional exactly when it lists an
- * unverified path, which it is given both with and without. Its schedule is estimated when it is
- * provisional, since the engine's estimated schedule always is, and listed when it is not.
+ * An evaluated result, as the engine's type has it, in one of the three states. Its own asOf,
+ * payout, reasons and unverified paths are values no field of the view has, so a view that took
+ * one of them differs. The fields the engine derives follow its rules: a payout once the note is
+ * called, fixed or matured and none before; a reason exactly when the status is unknown;
+ * provisional exactly when it lists an unverified path.
  */
-const givenEvaluated = (status: Status, rows: Row[], next: NextSpec, provisional: boolean): EngineResult => ({
-  kind: "evaluated",
-  asOf: "2001-01-02",
-  calendar: "synthetic",
-  schedule: provisional ? "estimated" : "listed",
-  status,
-  rows,
-  next: next === null ? null : { kind: next.kind, scheduleIndex: next.scheduleIndex, date: next.date, evidenced: next.evidenced },
-  payoutCents: status === "called" || status === "final-fixed" || status === "matured" ? 123456 : null,
-  reasons: status === "unknown" ? [{ code: "date-unknown", index: 3 }] : [],
-  unverified: provisional ? ["dates.maturity"] : [],
-  provisional,
-  assumptions: [{ code: "per-1000-principal" }],
-});
+const givenEvaluated = (status: Status, rows: Row[], next: NextSpec, state: number): EngineResult => {
+  const { provisional, schedule } = STATES[state] ?? STATES[0];
+  return {
+    kind: "evaluated",
+    asOf: "2001-01-02",
+    calendar: "synthetic",
+    schedule,
+    status,
+    rows,
+    next: next === null ? null : { kind: next.kind, scheduleIndex: next.scheduleIndex, date: next.date, evidenced: next.evidenced },
+    payoutCents: status === "called" || status === "final-fixed" || status === "matured" ? 123456 : null,
+    reasons: status === "unknown" ? [{ code: "date-unknown", index: 3 }] : [],
+    unverified: provisional ? ["dates.maturity"] : [],
+    provisional,
+    assumptions: [{ code: "per-1000-principal" }],
+  };
+};
 
 const viewEvaluated = (status: Status, rows: RowView[], next: NextSpec): ViewEvaluation => ({
   kind: "evaluated",
@@ -299,12 +344,14 @@ const viewMetrics = (spec: MetricsSpec, barrier: string): ViewMetrics =>
     ? { kind: "unavailable", reasons: UNMEASURED_REASONS.map((reason) => ({ ...reason })) }
     : { kind: "metrics", date: spec.date, worst: { ticker: spec.worst.ticker, ratio: spec.worst.ratio }, barrier, unverified: [...spec.unverified] };
 
-interface GivenEvaluation {
+/** One result to give, with the view written for it. */
+interface Case {
   label: string;
-  /** The engine's result, not provisional and then provisional. A result that is not evaluated has no such field and is the same twice. */
-  given: [EngineResult, EngineResult];
+  given: EngineResult;
   view: ViewEvaluation;
 }
+/** One evaluation in each of the three states, in the order of STATES. */
+type Cases = [Case, Case, Case];
 interface GivenMetrics {
   label: string;
   /** The engine's metrics under each pair of levels of LEVELS, in its order. */
@@ -314,27 +361,34 @@ interface GivenMetrics {
 }
 
 const nextLabel = (next: NextSpec): string => (next === null ? "no next event" : `next ${next.kind} ${String(next.scheduleIndex)} ${String(next.date)} ${next.evidenced ? "evidenced" : "not evidenced"}`);
+const stateLabel = (state: number): string => (state === 0 ? "not provisional" : `provisional on ${STATES[state]?.schedule === "estimated" ? "an estimated" : "a listed"} schedule`);
 
-/** Each status with each next event, on the given rows, each not provisional and provisional. */
-const evaluatedWith = (rows: readonly RowSpec[], statuses: readonly Status[] = STATUSES, nexts: readonly NextSpec[] = NEXTS): GivenEvaluation[] => {
-  const given = frozen(givenRows(rows));
+/** An evaluated result of these given rows in one state, with the view of the same rows. */
+const evaluatedCase = (status: Status, given: Row[], view: RowView[], next: NextSpec, state: number): Case => ({
+  label: `${status}, ${String(given.length)} rows, ${nextLabel(next)}, ${stateLabel(state)}`,
+  given: frozen(givenEvaluated(status, given, next, state)),
+  view: viewEvaluated(status, view, next),
+});
+
+/** Each status with each next event, on the given rows, each in the three states. */
+const evaluatedWith = (rows: readonly RowSpec[], statuses: readonly Status[] = STATUSES, nexts: readonly NextSpec[] = NEXTS): Cases[] => {
+  const given = givenRows(rows);
   const view = viewRows(rows);
-  return statuses.flatMap((status) =>
-    nexts.map((next) => ({
-      label: `${status}, ${String(rows.length)} rows, ${nextLabel(next)}`,
-      given: [frozen(givenEvaluated(status, given, next, false)), frozen(givenEvaluated(status, given, next, true))],
-      view: viewEvaluated(status, view, next),
-    })),
-  );
+  return statuses.flatMap((status) => nexts.map((next): Cases => [evaluatedCase(status, given, view, next, 0), evaluatedCase(status, given, view, next, 1), evaluatedCase(status, given, view, next, 2)]));
 };
 
-const unavailable: EngineResult = frozen({ kind: "unavailable", reasons: UNAVAILABLE_REASONS.map((reason) => ({ ...reason })) });
-const unsupported: EngineResult = frozen({ kind: "unsupported", reasons: UNSUPPORTED_REASONS.map((reason) => ({ ...reason })) });
-
-/** The two results that are not evaluated. */
-const NOT_EVALUATED: GivenEvaluation[] = [
-  { label: "an unavailable evaluation", given: [unavailable, unavailable], view: { kind: "unavailable", reasons: UNAVAILABLE_REASONS.map((reason) => ({ ...reason })) } },
-  { label: "an unsupported evaluation", given: [unsupported, unsupported], view: { kind: "unsupported", reasons: UNSUPPORTED_REASONS.map((reason) => ({ ...reason })) } },
+/** The two results that are not evaluated. They have no state. */
+const NOT_EVALUATED: Case[] = [
+  {
+    label: "an unavailable evaluation",
+    given: frozen({ kind: "unavailable", reasons: UNAVAILABLE_REASONS.map((reason) => ({ ...reason })) }),
+    view: { kind: "unavailable", reasons: UNAVAILABLE_REASONS.map((reason) => ({ ...reason })) },
+  },
+  {
+    label: "an unsupported evaluation",
+    given: frozen({ kind: "unsupported", reasons: UNSUPPORTED_REASONS.map((reason) => ({ ...reason })) }),
+    view: { kind: "unsupported", reasons: UNSUPPORTED_REASONS.map((reason) => ({ ...reason })) },
+  },
 ];
 
 const metricsWith = (specs: MetricsSpec[]): GivenMetrics[] =>
@@ -344,108 +398,590 @@ const metricsWith = (specs: MetricsSpec[]): GivenMetrics[] =>
     views: BARRIERS.map(([, barrier]) => viewMetrics(spec, barrier)),
   }));
 
-/** The 321 metrics of each day of DAYS, in its order. */
+/** The 321 metrics of each day of DAYS, in its order: none, then for each worst its eight, two dates with four lists of paths. */
 const METRICS: GivenMetrics[][] = DAYS.map((day) => metricsWith(metricsOf(day)));
 
-/** The status of the barrier level and whether the evaluation is provisional: twelve pairs, taken in turn. */
-const PAIRS = BARRIER_STATUSES.length * 2;
+/** The status of the barrier level and the state of the evaluation: eighteen pairs, taken in turn. */
+const PAIRS = BARRIER_STATUSES.length * STATES.length;
 
 // ---------------------------------------------------------------------------------------------
 // The comparison
 // ---------------------------------------------------------------------------------------------
 
-/** Whether two values are the same: the same primitive, or lists of the same parts in order, or objects with the same fields and the same value in each. */
+/**
+ * Whether two values are the same: the same primitive, or lists of the same parts in order, or
+ * objects of one prototype with the same own fields and the same value in each. Own fields are
+ * of every kind (PR #93, Pass 2 F12): named or keyed by a symbol, listed when the object is
+ * enumerated or not. Whether a field holds its value or computes it is not compared.
+ */
 function same(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
     for (let index = 0; index < left.length; index += 1) if (!same(left[index], right[index])) return false;
-    return true;
+    // A list's own names are its places and its length: one fewer is an empty place, one more a field that is neither.
+    if (Object.getOwnPropertyNames(left).length !== left.length + 1 || Object.getOwnPropertyNames(right).length !== right.length + 1) return false;
+  } else {
+    if (Array.isArray(right)) return false;
+    const fields = Object.getOwnPropertyNames(left);
+    if (fields.length !== Object.getOwnPropertyNames(right).length) return false;
+    // A field that is not there reads as undefined, so each is looked for by name too.
+    for (const field of fields) if (!Object.hasOwn(right, field) || !same((left as Record<string, unknown>)[field], (right as Record<string, unknown>)[field])) return false;
   }
-  const fields = Object.keys(left);
-  if (fields.length !== Object.keys(right).length) return false;
-  for (const field of fields) {
-    if (!Object.hasOwn(right, field) || !same((left as Record<string, unknown>)[field], (right as Record<string, unknown>)[field])) return false;
+  // The fields keyed by a symbol, which the names above do not include.
+  const symbols = Object.getOwnPropertySymbols(left);
+  if (symbols.length !== Object.getOwnPropertySymbols(right).length) return false;
+  for (const symbol of symbols) {
+    if (!Object.hasOwn(right, symbol) || !same((left as Record<symbol, unknown>)[symbol], (right as Record<symbol, unknown>)[symbol])) return false;
   }
-  return true;
+  return Object.getPrototypeOf(left) === Object.getPrototypeOf(right);
+}
+
+// The crosses compare some twelve million rows, and `same` reads each field by a name it has
+// just looked up. `isView` below gives the same verdict for a view against the one written for
+// it, with each part's fields written out, in about half the time. The second test puts every
+// changed view through both, and the third puts each through the crosses' own comparison.
+
+type Fields = Record<string, unknown>;
+const VIEW_FIELDS = ["asOf", "evaluation", "metrics"];
+const EVALUATED_FIELDS = ["kind", "status", "rows", "next"];
+const ROW_VIEW_FIELDS = ["kind", "scheduleIndex", "date", "outcome", "worst", "payoutCents"];
+const WORST_FIELDS = ["ticker", "ratio"];
+const NEXT_FIELDS = ["kind", "scheduleIndex", "date", "evidenced"];
+const METRICS_FIELDS = ["kind", "date", "worst", "barrier", "unverified"];
+const REASONED_FIELDS = ["kind", "reasons"];
+
+/**
+ * Whether a value is a plain object with as many own names as these fields, listed when it is
+ * enumerated or not, and no field keyed by a symbol. A list is not a plain object. No field this
+ * file writes is undefined, so a view that has another name in place of one of these differs in
+ * that field.
+ */
+function holds(value: unknown, fields: readonly string[]): value is Fields {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getOwnPropertyNames(value).length === fields.length &&
+    Object.getOwnPropertySymbols(value).length === 0 &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+/** Whether a value is a plain list of exactly these parts in order, with no other own field. */
+function isList<T>(value: unknown, written: readonly T[], isPart: (part: unknown, written: T) => boolean): boolean {
+  if (!Array.isArray(value) || value.length !== written.length) return false;
+  for (let place = 0; place < written.length; place += 1) if (!isPart(value[place], written[place] as T)) return false;
+  return Object.getOwnPropertyNames(value).length === written.length + 1 && Object.getOwnPropertySymbols(value).length === 0 && Object.getPrototypeOf(value) === Array.prototype;
+}
+
+const isWorst = (value: unknown, written: { ticker: string; ratio: string } | null): boolean =>
+  written === null ? value === null : holds(value, WORST_FIELDS) && value.ticker === written.ticker && value.ratio === written.ratio;
+
+const isRow = (value: unknown, written: RowView): boolean =>
+  holds(value, ROW_VIEW_FIELDS) &&
+  value.kind === written.kind &&
+  value.scheduleIndex === written.scheduleIndex &&
+  value.date === written.date &&
+  value.outcome === written.outcome &&
+  value.payoutCents === written.payoutCents &&
+  isWorst(value.worst, written.worst);
+
+function isEvaluation(value: unknown, written: ViewEvaluation): boolean {
+  if (written.kind !== "evaluated") return holds(value, REASONED_FIELDS) && value.kind === written.kind && isList(value.reasons, written.reasons, same);
+  const { next } = written;
+  return (
+    holds(value, EVALUATED_FIELDS) &&
+    value.kind === "evaluated" &&
+    value.status === written.status &&
+    isList(value.rows, written.rows, isRow) &&
+    (next === null
+      ? value.next === null
+      : holds(value.next, NEXT_FIELDS) && value.next.kind === next.kind && value.next.scheduleIndex === next.scheduleIndex && value.next.date === next.date && value.next.evidenced === next.evidenced)
+  );
+}
+
+const isMetrics = (value: unknown, written: ViewMetrics): boolean =>
+  written.kind === "metrics"
+    ? holds(value, METRICS_FIELDS) && value.kind === "metrics" && value.date === written.date && value.barrier === written.barrier && isWorst(value.worst, written.worst) && isList(value.unverified, written.unverified, Object.is)
+    : holds(value, REASONED_FIELDS) && value.kind === written.kind && isList(value.reasons, written.reasons, same);
+
+/** Whether a value is the view written for it: `same`, with the view's fields written out. */
+const isView = (value: unknown, written: { asOf: string; evaluation: ViewEvaluation; metrics: ViewMetrics }): boolean =>
+  holds(value, VIEW_FIELDS) && value.asOf === written.asOf && isEvaluation(value.evaluation, written.evaluation) && isMetrics(value.metrics, written.metrics);
+
+// ---------------------------------------------------------------------------------------------
+// What alertView was given, read back
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What alertView was given in the last view that passed the comparison, as places in the lists:
+ * read from the terms and the day the two functions were handed and from the results they gave
+ * back, never from what the caller of `viewed` asked for. The evaluation is a status's place in
+ * STATUSES, or 5 for unavailable and 6 for unsupported, which have no next event, state or rows.
+ * The metrics' worst is its place in WORSTS; without one there is no date and no list of paths
+ * (-1). `metrics` is the place among the day's 321.
+ */
+const SEEN = { day: 0, call: 0, barrier: 0, barrierStatus: 0, evaluation: 0, next: 0, state: 0, rows: NO_ROWS, worst: 0, date: 0, paths: 0, metrics: 0 };
+
+const places = (list: ReadonlyArray<string | number>): Record<string, number> => Object.fromEntries(list.map((value, place) => [String(value), place]));
+const CALL_PLACES = places(CALL_LEVELS);
+const BARRIER_PLACES = places(BARRIERS.map(([level]) => level));
+const BARRIER_STATUS_PLACES = places(BARRIER_STATUSES);
+const DAY_PLACES = places(DAYS.map(([asOf]) => asOf));
+const STATUS_PLACES = places(STATUSES);
+const NEXT_KIND_PLACES = places(NEXT_KINDS);
+const TICKER_PLACES = places(TICKERS);
+const RATIO_PLACES = places(RATIOS);
+const ROW_KIND_PLACES = places(ROW_KINDS);
+const OUTCOME_PLACES = places(OUTCOMES);
+const ROW_DATE_PLACES = places(ROW_DATES);
+
+/** The place of a given value in its list. A value that is not listed stops the test. */
+function placed(list: Record<string, number>, value: string | number | null, what: string): number {
+  const place = value === null ? undefined : list[value];
+  if (typeof place !== "number") throw new Error(`alertView was given ${what} that is not a listed one: ${String(value)}`);
+  return place;
+}
+
+/** The place in WORSTS of a worst a result holds. */
+const worstPlace = (worst: { ticker: string; ratio: string } | null): number =>
+  worst === null ? 0 : 1 + placed(TICKER_PLACES, worst.ticker, "a ticker") * RATIOS.length + placed(RATIO_PLACES, worst.ratio, "a ratio");
+
+/** Reads into SEEN what the two functions were handed and what they gave back. */
+function see(terms: Terms, asOf: string, evaluation: EngineResult, metrics: MetricsResult): void {
+  const callLevel = terms.call.level;
+  const barrierLevel = terms.barrier.level;
+  SEEN.call = placed(CALL_PLACES, "value" in callLevel ? callLevel.value : null, "a call level");
+  SEEN.barrier = placed(BARRIER_PLACES, "value" in barrierLevel ? barrierLevel.value : null, "a barrier level");
+  SEEN.barrierStatus = placed(BARRIER_STATUS_PLACES, barrierLevel.status, "a status of the barrier level");
+  SEEN.day = placed(DAY_PLACES, asOf, "a day");
+  if (evaluation.kind === "evaluated") {
+    const { next } = evaluation;
+    SEEN.evaluation = placed(STATUS_PLACES, evaluation.status, "a status");
+    // Its place in NEXTS: none, then by kind, date, schedule index and evidenced, in that order.
+    if (next !== null && ((next.date !== NEXT_DATES[1] && next.date !== null) || (next.scheduleIndex !== NEXT_INDEXES[1] && next.scheduleIndex !== null))) throw new Error("alertView was given a next event that is not a listed one");
+    SEEN.next = next === null ? 0 : 1 + ((placed(NEXT_KIND_PLACES, next.kind, "a kind of next event") * 2 + (next.date === null ? 0 : 1)) * 2 + (next.scheduleIndex === null ? 0 : 1)) * 2 + (next.evidenced ? 0 : 1);
+    // Its place in STATES. An estimated schedule that is not provisional is not a listed state, nor is a result that is provisional with no unverified path.
+    SEEN.state = evaluation.provisional ? (evaluation.schedule === "estimated" ? 2 : 1) : 0;
+    const state = STATES[SEEN.state];
+    if (state?.schedule !== evaluation.schedule || state.provisional !== evaluation.provisional || evaluation.unverified.length > 0 !== evaluation.provisional) throw new Error("alertView was given an evaluation in a state that is not a listed one");
+    SEEN.rows = evaluation.rows;
+  } else {
+    SEEN.evaluation = evaluation.kind === "unavailable" ? 5 : 6;
+    SEEN.next = 0;
+    SEEN.state = 0;
+    SEEN.rows = NO_ROWS;
+  }
+  if (metrics.kind === "metrics") {
+    const paths = metrics.unverified.length;
+    const listed = UNVERIFIED[paths];
+    if (listed === undefined) throw new Error("alertView was given a list of unverified paths that is not a listed one");
+    for (let path = 0; path < paths; path += 1) if (metrics.unverified[path] !== listed[path]) throw new Error("alertView was given a list of unverified paths that is not a listed one");
+    SEEN.worst = worstPlace(metrics.worst);
+    SEEN.date = metrics.date === asOf ? 0 : metrics.date === DAYS[SEEN.day]?.[1] ? 1 : placed({}, metrics.date, "a date of the metrics");
+    SEEN.paths = paths;
+    SEEN.metrics = 1 + (SEEN.worst - 1) * 8 + SEEN.date * 4 + paths;
+  } else {
+    SEEN.worst = 0;
+    SEEN.date = -1;
+    SEEN.paths = -1;
+    SEEN.metrics = 0;
+  }
+}
+
+// The seven fields of a row, in the order a row's place is counted in: its kind, outcome, payout
+// and worst give its place among the 1,476; its index, date status and date give the place of
+// its combination among the 600.
+const ROW_FIELDS = [ROW_KINDS.length, OUTCOMES.length, PAYOUTS.length, WORSTS.length, ROW_INDEXES.length, DATE_STATUSES.length, ROW_DATES.length];
+// The ten other fields: the day, the call level, the barrier level, the evaluation's status, the
+// next event, the state, the barrier level's status, and the metrics' worst, date and paths.
+const OTHER_FIELDS = [DAYS.length, CALL_LEVELS.length, BARRIERS.length, STATUSES.length, NEXTS.length, STATES.length, BARRIER_STATUSES.length, WORSTS.length, 2, UNVERIFIED.length];
+
+/** Where each pair of fields starts in one table of every pair of their values, and the table's size. */
+function pairTables(sizes: readonly number[]): { tables: Array<[first: number, second: number, start: number]>; size: number } {
+  const tables: Array<[number, number, number]> = [];
+  let size = 0;
+  for (let first = 0; first < sizes.length; first += 1) {
+    for (let second = first + 1; second < sizes.length; second += 1) {
+      tables.push([first, second, size]);
+      size += (sizes[first] ?? 0) * (sizes[second] ?? 0);
+    }
+  }
+  return { tables, size };
+}
+const ROW_PAIRS = pairTables(ROW_FIELDS);
+const OTHER_PAIRS = pairTables(OTHER_FIELDS);
+
+/**
+ * A given row as one number, read from its fields: its place among the 1,476 times 600, plus the
+ * place of its combination of schedule index, date status and date among the 600.
+ */
+function rowCode(row: Row): number {
+  const index = row.scheduleIndex === null ? 0 : 1 + row.scheduleIndex;
+  if (!Number.isInteger(index) || index < 0 || index >= ROW_INDEXES.length) throw new Error(`alertView was given a row with a schedule index that is not a listed one: ${String(row.scheduleIndex)}`);
+  const payout = PAYOUTS.indexOf(row.payoutCents);
+  if (payout < 0) throw new Error(`alertView was given a row with a payout that is not a listed one: ${String(row.payoutCents)}`);
+  const base = ((placed(ROW_KIND_PLACES, row.kind, "a kind of row") * OUTCOMES.length + placed(OUTCOME_PLACES, row.outcome, "an outcome")) * PAYOUTS.length + payout) * WORSTS.length + worstPlace(row.worst);
+  const combination = index + ROW_INDEXES.length * (placed(BARRIER_STATUS_PLACES, row.dateStatus, "a status of a row's date") + DATE_STATUSES.length * placed(ROW_DATE_PLACES, row.date, "a date of a row"));
+  return base * COMBINATIONS + combination;
+}
+
+/** The place of each of a row's seven fields, from its number. */
+function rowFields(code: number, into: Int32Array): Int32Array {
+  const base = Math.floor(code / COMBINATIONS);
+  const combination = code % COMBINATIONS;
+  into[0] = Math.floor(base / 738);
+  into[1] = Math.floor(base / 123) % 6;
+  into[2] = Math.floor(base / 41) % 3;
+  into[3] = base % 41;
+  into[4] = combination % 20;
+  into[5] = Math.floor(combination / 20) % 6;
+  into[6] = Math.floor(combination / 120);
+  return into;
+}
+
+const FIELDS = new Int32Array(ROW_FIELDS.length);
+const OTHERS = new Int32Array(OTHER_FIELDS.length);
+
+/** Marks, in a table of ROW_PAIRS, each pair of values that two fields of this row have. */
+function markRowPairs(table: Uint8Array, fields: Int32Array): void {
+  for (const [first, second, start] of ROW_PAIRS.tables) table[start + (fields[first] ?? 0) * (ROW_FIELDS[second] ?? 0) + (fields[second] ?? 0)] = 1;
+}
+
+/** The places of the ten other fields in the last view, from SEEN. */
+function others(): Int32Array {
+  OTHERS[0] = SEEN.day;
+  OTHERS[1] = SEEN.call;
+  OTHERS[2] = SEEN.barrier;
+  OTHERS[3] = SEEN.evaluation;
+  OTHERS[4] = SEEN.next;
+  OTHERS[5] = SEEN.state;
+  OTHERS[6] = SEEN.barrierStatus;
+  OTHERS[7] = SEEN.worst;
+  OTHERS[8] = SEEN.date;
+  OTHERS[9] = SEEN.paths;
+  return OTHERS;
+}
+
+/** Marks, in a table of OTHER_PAIRS, each pair of values that two of the ten other fields have in the last view. */
+function markOtherPairs(table: Uint8Array): void {
+  const fields = others();
+  for (const [first, second, start] of OTHER_PAIRS.tables) {
+    const one = fields[first] ?? -1;
+    const other = fields[second] ?? -1;
+    if (one >= 0 && other >= 0 && one < (OTHER_FIELDS[first] ?? 0)) table[start + one * (OTHER_FIELDS[second] ?? 0) + other] = 1;
+  }
+}
+
+interface RowsRead {
+  /** Each row's number, in the list's order. */
+  codes: Int32Array;
+  /** Each row's place among the 1,476 times 120, plus the place of its index and date status among the 120. */
+  short: Int32Array;
+  /** How many of the 1,476 rows the list holds, each counted once. */
+  rows: number;
+  /** How many pairs of values of two of a row's seven fields are on one row of the list. */
+  pairs: number;
+}
+const ROWS_READ = new WeakMap<readonly Row[], RowsRead>();
+
+/** A given list of rows, read once: it is frozen, so what it holds does not change. */
+function readRows(rows: readonly Row[]): RowsRead {
+  let read = ROWS_READ.get(rows);
+  if (read === undefined) {
+    if (!Object.isFrozen(rows)) throw new Error("a given list of rows is not frozen");
+    const codes = new Int32Array(rows.length);
+    const short = new Int32Array(rows.length);
+    const held = new Uint8Array(BASE_ROWS.length);
+    const pairs = new Uint8Array(ROW_PAIRS.size);
+    for (const [place, row] of rows.entries()) {
+      const code = rowCode(row);
+      codes[place] = code;
+      short[place] = Math.floor(code / COMBINATIONS) * 120 + (code % 120);
+      held[Math.floor(code / COMBINATIONS)] = 1;
+      markRowPairs(pairs, rowFields(code, FIELDS));
+    }
+    read = { codes, short, rows: marked(held), pairs: marked(pairs) };
+    ROWS_READ.set(rows, read);
+  }
+  return read;
 }
 
 /**
- * One call of alertView on given results: under these levels with the barrier level at the status
- * in this place, on this day, with this evaluation, provisional or not, and these metrics. It
- * fails when the view is not the expected one, when either engine function was not called exactly
- * once, or when a call did not get the terms, the calendar, the closes and the day that alertView
- * got.
+ * One call of an adapter on given results: under these levels with the barrier level at the
+ * status in this place, on this day, with this evaluation and these metrics. It fails when the
+ * view is not the expected one, when either engine function was not called exactly once, when a
+ * call did not get the terms, the calendar, the closes and the day that the adapter got, or when
+ * a function gave back another result. When it passes, SEEN holds what was given. The adapter is
+ * alertView; the controls below put others through it, which must fail.
  */
-function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: GivenEvaluation, provisional: 0 | 1, metrics: GivenMetrics): void {
+function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: Case, metrics: GivenMetrics, adapter: typeof alertView = alertView): void {
   const terms = levels.terms[statusPlace];
   const measured = metrics.given[levels.place];
-  if (terms === undefined || measured === undefined) throw new Error("no terms or no metrics");
+  const written = metrics.views[levels.barrierPlace];
+  if (terms === undefined || measured === undefined || written === undefined) throw new Error("no terms or no metrics");
   const evaluateCalls = GIVEN.evaluateNote.calls;
   const metricsCalls = GIVEN.noteMetrics.calls;
-  GIVEN.evaluation = evaluation.given[provisional];
+  GIVEN.evaluation = evaluation.given;
   GIVEN.metrics = measured;
-  const view = alertView(terms, CLOSES, asOf, cal);
-  const expected = { asOf, evaluation: evaluation.view, metrics: metrics.views[levels.barrierPlace] };
+  const view = adapter(terms, CLOSES, asOf, cal);
+  const expected = { asOf, evaluation: evaluation.view, metrics: written };
   const one = GIVEN.evaluateNote;
   const other = GIVEN.noteMetrics;
   if (
-    same(view, expected) &&
+    isView(view, expected) &&
     one.calls === evaluateCalls + 1 &&
     other.calls === metricsCalls + 1 &&
     one.terms === terms &&
     one.calendar === cal &&
     one.closes === CLOSES &&
     one.asOf === asOf &&
+    one.gave === evaluation.given &&
     other.terms === terms &&
     other.closes === CLOSES &&
-    other.asOf === asOf
+    other.asOf === asOf &&
+    other.gave === measured
   ) {
+    see(one.terms as Terms, one.asOf as string, one.gave as EngineResult, other.gave as MetricsResult);
     return;
   }
-  const label = `on ${asOf}, call.level ${String(levels.callLevel)}, barrier.level ${String(levels.barrierLevel)} at ${String(BARRIER_STATUSES[statusPlace])}, ${evaluation.label}${provisional === 1 ? ", provisional" : ""}, ${metrics.label}`;
-  expect({ evaluateNote: one.calls - evaluateCalls, noteMetrics: other.calls - metricsCalls }, label).toEqual({ evaluateNote: 1, noteMetrics: 1 });
-  expect([one.terms === terms, one.calendar === cal, one.closes === CLOSES, one.asOf === asOf, other.terms === terms, other.closes === CLOSES, other.asOf === asOf], label).toEqual(Array.from({ length: 7 }, () => true));
+  const label = `on ${asOf}, call.level ${String(levels.callLevel)}, barrier.level ${String(levels.barrierLevel)} at ${String(BARRIER_STATUSES[statusPlace])}, ${evaluation.label}, ${metrics.label}`;
+  // Which check on the calls failed, by name; when none did, the view is not the expected one.
+  const calls: Array<[name: string, holds: boolean]> = [
+    ["evaluateNote called once", one.calls === evaluateCalls + 1],
+    ["noteMetrics called once", other.calls === metricsCalls + 1],
+    ["evaluateNote given the terms", one.terms === terms],
+    ["evaluateNote given the calendar", one.calendar === cal],
+    ["evaluateNote given the closes", one.closes === CLOSES],
+    ["evaluateNote given the day", one.asOf === asOf],
+    ["evaluateNote gave the result set for it", one.gave === evaluation.given],
+    ["noteMetrics given the terms", other.terms === terms],
+    ["noteMetrics given the closes", other.closes === CLOSES],
+    ["noteMetrics given the day", other.asOf === asOf],
+    ["noteMetrics gave the result set for it", other.gave === measured],
+  ];
+  const failing = calls.filter(([, holds]) => !holds).map(([name]) => name);
+  if (failing.length > 0) throw new Error(`${label}: not so: ${failing.join("; ")}`);
   expect(view, label).toStrictEqual(expected);
   throw new Error(`${label}: the view is not the expected one`);
 }
 
 /** How many places of a tally are marked. */
-const marked = (tally: Uint8Array): number => tally.reduce((count, mark) => count + mark, 0);
+function marked(tally: Uint8Array): number {
+  let count = 0;
+  for (let place = 0; place < tally.length; place += 1) count += tally[place] ?? 0;
+  return count;
+}
+
+/**
+ * The first cross's tallies. Each of the ten other fields, numbered as in OTHER_FIELDS, is read
+ * from one of four things a view has: the day and pair of levels (40), the evaluation (165, a
+ * status with a next event), the metrics (321, a worst with a date and paths, or none) and the
+ * pair taken in turn (18, a state with a status of the barrier level). A tally is the product of
+ * three of the four, the third of them with the status alone in the evaluation's place. A full
+ * tally holds every combination of values of the fields under its parts.
+ */
+const FIRST_PARTS = [
+  { size: 40, fields: [0, 1, 2] },
+  { size: 165, fields: [3, 4] },
+  { size: 321, fields: [7, 8, 9] },
+  { size: 18, fields: [5, 6] },
+  { size: 5, fields: [3] },
+];
+const FIRST_TALLIES = [
+  [0, 1, 2],
+  [3, 1, 2],
+  [3, 0, 4, 2],
+  [3, 0, 1],
+];
+
+/** Which crosses ran to their end with every tally full: the last test adds them up. */
+const HELD: Record<string, boolean> = {};
 
 const LONG = 300_000;
+
+// ---------------------------------------------------------------------------------------------
+// Changed views, for the controls
+// ---------------------------------------------------------------------------------------------
+
+type Part = Record<PropertyKey, unknown>;
+type Change = [name: string, change: (view: Part) => void];
+type Written = { asOf: string; evaluation: ViewEvaluation; metrics: ViewMetrics };
+const rowsOf = (view: Part): Part[] => (view.evaluation as { rows: Part[] }).rows;
+const reasonsOf = (part: unknown): unknown[] => (part as { reasons: unknown[] }).reasons;
+const unverifiedOf = (view: Part): string[] => (view.metrics as { unverified: string[] }).unverified;
+
+// The view the controls change: a live evaluation of two rows, the first with no worst, with a
+// next event and metrics.
+const CONTROL_ROWS: RowSpec[] = [
+  { kind: "final", scheduleIndex: null, date: "2031-02-26", outcome: "final-below-barrier", worst: null, payoutCents: null, dateStatus: "estimate" },
+  { kind: "call", scheduleIndex: 6, date: "2028-03-01", outcome: "not-called", worst: { ticker: "BRVO", ratio: "9499/10000" }, payoutCents: 119125, dateStatus: "document" },
+];
+const CONTROL_NEXT: NextSpec = { kind: "call", scheduleIndex: 7, date: "2028-06-01", evidenced: true };
+const CONTROL_METRICS: MetricsSpec = { date: "2028-01-13", worst: { ticker: "CHRL", ratio: "3/5" }, unverified: ["call.level", "barrier.level"] };
+
+/** Each part of that view: an own field of any kind added to one of them makes another view. */
+const PARTS: Array<[name: string, part: (view: Part) => unknown]> = [
+  ["the view", (view) => view],
+  ["the evaluation", (view) => view.evaluation],
+  ["the list of rows", (view) => rowsOf(view)],
+  ["a row", (view) => rowsOf(view)[1]],
+  ["a row's worst", (view) => (rowsOf(view)[1] as Part).worst],
+  ["the next event", (view) => (view.evaluation as Part).next],
+  ["the metrics", (view) => view.metrics],
+  ["the metrics' worst", (view) => (view.metrics as Part).worst],
+  ["the list of unverified paths", (view) => unverifiedOf(view)],
+];
+
+/** Each part of that view changed one way: 94 changes. */
+const CHANGES: Change[] = [
+  ["asOf", (view) => (view.asOf = "2028-01-13")],
+  ["a field added to the view", (view) => (view.extra = null)],
+  ["the evaluation's kind", (view) => ((view.evaluation as Part).kind = "unavailable")],
+  ["the status", (view) => ((view.evaluation as Part).status = "called")],
+  ["a field added to the evaluation", (view) => ((view.evaluation as Part).reasons = undefined)],
+  ["a row left out", (view) => rowsOf(view).pop()],
+  ["a row added", (view) => rowsOf(view).push({ ...rowsOf(view)[0] })],
+  ["the rows in another order", (view) => rowsOf(view).reverse()],
+  ["the rows as an object", (view) => ((view.evaluation as Part).rows = { ...rowsOf(view) })],
+  ["the rows as an object with a list's names", (view) => ((view.evaluation as Part).rows = Object.assign(Object.create(Array.prototype) as object, { ...rowsOf(view), length: 2 }))],
+  ["an empty place after the rows", (view) => (rowsOf(view).length = 3)],
+  ["an empty place for a row", (view) => delete rowsOf(view)[0]],
+  ...["kind", "scheduleIndex", "date", "outcome", "worst", "payoutCents"].flatMap((field): Change[] => [
+    [`a row's ${field} changed`, (view) => ((rowsOf(view)[1] as Part)[field] = "another")],
+    [`a row's ${field} left out`, (view) => delete (rowsOf(view)[1] as Part)[field]],
+  ]),
+  ["a row's payout as text", (view) => ((rowsOf(view)[1] as Part).payoutCents = "119125")],
+  ["a row's payout under another name, holding nothing", (view) => (delete (rowsOf(view)[1] as Part).payoutCents, ((rowsOf(view)[1] as Part).payout = undefined))],
+  ["a row's schedule index gone", (view) => ((rowsOf(view)[1] as Part).scheduleIndex = null)],
+  ["a row's payout gone", (view) => ((rowsOf(view)[1] as Part).payoutCents = null)],
+  ["a row's worst gone", (view) => ((rowsOf(view)[1] as Part).worst = null)],
+  ["a row with no worst given one", (view) => ((rowsOf(view)[0] as Part).worst = { ticker: "BRVO", ratio: "9499/10000" })],
+  ["a row with no schedule index given one", (view) => ((rowsOf(view)[0] as Part).scheduleIndex = 0)],
+  ["a row with no payout given one", (view) => ((rowsOf(view)[0] as Part).payoutCents = 0)],
+  ["a field added to a row", (view) => ((rowsOf(view)[0] as Part).index = 0)],
+  ["a row's worst ticker", (view) => (((rowsOf(view)[1] as Part).worst as Part).ticker = "ALFA")],
+  ["a row's worst ratio", (view) => (((rowsOf(view)[1] as Part).worst as Part).ratio = "19/20")],
+  ["a field added to a row's worst", (view) => (((rowsOf(view)[1] as Part).worst as Part).close = "1.00")],
+  ["no next event", (view) => ((view.evaluation as Part).next = null)],
+  ...["kind", "scheduleIndex", "date", "evidenced"].flatMap((field): Change[] => [
+    [`the next event's ${field} changed`, (view) => (((view.evaluation as Part).next as Part)[field] = "another")],
+    [`the next event's ${field} left out`, (view) => delete ((view.evaluation as Part).next as Part)[field]],
+  ]),
+  ["a field added to the next event", (view) => (((view.evaluation as Part).next as Part).premiumMonths = 6)],
+  ["the metrics' kind", (view) => ((view.metrics as Part).kind = "unavailable")],
+  ...["date", "worst", "barrier", "unverified"].flatMap((field): Change[] => [
+    [`the metrics' ${field} changed`, (view) => ((view.metrics as Part)[field] = "another")],
+    [`the metrics' ${field} left out`, (view) => delete (view.metrics as Part)[field]],
+  ]),
+  ["a field added to the metrics", (view) => ((view.metrics as Part).asOf = "2028-01-14")],
+  ["the metrics' worst gone", (view) => ((view.metrics as Part).worst = null)],
+  ["the metrics' worst ticker", (view) => (((view.metrics as Part).worst as Part).ticker = "ALFA")],
+  ["the metrics' worst ratio", (view) => (((view.metrics as Part).worst as Part).ratio = "19/20")],
+  ["a field added to the metrics' worst", (view) => (((view.metrics as Part).worst as Part).close = "1.00")],
+  ["an unverified path left out", (view) => unverifiedOf(view).pop()],
+  ["an unverified path added", (view) => unverifiedOf(view).push("call.level")],
+  ["an unverified path changed", (view) => (unverifiedOf(view)[0] = "barrier.level")],
+  ["the unverified paths in another order", (view) => unverifiedOf(view).reverse()],
+  ["the unverified paths as an object", (view) => ((view.metrics as Part).unverified = { 0: "call.level", 1: "barrier.level" })],
+  ["the unverified paths as an object with a list's names", (view) => ((view.metrics as Part).unverified = Object.assign(Object.create(Array.prototype) as object, { 0: "call.level", 1: "barrier.level", length: 2 }))],
+  ["an empty place after the unverified paths", (view) => (unverifiedOf(view).length = 3)],
+  // On each part: an own field that is not listed when the part is enumerated (PR #93, Pass 2 F12), one keyed by a symbol, and another prototype, which has a field of its own.
+  ...PARTS.flatMap(([name, part]): Change[] => [
+    [`a hidden field on ${name}`, (view) => void Object.defineProperty(part(view), "internalMarker", { value: true })],
+    [`a field keyed by a symbol on ${name}`, (view) => ((part(view) as Part)[Symbol("marker")] = true)],
+    [`another prototype under ${name}`, (view) => void Object.setPrototypeOf(part(view), Object.create(Object.getPrototypeOf(part(view)) as object, { internalMarker: { value: true } }))],
+  ]),
+];
+
+/** Each part of a view of an evaluation with no row and no next event, with no metrics, changed one way: 6 changes. */
+const CHANGES_BARE: Change[] = [
+  ["a next event given", (view) => ((view.evaluation as Part).next = { kind: "call", scheduleIndex: 7, date: "2028-06-01", evidenced: true })],
+  ["the next event as nothing at all", (view) => ((view.evaluation as Part).next = undefined)],
+  ["the next event left out", (view) => delete (view.evaluation as Part).next],
+  ["a row given", (view) => rowsOf(view).push(viewRows(CONTROL_ROWS)[0] as unknown as Part)],
+  ["the rows gone", (view) => ((view.evaluation as Part).rows = null)],
+  ["metrics given", (view) => (view.metrics = viewMetrics(CONTROL_METRICS, "3/5"))],
+];
+
+/** Each part of a view of a result that is not evaluated, with no metrics, changed one way: 21 changes. */
+const CHANGES_WITHOUT: Change[] = [
+  ["the evaluation's kind", (view) => ((view.evaluation as Part).kind = "unsupported")],
+  ["a reason left out", (view) => reasonsOf(view.evaluation).pop()],
+  ["a reason added", (view) => reasonsOf(view.evaluation).push({ code: "no-close" })],
+  ["the reasons in another order", (view) => reasonsOf(view.evaluation).reverse()],
+  ["a reason changed", (view) => (reasonsOf(view.evaluation)[0] = { code: "input-unknown", path: "call.level" })],
+  ["a reason without its path", (view) => (reasonsOf(view.evaluation)[0] = { code: "input-unknown" })],
+  ["a reason with a field added", (view) => (reasonsOf(view.evaluation)[1] = { code: "no-close", path: "call.level" })],
+  ["a reason with a hidden field", (view) => (reasonsOf(view.evaluation)[1] = Object.defineProperty({ code: "no-close" }, "internalMarker", { value: true }))],
+  ["a reason with a field keyed by a symbol", (view) => (reasonsOf(view.evaluation)[1] = { code: "no-close", [Symbol("marker")]: true })],
+  ["a reason on another prototype", (view) => (reasonsOf(view.evaluation)[1] = Object.assign(Object.create({ internalMarker: true }) as object, { code: "no-close" }))],
+  ["another prototype under the list of reasons", (view) => void Object.setPrototypeOf(reasonsOf(view.evaluation), Object.create(Array.prototype))],
+  ["a hidden field on the list of reasons", (view) => void Object.defineProperty(reasonsOf(view.evaluation), "internalMarker", { value: true })],
+  ["a field keyed by a symbol on the list of reasons", (view) => ((reasonsOf(view.evaluation) as unknown as Part)[Symbol("marker")] = true)],
+  ["a field added to the evaluation", (view) => ((view.evaluation as Part).status = "unknown")],
+  ["a hidden field on the evaluation", (view) => void Object.defineProperty(view.evaluation, "internalMarker", { value: true })],
+  ["the metrics' kind", (view) => ((view.metrics as Part).kind = "metrics")],
+  ["a reason of the metrics left out", (view) => reasonsOf(view.metrics).pop()],
+  ["the metrics' reasons in another order", (view) => reasonsOf(view.metrics).reverse()],
+  ["a reason of the metrics changed", (view) => (reasonsOf(view.metrics)[0] = { code: "initial-unknown", ticker: "BRVO" })],
+  ["a field added to the metrics", (view) => ((view.metrics as Part).date = "2028-01-13")],
+  ["a hidden field on the list of the metrics' reasons", (view) => void Object.defineProperty(reasonsOf(view.metrics), "internalMarker", { value: true })],
+];
 
 describe("AC8: alertView copies given engine results, at every listed value of every field, crossed", () => {
   test("the lists hold what the crosses below are named for, and the terms are the loader's", () => {
     expect([STATUSES.length, CALL_LEVELS.length, BARRIERS.length, BARRIER_STATUSES.length, RATIOS.length, TICKERS.length, DAYS.length, UNVERIFIED.length]).toEqual([5, 5, 2, 6, 10, 4, 4, 4]);
     expect(UNVERIFIED.map((paths) => paths.length)).toEqual([0, 1, 2, 3]);
+    // Each day's second date is the trading day before it: the day before, or the Friday before a Monday.
+    const dayBefore = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const tradingDayBefore = (day: string): string => {
+      let before = dayBefore(day);
+      while (scheduleDateFlags(before, cal).length > 0) before = dayBefore(before);
+      return before;
+    };
+    expect(DAYS.map(([asOf]) => tradingDayBefore(asOf))).toEqual(DAYS.map(([, before]) => before));
+    expect(DAYS.map(([asOf, before]) => (Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${before}T00:00:00Z`)) / 86_400_000)).toEqual([1, 1, 1, 3]);
     // 41 worsts: none, and each of the four tickers at each of the ten ratios.
     expect([WORSTS.length, new Set(WORSTS.map((worst) => (worst === null ? "none" : `${worst.ticker} ${worst.ratio}`))).size]).toEqual([41, 41]);
     // 1476 rows: two kinds x six outcomes x three payouts x 41 worsts, each one once.
-    expect([ROWS.length, new Set(ROWS.map((row) => `${row.kind} ${row.outcome} ${String(row.payoutCents)} ${row.worst === null ? "none" : `${row.worst.ticker} ${row.worst.ratio}`}`)).size]).toEqual([1476, 1476]);
-    // Both kinds of row come with and without a schedule index, and on each of the five dates.
-    expect([...new Set(ROWS.map((row) => `${row.kind} ${row.scheduleIndex === null ? "no index" : "index"}`))].sort()).toEqual(["call index", "call no index", "final index", "final no index"]);
-    expect(new Set(ROWS.map((row) => `${row.kind} ${row.date}`)).size).toBe(10);
-    // Over the fifteen turns each of the 1,476 rows has each of the five dates with and without a
-    // schedule index, and each of the six statuses of its date; its other fields stay.
-    const turns = Array.from({ length: ROW_TURNS }, (_, turn) => rowsOn(turn));
-    const dated = new Set(turns.flatMap((rows) => rows.map((row, place) => `${String(place)} ${row.date} ${row.scheduleIndex === null ? "no index" : "index"}`)));
-    const sourced = new Set(turns.flatMap((rows) => rows.map((row, place) => `${String(place)} ${row.dateStatus}`)));
-    expect([turns.length, dated.size, sourced.size]).toEqual([15, 1476 * 5 * 2, 1476 * 6]);
-    expect(turns.every((rows) => JSON.stringify(rows.map(({ kind, outcome, payoutCents, worst }) => [kind, outcome, payoutCents, worst])) === JSON.stringify(ROWS.map(({ kind, outcome, payoutCents, worst }) => [kind, outcome, payoutCents, worst])))).toBe(true);
+    expect([BASE_ROWS.length, new Set(BASE_ROWS.map((row) => `${row.kind} ${row.outcome} ${String(row.payoutCents)} ${row.worst === null ? "none" : `${row.worst.ticker} ${row.worst.ratio}`}`)).size]).toEqual([1476, 1476]);
+    // A row's schedule index, date status and date: 20 x 6 x 5 = 600 combinations, and as many turns.
+    expect(ROW_INDEXES).toEqual([null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect([ROW_INDEXES.length, DATE_STATUSES.length, ROW_DATES.length, new Set(ROW_DATES).size, COMBINATIONS, ROW_TURNS]).toEqual([20, 6, 5, 5, 600, 600]);
+    expect([ROW_FIELDS, ROW_PAIRS.size, OTHER_FIELDS, OTHER_PAIRS.size]).toEqual([[2, 6, 3, 41, 20, 6, 5], 2_349, [4, 5, 2, 5, 33, 3, 6, 41, 2, 4], 4_060]);
+    // On a turn the 1,476 rows keep their four fields, and every combination is on some row.
+    for (const turn of [0, 1, 599]) {
+      const rows = rowsOn(turn);
+      expect(rows.map(({ kind, outcome, payoutCents, worst }) => ({ kind, outcome, payoutCents, worst }))).toEqual(BASE_ROWS);
+      expect(new Set(rows.map((row) => `${String(row.scheduleIndex)} ${row.dateStatus} ${row.date}`)).size).toBe(600);
+    }
+    // A row's place and its number agree, as the crosses count rows: the row in place p on turn t
+    // has number 600p + (t + 7p) mod 600.
+    expect(givenRows(rowsOn(11)).map((row) => rowCode(row))).toEqual(BASE_ROWS.map((_, place) => place * 600 + ((11 + 7 * place) % 600)));
+    expect([...rowFields(rowCode(givenRows([{ kind: "final", outcome: "unknown", payoutCents: 119125, worst: { ticker: "DLTA", ratio: "5001/5000" }, scheduleIndex: 18, dateStatus: "assumed", date: "2031-03-03" }])[0] as Row), new Int32Array(7))]).toEqual([1, 5, 2, 40, 19, 5, 4]);
     // The engine's fields that follow a copied one: a row has a reason exactly when its outcome is
     // unknown; an evaluation has a payout once it is called, fixed or matured, and a reason exactly
     // when its status is unknown.
     expect(givenRows(ROWS).filter((row) => row.reasons.length > 0 !== (row.outcome === "unknown"))).toEqual([]);
     expect(givenRows(ROWS).filter((row) => row.reasons.length > 0)).toHaveLength(1476 / 6);
-    expect(STATUSES.map((status) => givenEvaluated(status, [], null, false)).map((result) => (result.kind === "evaluated" ? [result.status, result.payoutCents, result.reasons.length] : []))).toEqual([
+    expect(STATUSES.map((status) => givenEvaluated(status, [], null, 0)).map((result) => (result.kind === "evaluated" ? [result.status, result.payoutCents, result.reasons.length] : []))).toEqual([
       ["live", null, 0],
       ["unknown", null, 1],
       ["called", 123456, 0],
       ["final-fixed", 123456, 0],
       ["matured", 123456, 0],
     ]);
+    // The three states: a result is provisional exactly when it lists an unverified path, and an
+    // estimated schedule is never given without it.
+    expect([0, 1, 2].map((state) => givenEvaluated("live", [], null, state)).map((result) => (result.kind === "evaluated" ? [result.provisional, result.unverified.length, result.schedule] : []))).toEqual([
+      [false, 0, "listed"],
+      [true, 1, "listed"],
+      [true, 1, "estimated"],
+    ]);
+    // Every given result is frozen through, so one read once is the one compared each time.
+    expect(Object.isFrozen(givenRows(ROWS)) && givenRows(ROWS).every((row) => Object.isFrozen(row) && Object.isFrozen(row.worst) && Object.isFrozen(row.members) && Object.isFrozen(row.reasons))).toBe(true);
     // The reasons of the three results that are not evaluated or not measured: three, two and two.
     expect([UNAVAILABLE_REASONS.length, UNSUPPORTED_REASONS.length, UNMEASURED_REASONS.length]).toEqual([3, 2, 2]);
     // 33 next events: none, and four kinds x two dates x two indexes x evidenced or not.
@@ -484,63 +1020,144 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     expect(TICKERS).not.toContain("ZULU");
   });
 
-  test("the comparison can fail: a view with a field changed, added or left out, or a list longer, shorter or in another order, is not the same", () => {
+  test("the comparison can fail: a view with a field changed, added, hidden or left out, a list longer, shorter or in another order, or a part on another prototype, is not the same", () => {
     const [day] = DAYS;
     const [first] = LEVELS;
     const [terms] = first?.terms ?? [];
     if (day === undefined || first === undefined || terms === undefined) throw new Error("the lists are empty");
-    const row: RowSpec = { kind: "call", scheduleIndex: 6, date: "2028-03-01", outcome: "not-called", worst: { ticker: "BRVO", ratio: "9499/10000" }, payoutCents: 119125, dateStatus: "document" };
-    const next: NextSpec = { kind: "call", scheduleIndex: 7, date: "2028-06-01", evidenced: true };
-    const spec: MetricsSpec = { date: day[1], worst: { ticker: "CHRL", ratio: "3/5" }, unverified: ["call.level", "barrier.level"] };
-    const expected = (): Record<string, unknown> => ({ asOf: day[0], evaluation: viewEvaluated("live", viewRows([row, row]), next), metrics: viewMetrics(spec, "3/5") });
-    GIVEN.evaluation = frozen(givenEvaluated("live", givenRows([row, row]), next, true));
-    GIVEN.metrics = frozen(givenMetrics(spec, first.callLevel, first.barrierLevel));
-    expect(same(alertView(terms, CLOSES, day[0], cal), expected())).toBe(true);
-    expect(same(expected(), expected())).toBe(true);
-
-    type Part = Record<string, unknown>;
-    const changes: Array<[name: string, change: (view: Part) => void]> = [
-      ["asOf", (view) => (view.asOf = day[1])],
-      ["a field added to the view", (view) => (view.extra = null)],
-      ["the evaluation's kind", (view) => ((view.evaluation as Part).kind = "unavailable")],
-      ["the status", (view) => ((view.evaluation as Part).status = "called")],
-      ["a field added to the evaluation", (view) => ((view.evaluation as Part).reasons = undefined)],
-      ["a row left out", (view) => ((view.evaluation as { rows: unknown[] }).rows.pop())],
-      ["a row added", (view) => ((view.evaluation as { rows: unknown[] }).rows.push(viewRows([row])[0]))],
-      ...["kind", "scheduleIndex", "date", "outcome", "worst", "payoutCents"].flatMap((field): Array<[string, (view: Part) => void]> => [
-        [`a row's ${field} changed`, (view) => (((view.evaluation as { rows: Part[] }).rows[1] as Part)[field] = "another")],
-        [`a row's ${field} left out`, (view) => delete ((view.evaluation as { rows: Part[] }).rows[1] as Part)[field]],
-      ]),
-      ["a field added to a row", (view) => (((view.evaluation as { rows: Part[] }).rows[0] as Part).index = 0)],
-      ["a row's worst ticker", (view) => ((((view.evaluation as { rows: Part[] }).rows[1] as Part).worst as Part).ticker = "ALFA")],
-      ["a row's worst ratio", (view) => ((((view.evaluation as { rows: Part[] }).rows[1] as Part).worst as Part).ratio = "19/20")],
-      ["a field added to a row's worst", (view) => ((((view.evaluation as { rows: Part[] }).rows[1] as Part).worst as Part).close = "1.00")],
-      ["no next event", (view) => ((view.evaluation as Part).next = null)],
-      ...["kind", "scheduleIndex", "date", "evidenced"].flatMap((field): Array<[string, (view: Part) => void]> => [
-        [`the next event's ${field} changed`, (view) => (((view.evaluation as Part).next as Part)[field] = "another")],
-        [`the next event's ${field} left out`, (view) => delete ((view.evaluation as Part).next as Part)[field]],
-      ]),
-      ["a field added to the next event", (view) => (((view.evaluation as Part).next as Part).premiumMonths = 6)],
-      ["the metrics' kind", (view) => ((view.metrics as Part).kind = "unavailable")],
-      ...["date", "worst", "barrier", "unverified"].flatMap((field): Array<[string, (view: Part) => void]> => [
-        [`the metrics' ${field} changed`, (view) => ((view.metrics as Part)[field] = "another")],
-        [`the metrics' ${field} left out`, (view) => delete (view.metrics as Part)[field]],
-      ]),
-      ["a field added to the metrics", (view) => ((view.metrics as Part).asOf = day[0])],
-      ["the metrics' worst ticker", (view) => (((view.metrics as Part).worst as Part).ticker = "ALFA")],
-      ["the metrics' worst ratio", (view) => (((view.metrics as Part).worst as Part).ratio = "19/20")],
-      ["an unverified path left out", (view) => ((view.metrics as { unverified: string[] }).unverified.pop())],
-      ["an unverified path added", (view) => ((view.metrics as { unverified: string[] }).unverified.push("call.level"))],
-      ["the unverified paths in another order", (view) => ((view.metrics as { unverified: string[] }).unverified.reverse())],
-      ["the unverified paths as an object", (view) => ((view.metrics as Part).unverified = { 0: "call.level", 1: "barrier.level" })],
-    ];
-    expect(changes).toHaveLength(49);
-    for (const [name, change] of changes) {
-      const changed = expected();
-      change(changed);
-      expect(same(changed, expected()), name).toBe(false);
-      expect(same(expected(), changed), name).toBe(false);
+    expect(CONTROL_METRICS?.date).toBe(day[1]);
+    const written = (): Written => ({ asOf: day[0], evaluation: viewEvaluated("live", viewRows(CONTROL_ROWS), CONTROL_NEXT), metrics: viewMetrics(CONTROL_METRICS, "3/5") });
+    const bare = (): Written => ({ asOf: day[0], evaluation: viewEvaluated("unknown", [], null), metrics: viewMetrics(null, "3/5") });
+    const without = (): Written => ({ asOf: day[0], evaluation: { kind: "unavailable", reasons: UNAVAILABLE_REASONS.map((reason) => ({ ...reason })) }, metrics: viewMetrics(null, "3/5") });
+    GIVEN.evaluation = frozen(givenEvaluated("live", givenRows(CONTROL_ROWS), CONTROL_NEXT, 1));
+    GIVEN.metrics = frozen(givenMetrics(CONTROL_METRICS, first.callLevel, first.barrierLevel));
+    const view = alertView(terms, CLOSES, day[0], cal);
+    expect([same(view, written()), isView(view, written())]).toEqual([true, true]);
+    // The fields of each part in another order are the same fields.
+    const turned = (part: unknown): unknown => (Array.isArray(part) ? part.map(turned) : typeof part === "object" && part !== null ? Object.fromEntries(Object.entries(part).reverse().map(([field, value]) => [field, turned(value)])) : part);
+    expect([Object.keys(turned(written()) as Part), same(turned(written()), written()), isView(turned(written()), written())]).toEqual([["metrics", "evaluation", "asOf"], true, true]);
+    // Each changed view is not the same as the one written, either way round, by `same` and by `isView`.
+    expect([CHANGES.length, CHANGES_BARE.length, CHANGES_WITHOUT.length]).toEqual([94, 6, 21]);
+    for (const changes of [CHANGES, CHANGES_BARE, CHANGES_WITHOUT]) expect(new Set(changes.map(([name]) => name)).size).toBe(changes.length);
+    for (const [changes, fresh] of [[CHANGES, written], [CHANGES_BARE, bare], [CHANGES_WITHOUT, without]] as const) {
+      expect([same(fresh(), fresh()), isView(fresh(), fresh())]).toEqual([true, true]);
+      for (const [name, change] of changes) {
+        const changed: Part = { ...fresh() };
+        change(changed);
+        expect([same(changed, fresh()), same(fresh(), changed), isView(changed, fresh())], name).toEqual([false, false, false]);
+      }
     }
+  });
+
+  // The control of the crosses' own comparison (PR #93, Pass 2 F13). Every cross below compares
+  // through `viewed`. Here `viewed` is given an adapter that is alertView with one part of its
+  // view changed, or one that calls the engine's two functions another way, and must fail each
+  // time; and after a view that passes, SEEN holds what was given.
+  test("a wrong view does not pass the crosses' comparison: alertView with each part of its view changed, or an adapter that calls the engine another way, fails it", () => {
+    const [day, otherDay] = DAYS;
+    const [first] = LEVELS;
+    if (day === undefined || otherDay === undefined || first === undefined) throw new Error("the lists are empty");
+    const evaluation = evaluatedCase("live", givenRows(CONTROL_ROWS), viewRows(CONTROL_ROWS), CONTROL_NEXT, 1);
+    const bare = evaluatedCase("unknown", givenRows([]), [], null, 2);
+    const [measured, none] = metricsWith([CONTROL_METRICS, null]);
+    const [unavailable] = NOT_EVALUATED;
+    if (measured === undefined || none === undefined || unavailable === undefined) throw new Error("no metrics or no evaluation");
+
+    // Unchanged, each passes, and what was given is read back.
+    viewed(first, 1, day[0], evaluation, measured);
+    expect({ ...SEEN, rows: SEEN.rows.length }).toEqual({ day: 0, call: 0, barrier: 0, barrierStatus: 1, evaluation: 0, next: 1 + 6, state: 1, rows: 2, worst: 1 + 2 * 10 + 1, date: 1, paths: 2, metrics: 1 + 21 * 8 + 4 + 2 });
+    expect(SEEN.rows.map((row) => [...rowFields(rowCode(row), new Int32Array(7))])).toEqual([[1, 4, 0, 0, 0, 4, 3], [0, 1, 2, 1 + 10 + 2, 7, 1, 2]]);
+    viewed(first, 0, otherDay[0], bare, none);
+    expect({ ...SEEN, rows: SEEN.rows.length }).toEqual({ day: 1, call: 0, barrier: 0, barrierStatus: 0, evaluation: 1, next: 0, state: 2, rows: 0, worst: 0, date: -1, paths: -1, metrics: 0 });
+    viewed(first, 5, otherDay[0], unavailable, none);
+    expect({ ...SEEN, rows: SEEN.rows.length }).toEqual({ day: 1, call: 0, barrier: 0, barrierStatus: 5, evaluation: 5, next: 0, state: 0, rows: 0, worst: 0, date: -1, paths: -1, metrics: 0 });
+
+    // Each part of the view changed. Each change is made, so what fails is the comparison after it.
+    let changed = 0;
+    const changing =
+      (change: (view: Part) => void): typeof alertView =>
+      (terms, closes, asOf, givenCalendar) => {
+        const view = alertView(terms, closes, asOf, givenCalendar);
+        change(view as unknown as Part);
+        changed += 1;
+        return view;
+      };
+    const notOnTheCalls = /^(?![^]*: not so: )/;
+    for (const [name, change] of CHANGES) expect(() => viewed(first, 1, day[0], evaluation, measured, changing(change)), name).toThrow(notOnTheCalls);
+    for (const [name, change] of CHANGES_BARE) expect(() => viewed(first, 0, otherDay[0], bare, none, changing(change)), name).toThrow(notOnTheCalls);
+    for (const [name, change] of CHANGES_WITHOUT) expect(() => viewed(first, 5, otherDay[0], unavailable, none, changing(change)), name).toThrow(notOnTheCalls);
+    expect(changed).toBe(94 + 6 + 21);
+
+    // Each call made another way. These adapters call the two functions themselves and give the
+    // view written for the results, so only the checks on the calls can fail them: one check
+    // each, which `viewed` names.
+    const written = { asOf: day[0], evaluation: evaluation.view, metrics: measured.views[0] as ViewMetrics };
+    const other = { terms: { ...(first.terms[1] as Terms) }, closes: [...CLOSES], calendar: { ...cal }, asOf: otherDay[0] };
+    const calling =
+      (call: (terms: Terms, closes: readonly Close[], asOf: string, givenCalendar: typeof cal) => void): typeof alertView =>
+      (terms, closes, asOf, givenCalendar) => {
+        call(terms, closes, asOf, givenCalendar);
+        return { asOf: written.asOf, evaluation: written.evaluation, metrics: written.metrics };
+      };
+    const asGiven = calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)]);
+    viewed(first, 1, day[0], evaluation, measured, asGiven);
+    const calls: Array<[name: string, check: string, adapter: typeof alertView]> = [
+      ["evaluateNote not called", "evaluateNote called once", calling((terms, closes, asOf) => void noteMetrics(terms, closes, asOf))],
+      ["noteMetrics not called", "noteMetrics called once", calling((terms, closes, asOf, givenCalendar) => void evaluateNote(terms, givenCalendar, closes, asOf))],
+      ["evaluateNote called twice", "evaluateNote called once", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, closes, asOf), evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)])],
+      ["noteMetrics called twice", "noteMetrics called once", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf), noteMetrics(terms, closes, asOf)])],
+      ["evaluateNote given a copy of the terms", "evaluateNote given the terms", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(other.terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)])],
+      ["evaluateNote given a copy of the calendar", "evaluateNote given the calendar", calling((terms, closes, asOf) => void [evaluateNote(terms, other.calendar, closes, asOf), noteMetrics(terms, closes, asOf)])],
+      ["evaluateNote given a copy of the closes", "evaluateNote given the closes", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, other.closes, asOf), noteMetrics(terms, closes, asOf)])],
+      ["evaluateNote given another day", "evaluateNote given the day", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, closes, other.asOf), noteMetrics(terms, closes, asOf)])],
+      ["noteMetrics given a copy of the terms", "noteMetrics given the terms", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(other.terms, closes, asOf)])],
+      ["noteMetrics given a copy of the closes", "noteMetrics given the closes", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, other.closes, asOf)])],
+      ["noteMetrics given another day", "noteMetrics given the day", calling((terms, closes, asOf, givenCalendar) => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, other.asOf)])],
+      [
+        "evaluateNote giving back another result",
+        "evaluateNote gave the result set for it",
+        calling((terms, closes, asOf, givenCalendar) => {
+          GIVEN.evaluation = frozen(givenEvaluated("live", givenRows(CONTROL_ROWS), CONTROL_NEXT, 1));
+          void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)];
+        }),
+      ],
+      [
+        "noteMetrics giving back another result",
+        "noteMetrics gave the result set for it",
+        calling((terms, closes, asOf, givenCalendar) => {
+          GIVEN.metrics = frozen(givenMetrics(CONTROL_METRICS, first.callLevel, first.barrierLevel));
+          void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)];
+        }),
+      ],
+    ];
+    let failed = 0;
+    for (const [name, check, adapter] of calls) {
+      // It fails on the one check named, and on no other.
+      expect(() => viewed(first, 1, day[0], evaluation, measured, adapter), name).toThrow(new RegExp(`: not so: ${check}$`));
+      failed += 1;
+      // And between them the adapter that calls as alertView does still passes.
+      viewed(first, 1, day[0], evaluation, measured, asGiven);
+    }
+    expect(failed).toBe(13);
+    // alertView itself, called on a copy of the terms, on another day, or twice.
+    expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => alertView({ ...terms }, closes, asOf, givenCalendar))).toThrow(": not so: evaluateNote given the terms; noteMetrics given the terms");
+    expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => ({ ...alertView(terms, closes, otherDay[0], givenCalendar), asOf }))).toThrow(": not so: evaluateNote given the day; noteMetrics given the day");
+    expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => (alertView(terms, closes, asOf, givenCalendar), alertView(terms, closes, asOf, givenCalendar)))).toThrow(": not so: evaluateNote called once; noteMetrics called once");
+
+    // A value that is not a listed one stops the reading.
+    const terms = first.terms[1] as Terms;
+    const given = measured.given[0] as MetricsResult;
+    expect(() => see(terms, "2028-01-13", evaluation.given, given)).toThrow("not a listed one");
+    expect(() => see(terms, day[0], frozen(givenEvaluated("live", [], { kind: "call", scheduleIndex: 8, date: null, evidenced: true }, 0)), given)).toThrow("not a listed one");
+    expect(() => see(terms, day[0], frozen({ ...givenEvaluated("live", [], null, 0), schedule: "estimated" as const }), given)).toThrow("not a listed one");
+    expect(() => see(terms, day[0], frozen({ ...givenEvaluated("live", [], null, 1), unverified: [] }), given)).toThrow("not a listed one");
+    expect(() => see(terms, day[0], evaluation.given, frozen({ ...(given as Metrics), date: "2028-01-12" }))).toThrow("not a listed one");
+    expect(() => see(terms, day[0], evaluation.given, frozen({ ...(given as Metrics), unverified: ["barrier.level", "call.level"] }))).toThrow("not a listed one");
+    expect(() => rowCode({ ...(givenRows(CONTROL_ROWS)[1] as Row), scheduleIndex: 19 })).toThrow("not a listed one");
+    expect(() => rowCode({ ...(givenRows(CONTROL_ROWS)[1] as Row), payoutCents: 1 })).toThrow("not a listed one");
+    expect(() => readRows([...givenRows(CONTROL_ROWS)])).toThrow("not frozen");
+    // And after all of them alertView still passes.
+    viewed(first, 1, day[0], evaluation, measured);
   });
 
   test("the fields the engine derives follow its rules: at the boundaries, at every listed worst under every pair of levels, and on the metrics of the thirteen goldens", () => {
@@ -601,15 +1218,15 @@ describe("AC8: alertView copies given engine results, at every listed value of e
   // The first cross: everything, on an evaluation of one row. Each of the 165 evaluated results
   // (the five statuses with each of the 33 next events, each holding one row, a different one for
   // each) with each of the 321 metrics of the day, under each of the ten pairs of levels, on each
-  // of the four days. Each view takes one of twelve pairs in turn: the barrier level at one of its
-  // six statuses, and the evaluation provisional or not. The turn is such that each pair meets
-  // every evaluation with every metrics, every day and pair of levels with every status and
-  // metrics, and every day and pair of levels with every status and next event; the tallies
-  // freeze that. What it leaves out is a pair with one day and pair of levels, one next event and
-  // one metrics at once: one of the twelve. The two results that are not evaluated are not
-  // provisional either way, and are given with every metrics under all sixty terms on each day.
+  // of the four days. Each view takes one of eighteen pairs in turn: the barrier level at one of
+  // its six statuses, and the evaluation in one of its three states. The turn is such that each
+  // pair meets every evaluation with every metrics, every day and pair of levels with every
+  // status and metrics, and every day and pair of levels with every evaluation. What it leaves
+  // out is a pair with one day and pair of levels, one next event and one metrics at once: one of
+  // the eighteen. The two results that are not evaluated have no state, and are given with every
+  // metrics under all sixty terms on each day. Every tally is filled from SEEN.
   test(
-    "every evaluation and next event with every metrics, under every call level and barrier level, on every day, with the barrier level's status and the evaluation's provisional in turn: 2,272,680 views, each the one written for it",
+    "every evaluation and next event with every metrics, under every call level and barrier level, on every day, with the barrier level's status and the evaluation's state in turn: 2,272,680 views, each the one written for it",
     () => {
       // The row of each evaluated result: every eighth of the 1,476, so no two share one.
       const single = STATUSES.flatMap((status, statusPlace) =>
@@ -618,46 +1235,63 @@ describe("AC8: alertView copies given engine results, at every listed value of e
           return evaluatedWith(ROWS.slice(place, place + 1), [status], [next]);
         }),
       );
-      const held = single.map(({ view }) => (view.kind === "evaluated" ? JSON.stringify(view.rows) : ""));
-      expect([single.length, single.filter(({ view }) => view.kind === "evaluated" && view.rows.length === 1).length, new Set(held).size]).toEqual([165, 165, 165]);
-      // Both ways: a result is provisional exactly when it lists an unverified path.
-      expect(single.map(({ given }) => given.map((result) => (result.kind === "evaluated" ? [result.provisional, result.unverified.length, result.schedule] : []))).every((ways) => JSON.stringify(ways) === '[[false,0,"listed"],[true,1,"estimated"]]')).toBe(true);
+      const held = single.map(([{ view }]) => (view.kind === "evaluated" ? JSON.stringify(view.rows) : ""));
+      expect([single.length, single.filter(([{ view }]) => view.kind === "evaluated" && view.rows.length === 1).length, new Set(held).size]).toEqual([165, 165, 165]);
 
-      const places = DAYS.length * LEVELS.length;
+      const spots = DAYS.length * LEVELS.length;
       const count = METRICS[0]?.length ?? 0;
-      expect([PAIRS, places, count]).toEqual([12, 40, 321]);
-      // A pair with: an evaluation and a metrics; a day, a pair of levels, a status and a metrics; a day, a pair of levels and an evaluation.
-      const withBoth = new Uint8Array(PAIRS * single.length * count);
-      const withMetrics = new Uint8Array(PAIRS * places * STATUSES.length * count);
-      const withEvaluation = new Uint8Array(PAIRS * places * single.length);
+      expect([PAIRS, spots, count]).toEqual([18, 40, 321]);
+      // Every day and pair of levels with every evaluation and every metrics; and a pair with: an
+      // evaluation and a metrics; a day, a pair of levels, a status and a metrics; a day, a pair
+      // of levels and an evaluation.
+      const sizes = FIRST_PARTS.map((part) => part.size);
+      expect(sizes).toEqual([spots, single.length, count, PAIRS, STATUSES.length]);
+      const tallies = FIRST_TALLIES.map((parts) => new Uint8Array(parts.reduce((size, part) => size * (sizes[part] ?? 0), 1)));
+      const at = [0, 0, 0, 0, 0];
       let ran = 0;
+      let ofOneRow = 0;
       for (const [dayPlace, day] of DAYS.entries()) {
         const metrics = METRICS[dayPlace] ?? [];
         for (const levels of LEVELS) {
           const place = dayPlace * LEVELS.length + levels.place;
-          for (const [evaluationPlace, evaluation] of single.entries()) {
-            const statusPlace = Math.floor(evaluationPlace / NEXTS.length);
+          for (const [evaluationPlace, cases] of single.entries()) {
             for (const [metricsPlace, measured] of metrics.entries()) {
-              const pair = (place + evaluationPlace + metricsPlace) % PAIRS;
-              viewed(levels, pair % BARRIER_STATUSES.length, day[0], evaluation, pair < BARRIER_STATUSES.length ? 0 : 1, measured);
-              withBoth[(pair * single.length + evaluationPlace) * count + metricsPlace] = 1;
-              withMetrics[((pair * places + place) * STATUSES.length + statusPlace) * count + metricsPlace] = 1;
-              withEvaluation[(pair * places + place) * single.length + evaluationPlace] = 1;
+              const turn = (place + evaluationPlace + metricsPlace) % PAIRS;
+              const evaluation = cases[Math.floor(turn / BARRIER_STATUSES.length)];
+              if (evaluation === undefined) throw new Error("no evaluation");
+              viewed(levels, turn % BARRIER_STATUSES.length, day[0], evaluation, measured);
+              // What alertView was given, not what this loop chose.
+              at[0] = SEEN.day * LEVELS.length + SEEN.call * BARRIERS.length + SEEN.barrier;
+              at[1] = SEEN.evaluation * NEXTS.length + SEEN.next;
+              at[2] = SEEN.metrics;
+              at[3] = SEEN.state * BARRIER_STATUSES.length + SEEN.barrierStatus;
+              at[4] = SEEN.evaluation;
+              for (let tally = 0; tally < FIRST_TALLIES.length; tally += 1) {
+                let where = 0;
+                for (const part of FIRST_TALLIES[tally] ?? []) where = where * (sizes[part] ?? 0) + (at[part] ?? 0);
+                (tallies[tally] as Uint8Array)[where] = 1;
+              }
+              if (SEEN.rows.length === 1) ofOneRow += 1;
               ran += 1;
             }
           }
         }
       }
-      expect(ran).toBe(2_118_600);
-      expect([marked(withBoth), marked(withMetrics), marked(withEvaluation)]).toEqual([withBoth.length, withMetrics.length, withEvaluation.length]);
-      expect([marked(withBoth), marked(withMetrics), marked(withEvaluation)]).toEqual([635_580, 770_400, 79_200]);
+      expect([ran, ofOneRow]).toEqual([2_118_600, 2_118_600]);
+      expect(tallies.map(marked)).toEqual(tallies.map((tally) => tally.length));
+      expect(tallies.map(marked)).toEqual([2_118_600, 953_370, 1_155_600, 118_800]);
+      HELD.first = true;
 
+      // Each of the two results that are not evaluated, with every metrics, under all sixty terms, on each day.
+      const without = new Uint8Array(NOT_EVALUATED.length * spots * BARRIER_STATUSES.length * count);
       for (const [dayPlace, day] of DAYS.entries()) {
         for (const levels of LEVELS) {
           for (const statusPlace of BARRIER_STATUSES.keys()) {
             for (const evaluation of NOT_EVALUATED) {
               for (const measured of METRICS[dayPlace] ?? []) {
-                viewed(levels, statusPlace, day[0], evaluation, 0, measured);
+                viewed(levels, statusPlace, day[0], evaluation, measured);
+                const spot = SEEN.day * LEVELS.length + SEEN.call * BARRIERS.length + SEEN.barrier;
+                without[(((SEEN.evaluation - STATUSES.length) * spots + spot) * BARRIER_STATUSES.length + SEEN.barrierStatus) * count + SEEN.metrics] = 1;
                 ran += 1;
               }
             }
@@ -665,105 +1299,331 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         }
       }
       expect(ran).toBe(2_272_680);
-      expect(ran).toBe(places * count * (single.length + BARRIER_STATUSES.length * NOT_EVALUATED.length));
+      expect([marked(without), without.length]).toEqual([154_080, 154_080]);
+      HELD.notEvaluated = true;
     },
     LONG,
   );
 
-  // The second cross: the rows. Every evaluation holds all 1,476 rows, so each row is copied in
-  // each status, under each of the ten pairs of levels, on each day, with each of the 33 next
-  // events and beside each of the 41 metrics' worsts: no metrics, and each ticker at each ratio.
-  // A view pairs one next event with one worst, and the pairing shifts by one with each day and
-  // pair of levels, so over the forty of them each row in each status meets every one of the
-  // 1,353 pairs of a next event and a worst. The metrics' date and unverified paths are taken in
-  // turn, and so are the twelve pairs of the barrier level's status and the evaluation's
-  // provisional: each worst in each status meets each of the eight and each of the twelve. A row
-  // is not crossed with those and a next event at once, nor with a next event and a worst on one
-  // day under one pair of levels. The row list is taken on one of its fifteen turns, which give
-  // each row each date with and without a schedule index and each status of its date: each turn
-  // meets each next event and each worst, in each status.
+  // The second cross: the rows. Every evaluation holds all 1,476 rows, on one of the 600 turns of
+  // the row list. There are 8,200 views: each day and pair of levels, in each status, beside each
+  // of the 41 metrics' worsts. The next event, the turn, the eighteen pairs of the barrier
+  // level's status and the evaluation's state, and the metrics' date and paths are taken in turn,
+  // so that the tallies below, each filled from SEEN and from the rows alertView was given, come
+  // out full:
+  // - each row has every schedule index with every date status on every date (885,600), and
+  //   every index with every date status in every status under every call level (4,428,000);
+  // - each list holds each of the 1,476 rows once and, on one row, every pair of values of two
+  //   of a row's seven fields (2,349);
+  // - each next event and each metrics' worst is met on each day under each pair of levels in
+  //   each status, and each pair of a next event and a worst in each status;
+  // - every two of: the day and pair of levels, the status, the next event, the worst, the
+  //   eighteen pairs, and the metrics' date and paths.
+  // A view is not crossed further than that: the tallies say what is.
   test(
-    "every row in every status, under every call level and barrier level, on every day, with every next event beside every metrics worst: 8,200 views of 1,476 rows, each the one written for it",
+    "every row in every status, under every call level and barrier level, on every day, with every next event beside every metrics worst, each row at every index, date status and date: 8,200 views of 1,476 rows, each the one written for it",
     () => {
-      // The 165 evaluations of all the rows, on each of the fifteen turns of the row list.
-      const turns = Array.from({ length: ROW_TURNS }, (_, turn) => evaluatedWith(rowsOn(turn)));
-      expect(turns.map((evaluations) => evaluations.length)).toEqual(Array.from({ length: ROW_TURNS }, () => STATUSES.length * NEXTS.length));
-      const turnWithNext = new Set<string>();
-      const turnBesideWorst = new Set<string>();
-      const withNext = new Set<string>();
-      const besideWorst = new Set<string>();
-      const nextBesideWorst = new Set<string>();
-      const pairBesideWorst = new Set<string>();
-      const datedBesideWorst = new Set<string>();
-      let ran = 0;
-      let rows = 0;
-      for (const [dayPlace, day] of DAYS.entries()) {
-        const all = METRICS[dayPlace] ?? [];
-        // The day's metrics by worst: none, then the eight of each ticker at each ratio: two dates with four lists of paths.
-        const byWorst = WORSTS.map((worst) => all.filter(({ label }) => (worst === null ? label === "no metrics" : label.includes(` with ${worst.ticker} at ${worst.ratio} and `))));
-        expect(byWorst.map((list) => list.length)).toEqual([1, ...Array.from({ length: 40 }, () => 8)]);
+      const spots = DAYS.length * LEVELS.length;
+      // The day's metrics by worst: none, then the eight of each ticker at each ratio: two dates with four lists of paths.
+      const byWorst = METRICS.map((all) => WORSTS.map((worst) => all.filter(({ label }) => (worst === null ? label === "no metrics" : label.includes(` with ${worst.ticker} at ${worst.ratio} and `)))));
+      for (const day of byWorst) expect(day.map((list) => list.length)).toEqual([1, ...Array.from({ length: 40 }, () => 8)]);
+      // The views, by the turn of the row list each takes, so that a list is built once and dropped.
+      const byTurn: number[][] = Array.from({ length: ROW_TURNS }, () => []);
+      for (const dayPlace of DAYS.keys()) {
         for (const levels of LEVELS) {
-          const place = dayPlace * LEVELS.length + levels.place;
-          for (const [statusPlace, status] of STATUSES.entries()) {
-            for (const [worstPlace, list] of byWorst.entries()) {
-              const nextPlace = (worstPlace + place) % NEXTS.length;
-              const turn = (2 * place + worstPlace + statusPlace) % ROW_TURNS;
-              const evaluation = turns[turn]?.[statusPlace * NEXTS.length + nextPlace];
-              const measured = list[ran % list.length];
-              const pair = ran % PAIRS;
-              if (evaluation === undefined || measured === undefined) throw new Error("no evaluation or no metrics");
-              viewed(levels, pair % BARRIER_STATUSES.length, day[0], evaluation, pair < BARRIER_STATUSES.length ? 0 : 1, measured);
-              withNext.add(`${String(place)} ${status} ${String(nextPlace)}`);
-              besideWorst.add(`${String(place)} ${status} ${String(worstPlace)}`);
-              nextBesideWorst.add(`${status} ${String(nextPlace)} ${String(worstPlace)}`);
-              turnWithNext.add(`${status} ${String(turn)} ${String(nextPlace)}`);
-              turnBesideWorst.add(`${status} ${String(turn)} ${String(worstPlace)}`);
-              pairBesideWorst.add(`${status} ${String(worstPlace)} ${String(pair)}`);
-              if (list.length > 1) datedBesideWorst.add(`${status} ${String(worstPlace)} ${String(ran % list.length)}`);
-              ran += 1;
-              rows += ROWS.length;
+          for (const statusPlace of STATUSES.keys()) {
+            for (const worst of WORSTS.keys()) {
+              const callPlace = Math.floor(levels.place / BARRIERS.length);
+              const turn = ((worst + WORSTS.length * (dayPlace * BARRIERS.length + levels.barrierPlace)) % 120) + 120 * ((callPlace + statusPlace) % ROW_DATES.length);
+              byTurn[turn]?.push(((dayPlace * LEVELS.length + levels.place) * STATUSES.length + statusPlace) * WORSTS.length + worst);
             }
           }
         }
       }
+      const every = new Uint8Array(spots * STATUSES.length * WORSTS.length);
+      const withNext = new Uint8Array(spots * STATUSES.length * NEXTS.length);
+      const nextBesideWorst = new Uint8Array(STATUSES.length * NEXTS.length * WORSTS.length);
+      const pairBesideWorst = new Uint8Array(STATUSES.length * WORSTS.length * PAIRS);
+      const datedBesideWorst = new Uint8Array(STATUSES.length * (WORSTS.length - 1) * 8);
+      const pairOnSpot = new Uint8Array(spots * PAIRS);
+      const pairWithNext = new Uint8Array(NEXTS.length * PAIRS);
+      const datedOnSpot = new Uint8Array(spots * 8);
+      const datedWithNext = new Uint8Array(NEXTS.length * 8);
+      const pairWithDated = new Uint8Array(PAIRS * 8);
+      const twoOthers = new Uint8Array(OTHER_PAIRS.size);
+      const rowCombination = new Uint8Array(BASE_ROWS.length * COMBINATIONS);
+      const rowInStatus = new Uint8Array(BASE_ROWS.length * 120 * STATUSES.length * CALL_LEVELS.length);
+      const lists = new WeakSet<readonly Row[]>();
+      let ran = 0;
+      let rows = 0;
+      let listsRead = 0;
+      let listsWhole = 0;
+      for (const [turn, views] of byTurn.entries()) {
+        const specs = rowsOn(turn);
+        const given = givenRows(specs);
+        const view = viewRows(specs);
+        for (const code of views) {
+          const worst = code % WORSTS.length;
+          const statusPlace = Math.floor(code / WORSTS.length) % STATUSES.length;
+          const place = Math.floor(code / (WORSTS.length * STATUSES.length));
+          const dayPlace = Math.floor(place / LEVELS.length);
+          const levels = LEVELS[place % LEVELS.length];
+          const day = DAYS[dayPlace];
+          const status = STATUSES[statusPlace];
+          const next = NEXTS[(worst + place) % NEXTS.length];
+          const turnOfPair = (place + statusPlace + 2 * worst) % PAIRS;
+          const list = byWorst[dayPlace]?.[worst] ?? [];
+          const measured = list[(place + 3 * worst) % list.length];
+          if (levels === undefined || day === undefined || status === undefined || next === undefined || measured === undefined) throw new Error("no levels, day, status, next event or metrics");
+          viewed(levels, turnOfPair % BARRIER_STATUSES.length, day[0], evaluatedCase(status, given, view, next, Math.floor(turnOfPair / BARRIER_STATUSES.length)), measured);
+          // What alertView was given, not what this loop chose.
+          const spot = SEEN.day * LEVELS.length + SEEN.call * BARRIERS.length + SEEN.barrier;
+          const pair = SEEN.state * BARRIER_STATUSES.length + SEEN.barrierStatus;
+          const dated = SEEN.date * UNVERIFIED.length + SEEN.paths;
+          every[(spot * STATUSES.length + SEEN.evaluation) * WORSTS.length + SEEN.worst] = 1;
+          withNext[(spot * STATUSES.length + SEEN.evaluation) * NEXTS.length + SEEN.next] = 1;
+          nextBesideWorst[(SEEN.evaluation * NEXTS.length + SEEN.next) * WORSTS.length + SEEN.worst] = 1;
+          pairBesideWorst[(SEEN.evaluation * WORSTS.length + SEEN.worst) * PAIRS + pair] = 1;
+          pairOnSpot[spot * PAIRS + pair] = 1;
+          pairWithNext[SEEN.next * PAIRS + pair] = 1;
+          if (SEEN.worst > 0) {
+            datedBesideWorst[(SEEN.evaluation * (WORSTS.length - 1) + SEEN.worst - 1) * 8 + dated] = 1;
+            datedOnSpot[spot * 8 + dated] = 1;
+            datedWithNext[SEEN.next * 8 + dated] = 1;
+            pairWithDated[pair * 8 + dated] = 1;
+          }
+          markOtherPairs(twoOthers);
+          // The rows it was given.
+          const read = readRows(SEEN.rows);
+          if (!lists.has(SEEN.rows)) {
+            lists.add(SEEN.rows);
+            listsRead += 1;
+            if (read.codes.length === BASE_ROWS.length && read.rows === BASE_ROWS.length && read.pairs === ROW_PAIRS.size) listsWhole += 1;
+            for (const row of read.codes) rowCombination[row] = 1;
+          }
+          const under = SEEN.evaluation * CALL_LEVELS.length + SEEN.call;
+          for (const row of read.short) rowInStatus[row * 25 + under] = 1;
+          ran += 1;
+          rows += SEEN.rows.length;
+        }
+      }
       expect([ran, rows]).toEqual([8_200, 12_103_200]);
-      expect([withNext.size, besideWorst.size]).toEqual([DAYS.length * LEVELS.length * STATUSES.length * NEXTS.length, DAYS.length * LEVELS.length * STATUSES.length * WORSTS.length]);
-      expect([withNext.size, besideWorst.size]).toEqual([6_600, 8_200]);
-      // In each status, each of the 33 x 41 pairs of a next event and a worst.
-      expect(nextBesideWorst.size).toBe(STATUSES.length * NEXTS.length * WORSTS.length);
-      expect(nextBesideWorst.size).toBe(6_765);
-      // In each status, each of the 41 worsts with each of the twelve pairs; and each of the 40 that are metrics with each of their eight dates and lists.
-      expect([pairBesideWorst.size, datedBesideWorst.size]).toEqual([STATUSES.length * WORSTS.length * PAIRS, STATUSES.length * (WORSTS.length - 1) * 8]);
-      expect([pairBesideWorst.size, datedBesideWorst.size]).toEqual([2_460, 1_600]);
-      // In each status, each of the fifteen turns of the row list with each next event, and beside each worst.
-      expect([turnWithNext.size, turnBesideWorst.size]).toEqual([STATUSES.length * ROW_TURNS * NEXTS.length, STATUSES.length * ROW_TURNS * WORSTS.length]);
-      expect([turnWithNext.size, turnBesideWorst.size]).toEqual([2_475, 3_075]);
+      // Each list alertView was given holds the 1,476 rows once each and every pair of values of two of a row's fields.
+      expect([listsRead, listsWhole, ROW_PAIRS.size]).toEqual([600, 600, 2_349]);
+      // Each row at each of the 600 combinations; and at each of the 120 of index and date status, in each status under each call level.
+      expect([marked(rowCombination), marked(rowInStatus)]).toEqual([rowCombination.length, rowInStatus.length]);
+      expect([marked(rowCombination), marked(rowInStatus)]).toEqual([885_600, 4_428_000]);
+      // Each day and pair of levels, in each status, beside each worst and with each next event; in each status, each of the 33 x 41 pairs of a next event and a worst.
+      expect([marked(every), marked(withNext), marked(nextBesideWorst)]).toEqual([every.length, withNext.length, nextBesideWorst.length]);
+      expect([marked(every), marked(withNext), marked(nextBesideWorst)]).toEqual([8_200, 6_600, 6_765]);
+      // In each status, each worst with each of the eighteen pairs, and each of the 40 that are metrics with each of their eight dates and lists.
+      expect([marked(pairBesideWorst), marked(datedBesideWorst)]).toEqual([pairBesideWorst.length, datedBesideWorst.length]);
+      expect([marked(pairBesideWorst), marked(datedBesideWorst)]).toEqual([3_690, 1_600]);
+      // Each of the eighteen pairs and each of the eight on each day under each pair of levels and with each next event, and with each other.
+      expect([marked(pairOnSpot), marked(pairWithNext), marked(datedOnSpot), marked(datedWithNext), marked(pairWithDated)]).toEqual([pairOnSpot.length, pairWithNext.length, datedOnSpot.length, datedWithNext.length, pairWithDated.length]);
+      expect([marked(pairOnSpot), marked(pairWithNext), marked(datedOnSpot), marked(datedWithNext), marked(pairWithDated)]).toEqual([720, 594, 320, 264, 144]);
+      // So every two values of two of the ten other fields: all but the six that cannot be, no metrics with a date or a list of paths.
+      expect([marked(twoOthers), OTHER_PAIRS.size - 6]).toEqual([4_054, 4_054]);
+      HELD.second = true;
     },
     LONG,
   );
 
-  // The third cross: an evaluation with no row, in each status with each next event, under each
-  // of the ten pairs of levels, on each day. The metrics and the twelve pairs are taken in turn,
-  // and each pair meets each status and next event.
-  test("every status and next event on an evaluation with no row, under every call level and barrier level, on every day: 6,600 views, each the one written for it", () => {
+  // The third cross: an evaluation with no row. Each status and next event, under each of the ten
+  // pairs of levels, on each day, with each of the eighteen pairs: 118,800 views. The metrics are
+  // taken in turn, so that each of the 321 meets every status and next event, every day and pair
+  // of levels, and every one of the eighteen pairs. Every tally is filled from SEEN.
+  test("every status and next event on an evaluation with no row, under every call level and barrier level, on every day, with each of the eighteen pairs: 118,800 views, each the one written for it", () => {
     const evaluations = evaluatedWith([]);
-    const withPair = new Set<number>();
+    const spots = DAYS.length * LEVELS.length;
+    const count = METRICS[0]?.length ?? 0;
+    const every = new Uint8Array(spots * evaluations.length * PAIRS);
+    const metricsWithEvaluation = new Uint8Array(count * evaluations.length);
+    const metricsOnSpot = new Uint8Array(count * spots);
+    const metricsWithPair = new Uint8Array(count * PAIRS);
+    const twoOthers = new Uint8Array(OTHER_PAIRS.size);
     let ran = 0;
+    let ofNoRow = 0;
     for (const [dayPlace, day] of DAYS.entries()) {
       const metrics = METRICS[dayPlace] ?? [];
       for (const levels of LEVELS) {
-        for (const [evaluationPlace, evaluation] of evaluations.entries()) {
-          const measured = metrics[ran % metrics.length];
-          const pair = (dayPlace * LEVELS.length + levels.place + evaluationPlace) % PAIRS;
-          if (measured === undefined) throw new Error("no metrics");
-          viewed(levels, pair % BARRIER_STATUSES.length, day[0], evaluation, pair < BARRIER_STATUSES.length ? 0 : 1, measured);
-          withPair.add(pair * evaluations.length + evaluationPlace);
-          ran += 1;
+        const place = dayPlace * LEVELS.length + levels.place;
+        for (const [evaluationPlace, cases] of evaluations.entries()) {
+          for (let step = 0; step < PAIRS; step += 1) {
+            const turn = (step + place + evaluationPlace) % PAIRS;
+            const evaluation = cases[Math.floor(turn / BARRIER_STATUSES.length)];
+            const measured = metrics[(place + 2 * evaluationPlace + 17 * step) % metrics.length];
+            if (evaluation === undefined || measured === undefined) throw new Error("no evaluation or no metrics");
+            viewed(levels, turn % BARRIER_STATUSES.length, day[0], evaluation, measured);
+            const spot = SEEN.day * LEVELS.length + SEEN.call * BARRIERS.length + SEEN.barrier;
+            const given = SEEN.evaluation * NEXTS.length + SEEN.next;
+            const pair = SEEN.state * BARRIER_STATUSES.length + SEEN.barrierStatus;
+            every[(spot * evaluations.length + given) * PAIRS + pair] = 1;
+            metricsWithEvaluation[SEEN.metrics * evaluations.length + given] = 1;
+            metricsOnSpot[SEEN.metrics * spots + spot] = 1;
+            metricsWithPair[SEEN.metrics * PAIRS + pair] = 1;
+            markOtherPairs(twoOthers);
+            if (SEEN.rows.length === 0) ofNoRow += 1;
+            ran += 1;
+          }
         }
       }
     }
-    expect(ran).toBe(6_600);
-    expect(withPair.size).toBe(PAIRS * evaluations.length);
-    expect(withPair.size).toBe(1_980);
+    expect([ran, ofNoRow]).toEqual([118_800, 118_800]);
+    expect([marked(every), marked(metricsWithEvaluation), marked(metricsOnSpot), marked(metricsWithPair)]).toEqual([every.length, metricsWithEvaluation.length, metricsOnSpot.length, metricsWithPair.length]);
+    expect([marked(every), marked(metricsWithEvaluation), marked(metricsOnSpot), marked(metricsWithPair)]).toEqual([118_800, 52_965, 12_840, 5_778]);
+    expect([marked(twoOthers), OTHER_PAIRS.size - 6]).toEqual([4_054, 4_054]);
+    HELD.third = true;
+  });
+
+  // The fourth cross: an evaluation of one row, each row in turn. Each of the 1,476 rows alone,
+  // as it is on the first turn of the row list, in 41 views; view k takes the k-th of each other
+  // list, going round the shorter ones: the day and pair of levels, the status, the next event,
+  // the eighteen pairs, and the metrics, whose worst is the k-th. So on a row alone, every pair
+  // of values of two of its seven fields is met, and every value of each of its fields with
+  // every value of each of the ten other fields. Every tally is filled from SEEN.
+  test("every row alone, with every value of every other field: 60,516 views, each the one written for it", () => {
+    const every = new Uint8Array(BASE_ROWS.length * WORSTS.length);
+    const twoOfTheRow = new Uint8Array(ROW_PAIRS.size);
+    // Each value of each of a row's seven fields with each value of each of the ten others.
+    const starts: number[][] = [];
+    let size = 0;
+    for (const rowField of ROW_FIELDS) {
+      const row: number[] = [];
+      for (const otherField of OTHER_FIELDS) {
+        row.push(size);
+        size += rowField * otherField;
+      }
+      starts.push(row);
+    }
+    const rowWithOther = new Uint8Array(size);
+    let ran = 0;
+    for (let turn = 0; turn < WORSTS.length; turn += 1) {
+      const place = turn % (DAYS.length * LEVELS.length);
+      const dayPlace = Math.floor(place / LEVELS.length);
+      const levels = LEVELS[place % LEVELS.length];
+      const day = DAYS[dayPlace];
+      const status = STATUSES[turn % STATUSES.length];
+      const next = NEXTS[turn % NEXTS.length];
+      const measured = METRICS[dayPlace]?.[turn === 0 ? 0 : 1 + (turn - 1) * 8 + (turn % 8)];
+      if (levels === undefined || day === undefined || status === undefined || next === undefined || measured === undefined) throw new Error("no levels, day, status, next event or metrics");
+      for (const spec of ROWS) {
+        const alone = [spec];
+        viewed(levels, turn % BARRIER_STATUSES.length, day[0], evaluatedCase(status, givenRows(alone), viewRows(alone), next, Math.floor((turn % PAIRS) / BARRIER_STATUSES.length)), measured);
+        const [row] = SEEN.rows;
+        if (SEEN.rows.length !== 1 || row === undefined) throw new Error("alertView was not given one row");
+        const code = rowCode(row);
+        const fields = rowFields(code, FIELDS);
+        const other = others();
+        every[Math.floor(code / COMBINATIONS) * WORSTS.length + SEEN.worst] = 1;
+        markRowPairs(twoOfTheRow, fields);
+        for (const [rowField, row_] of starts.entries()) {
+          for (const [otherField, start] of row_.entries()) {
+            const value = other[otherField] ?? -1;
+            if (value >= 0) rowWithOther[start + (fields[rowField] ?? 0) * (OTHER_FIELDS[otherField] ?? 0) + value] = 1;
+          }
+        }
+        ran += 1;
+      }
+    }
+    expect(ran).toBe(60_516);
+    expect([marked(every), marked(twoOfTheRow), marked(rowWithOther)]).toEqual([every.length, twoOfTheRow.length, rowWithOther.length]);
+    expect([marked(every), marked(twoOfTheRow), marked(rowWithOther)]).toEqual([60_516, 2_349, 8_715]);
+    HELD.fourth = true;
+  });
+
+  // The count (PR #93, round 2). The listed fields are eighteen: the ten others, the number of
+  // rows of an evaluation (none, one or all 1,476), and a row's seven. Every combination of
+  // values of two or of three of them that can be is met in one view, the row's fields on one
+  // row. This test takes each such combination in turn, names the cross whose tallies hold it,
+  // and counts them. A combination cannot be when it has a result that is not evaluated with a
+  // next event, a state or rows; no rows with a row's field; or no metrics with their date or
+  // their paths.
+  //
+  // - Of the ten others alone, or with one row: the first cross, when the fields are all under
+  //   the parts of one of its four tallies. This test checks that they are.
+  // - With a result that is not evaluated: the first cross's second part, which is a full cross
+  //   of all that such a view has.
+  // - With no rows: the third cross, whose `twoOthers` holds every two of the ten.
+  // - With all the rows, or with a row's field and not on a row alone: the second cross. Its
+  //   `twoOthers` holds every two of the ten beside all the rows; every list it gave holds, on
+  //   one row, every value and every pair of values of a row's fields, so each of them is beside
+  //   every value of the ten and every two; and `rowCombination` holds every row at every
+  //   combination, which is every value of all seven of a row's fields at once.
+  // - With a row's field on a row alone: the fourth cross.
+  test("every combination of two and of three listed values is met in one view: 15,727 twos and 725,162 threes, over the 153 pairs and 816 triples of the eighteen fields", () => {
+    expect(HELD, "the four crosses above ran, each with every tally full").toEqual({ first: true, notEvaluated: true, second: true, third: true, fourth: true });
+    // The eighteen fields: the ten others, the evaluation with its two other kinds after its five statuses; the number of rows; and a row's seven.
+    const [EVALUATION, NEXT, STATE, WORST, DATE, PATHS, NUMBER, ROW] = [3, 4, 5, 7, 8, 9, 10, 11];
+    const sizes = [...OTHER_FIELDS.map((size, field) => (field === EVALUATION ? size + NOT_EVALUATED.length : size)), 3, ...ROW_FIELDS];
+    expect(sizes).toEqual([4, 5, 2, 7, 33, 3, 6, 41, 2, 4, 3, 2, 6, 3, 41, 20, 6, 5]);
+    // The fields under each of the first cross's four tallies.
+    const under = FIRST_TALLIES.map((parts) => new Set(parts.flatMap((part) => FIRST_PARTS[part]?.fields ?? [])));
+    expect(under.map((fields) => [...fields].sort((one, other) => one - other))).toEqual([
+      [0, 1, 2, 3, 4, 7, 8, 9],
+      [3, 4, 5, 6, 7, 8, 9],
+      [0, 1, 2, 3, 5, 6, 7, 8, 9],
+      [0, 1, 2, 3, 4, 5, 6],
+    ]);
+    const counts: Record<string, number> = {};
+    const fields: number[] = [];
+    const values: number[] = [];
+    /** The cross that holds the combination in `fields` and `values`, or that it cannot be. */
+    const held = (): string => {
+      const value = (field: number): number | undefined => values[fields.indexOf(field)];
+      const ofRow = fields.some((field) => field >= ROW);
+      const notEvaluated = (value(EVALUATION) ?? 0) >= STATUSES.length;
+      if (notEvaluated && fields.some((field) => field === NEXT || field === STATE || field >= NUMBER)) return "cannot be";
+      if (value(NUMBER) === 0 && ofRow) return "cannot be";
+      if (value(WORST) === 0 && fields.some((field) => field === DATE || field === PATHS)) return "cannot be";
+      if (notEvaluated) return "not evaluated";
+      if (ofRow) return value(NUMBER) === 1 ? "fourth" : "second";
+      if (value(NUMBER) === 0) return "third";
+      if (value(NUMBER) === 2) return "second";
+      return under.some((tally) => fields.every((field) => field === NUMBER || tally.has(field))) ? "first" : "no cross";
+    };
+    const take = (from: number, left: number): void => {
+      if (left === 0) {
+        const name = `${String(fields.length)}: ${held()}`;
+        counts[name] = (counts[name] ?? 0) + 1;
+        return;
+      }
+      for (let field = from; field < sizes.length; field += 1) {
+        for (let value = 0; value < (sizes[field] ?? 0); value += 1) {
+          fields.push(field);
+          values.push(value);
+          take(field + 1, left - 1);
+          fields.pop();
+          values.pop();
+        }
+      }
+    };
+    take(0, 2);
+    take(0, 3);
+    let pairs = 0;
+    let triples = 0;
+    for (let first = 0; first < sizes.length; first += 1) {
+      for (let second = first + 1; second < sizes.length; second += 1) {
+        pairs += 1;
+        triples += sizes.length - 1 - second;
+      }
+    }
+    expect([pairs, triples]).toEqual([153, 816]);
+    expect(counts).toEqual({
+      "2: cannot be": 333,
+      "2: first": 4_159,
+      "2: not evaluated": 128,
+      "2: second": 11_252,
+      "2: third": 105,
+      "2: fourth": 83,
+      "3: cannot be": 39_150,
+      "3: first": 79_288,
+      "3: not evaluated": 2_302,
+      "3: second": 628_454,
+      "3: third": 4_054,
+      "3: fourth": 11_064,
+    });
+    const met = (size: number): number => Object.entries(counts).reduce((sum, [name, count]) => (name.startsWith(`${String(size)}: `) && !name.endsWith("cannot be") ? sum + count : sum), 0);
+    expect([met(2), met(3)]).toEqual([15_727, 725_162]);
   });
 });
