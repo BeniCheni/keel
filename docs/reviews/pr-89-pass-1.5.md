@@ -402,3 +402,23 @@ Then reply here with:
 - the full executive brief as text, the handoff block included;
 - each finding's number, group, severity and status.
 ````
+
+## The records PR's merge
+
+Added by the PM on 2026-12-16 (America/New_York), in #93's records PR.
+
+- **The merge:** this brief's records PR, #91, merged at 12:29:54 EST on 2026-12-11 (17:29:54Z) as squash `8eb0a73`, from the reviewed head `98ad027` (`gh pr view 91 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`).
+  - Its parent is `223780b`, #89's squash, and its tree is `6f67323`, the reviewed head's (`git rev-parse '8eb0a73^' '8eb0a73^{tree}' '98ad027^{tree}'`).
+  - It changes 5 files, with 692 insertions (`git diff --shortstat 8eb0a73^ 8eb0a73`).
+  - It carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B 8eb0a73 | grep -i co-authored-by`).
+- **CI on the push to `main`:** run 48836910180 is red, though nothing in the squash caused it.
+  - Attempt 1 (started 17:29:57Z) and attempt 2 (started 17:47:45Z, triggered by BeniCheni's login) ended the same way. `cell (macos-latest, node 26)` never got a runner and was cancelled (at 17:45:00Z, then at 18:02:49Z), so `verify` failed. The two ubuntu cells, `cell (macos-latest, node 24)` and `swift` passed in both. The sources are `gh api repos/BeniCheni/keel/actions/runs/48836910180/attempts/1/jobs`, `gh api repos/BeniCheni/keel/actions/runs/48836910180/attempts/2/jobs` and `gh api repos/BeniCheni/keel/check-runs/150177786358/annotations` ("The job was not acquired by Runner of type hosted even after multiple attempts").
+  - The same tree had six check-runs `success` at the reviewed head `98ad027` (`gh api repos/BeniCheni/keel/commits/98ad02772a3202a684f822ce906f370341596139/check-runs`).
+- **The reviews:**
+  - Its records cold read ([7627238037](https://github.com/BeniCheni/keel/pull/91#issuecomment-7627238037), Codex, GPT-6.2 Sol High requested, neither model nor effort reported), posted at 11:29:58 EST on 2026-12-11, said Not mergeable. It found F1 to F5:
+    - F1 (High): hosted `verify` had failed at `2751342`, after both macOS jobs were cancelled while they waited for a runner.
+    - F2 (Medium): #89's `docs/README.md` row presented the Pass 1 and Pass 2 pins as observed, though those seats reported neither model nor effort.
+    - F3 (Medium): #89's Pass 1.5 brief cited the current view of issue #90 as evidence of the historical close.
+    - F4 and F5 (Low): an unexplained omission in #89's executive-brief copy, and a blank line at the end of a file.
+  - Its re-read ([7628638008](https://github.com/BeniCheni/keel/pull/91#issuecomment-7628638008)), posted at 12:19:04 EST at `98ad027`, said Mergeable now: F1 to F5 are fixed. `98ad027` ("fix the records cold read's F2 to F5") closed F2 to F5, and F1 closed when all six check-runs passed at the new head.
+- **Findings:** F1 to F5.
