@@ -616,6 +616,8 @@ function see(passed: Passed, asOf: string, evaluation: EngineResult, metrics: Me
     // Its place in STATES. An estimated schedule that is not provisional is not a listed state, nor is a result that is provisional with no unverified path.
     SEEN.state = evaluation.provisional ? (evaluation.schedule === "estimated" ? 2 : 1) : 0;
     const state = STATES[SEEN.state];
+    // The evaluation's own list of paths is read after the call like the other parts (#97, F21).
+    fixed(evaluation.unverified, "a given evaluation's list of unverified paths");
     if (state?.schedule !== evaluation.schedule || state.provisional !== evaluation.provisional || evaluation.unverified.length > 0 !== evaluation.provisional) throw new Error("alertView was given an evaluation in a state that is not a listed one");
     fixed(evaluation.rows, "a given list of rows");
     SEEN.rows = evaluation.rows;
@@ -1377,6 +1379,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       ["a given evaluation", () => see(passed, day[0], { ...evaluated }, given)],
       ["a given next event", () => see(passed, day[0], Object.freeze({ ...evaluated, next: { ...evaluated.next } }) as EngineResult, given)],
       ["a given list of rows", () => see(passed, day[0], Object.freeze({ ...evaluated, rows: [...evaluated.rows] }), given)],
+      ["a given evaluation's list of unverified paths", () => see(passed, day[0], Object.freeze({ ...evaluated, unverified: [...evaluated.unverified] }), given)],
       ["a given metrics", () => see(passed, day[0], evaluated, { ...given })],
       ["a given list of unverified paths", () => see(passed, day[0], evaluated, Object.freeze({ ...given, unverified: [...given.unverified] }))],
       ["a given worst", () => see(passed, day[0], evaluated, Object.freeze({ ...given, worst: { ...given.worst } }))],
@@ -1385,6 +1388,18 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       ["a given list of rows", () => void readRows([...evaluated.rows])],
     ];
     for (const [what, read] of loose) expect(read, what).toThrow(`${what} is not frozen`);
+    // The same through `viewed` (#97, F21): a provisional evaluation given with no path, in a list
+    // that is not frozen, and a path added to the list once alertView has returned. Read then, the
+    // evaluation would count as provisional on a listed schedule, which it was not when given.
+    const late: string[] = [];
+    const lateCase: Case = { ...evaluation, given: Object.freeze({ ...evaluated, unverified: late }) };
+    const adding: typeof alertView = (terms, closes, asOf, givenCalendar) => {
+      const view = alertView(terms, closes, asOf, givenCalendar);
+      late.push("dates.maturity");
+      return view;
+    };
+    expect(() => viewed(first, 1, day[0], lateCase, measured, adding)).toThrow("a given evaluation's list of unverified paths is not frozen");
+    expect([GIVEN.evaluateNote.gave === lateCase.given, late]).toEqual([true, ["dates.maturity"]]);
     // And after all of them alertView still passes.
     viewed(first, 1, day[0], evaluation, measured);
   });
