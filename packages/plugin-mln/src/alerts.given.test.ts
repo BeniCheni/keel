@@ -1296,6 +1296,18 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         part[field] = kept;
       }
     };
+    // What is counted is what was passed, not what `viewed` was asked for (PR #93, round 3, F16;
+    // #97, F20). The changes for both calls showed it while they passed, and now they fail. So
+    // here the terms themselves are another pair's: asked for call level 9000 and barrier level
+    // 6000 at a document's status, `viewed` hands alertView the terms of 10000 and 7000 at an
+    // estimate. alertView passes on what it was given, the view passes, and the tallies read
+    // the levels and the status of those terms.
+    const [, , , , , elsewhere] = LEVELS;
+    if (elsewhere === undefined) throw new Error("the lists are empty");
+    const mislabelled: Levels = { ...elsewhere, callLevel: first.callLevel, barrierLevel: first.barrierLevel, terms: elsewhere.terms.slice(3) };
+    expect([mislabelled.callLevel, mislabelled.barrierLevel, BARRIER_STATUSES[1], GIVEN.passed(mislabelled.terms[1])]).toEqual([9000, 6000, "document", { callLevel: 10000, barrierLevel: 7000, barrierStatus: "estimate" }]);
+    viewed(mislabelled, 1, day[0], evaluation, measured);
+    expect(SEEN).toMatchObject({ day: 0, call: 2, barrier: 1, barrierStatus: 4 });
     const asAsked = { day: 0, call: 0, barrier: 0, barrierStatus: 2 };
     viewed(first, 2, day[0], evaluation, measured, asGiven);
     expect(SEEN).toMatchObject(asAsked);
