@@ -33,7 +33,8 @@ interface Passed {
 // terms are not frozen, so each call also copies the fields of them that a tally reads (PR #93,
 // round 3, F16): what is counted is what was passed, whatever the terms hold after the call.
 // `viewed` copies the same fields once more as it hands the terms to the adapter, and holds each
-// call to that copy (#97, F20): what was passed is what the adapter was given.
+// call to that copy (#97, F20): in these three fields, what was passed is what the adapter was
+// given. No other field of the terms is compared.
 const GIVEN = vi.hoisted(() => {
   const passed = (terms: unknown): Passed => {
     const { call, barrier } = terms as Terms;
@@ -780,10 +781,10 @@ const ENTERED = ["evaluateNote passed the levels and status the adapter was give
  * status in this place, on this day, with this evaluation and these metrics. It fails when the
  * view is not the expected one, when either engine function was not called exactly once, when a
  * call did not get the terms, the calendar, the closes and the day that the adapter got, when the
- * terms held another level or status at a call than when the adapter was given them (#97, F20),
- * or when a function gave back another result. When it passes, SEEN holds what was given at the
- * calls, which is what the adapter was given. The adapter is alertView; the controls below put
- * others through it, which must fail.
+ * terms held another call level, barrier level or status of the barrier level at a call than when
+ * the adapter was given them (#97, F20), or when a function gave back another result. When it
+ * passes, SEEN holds what was given at the calls, which in those three fields is what the adapter
+ * was given. The adapter is alertView; the controls below put others through it, which must fail.
  */
 function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: Case, metrics: GivenMetrics, adapter: typeof alertView = alertView): void {
   const terms = levels.terms[statusPlace];
