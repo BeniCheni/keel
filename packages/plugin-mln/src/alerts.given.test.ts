@@ -1458,7 +1458,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     for (const [what, read] of loose) expect(read, what).toThrow(`${what} is not frozen`);
     // The same through `viewed` (#97, F21): a provisional evaluation given with no path, in a list
     // that is not frozen, and a path added to the list once alertView has returned. Read then, the
-    // evaluation would count as provisional on a listed schedule, which it was not when given.
+    // evaluation would pass as a listed state; as given, provisional with no path, it is in none.
     const late: string[] = [];
     const lateCase: Case = { ...evaluation, given: Object.freeze({ ...evaluated, unverified: late }) };
     const adding: typeof alertView = (terms, closes, asOf, givenCalendar) => {
