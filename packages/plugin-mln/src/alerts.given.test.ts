@@ -48,25 +48,46 @@ const GIVEN = vi.hoisted(() => {
     return { callLevel: "value" in call.level ? call.level.value : null, barrierLevel: "value" in barrier.level ? barrier.level.value : null, barrierStatus: barrier.level.status };
   };
   const none: Passed = { callLevel: null, barrierLevel: null, barrierStatus: null };
-  // The parts of a given result that were not frozen as a function handed it over (#100 F3).
-  // What a tally reads is read once the adapter has returned, and a part that is frozen by then
-  // can have been changed first. So each function goes through the result it gives, every part
-  // of it, and keeps the ones that are not frozen; a part found frozen through is not gone
-  // through again, since it can no longer change.
-  const loose = new WeakSet<object>();
+  // The parts of a given result that could still read otherwise later, as a function handed the
+  // result over (#100 F3, F8, F9). What a tally reads is read once the adapter has returned, and
+  // a part that is frozen by then can have been changed first. So each function goes through
+  // the result it gives, every part of it, and keeps each part that is not frozen and plain,
+  // with what was found:
+  // - it is not frozen;
+  // - it is not an ordinary object or list, so a field or a place it does not have of its own
+  //   can be read from a prototype made for it, which can change;
+  // - it has a field that is not held as a value: a getter can answer otherwise each time.
+  // Every own field is gone through, whether or not it is listed when the part is enumerated.
+  // A part kept in a view stays kept for that view (#100 F9): one part can be in both results,
+  // loose in the first and frozen by the second. A later view that hands it over frozen and
+  // plain takes it back. A part found frozen and plain through is not gone through again,
+  // since it can no longer change.
+  const loose = new WeakMap<object, [view: number, found: string]>();
   const whole = new WeakSet<object>();
+  let view = 0;
   const handed = (part: unknown): boolean => {
     if (typeof part !== "object" || part === null || whole.has(part)) return true;
-    let through = Object.isFrozen(part);
-    if (through) loose.delete(part);
-    else loose.add(part);
-    for (const inner of Object.values(part)) if (!handed(inner)) through = false;
+    const fields = Reflect.ownKeys(part).map((name) => Object.getOwnPropertyDescriptor(part, name) as PropertyDescriptor);
+    const found = !Object.isFrozen(part)
+      ? "was not frozen when it was given"
+      : Object.getPrototypeOf(part) !== (Array.isArray(part) ? Array.prototype : Object.prototype)
+        ? "was not an ordinary object or list when it was given"
+        : fields.some((field) => !("value" in field))
+          ? "had a field that is not held as a value when it was given"
+          : null;
+    if (found !== null) loose.set(part, [view, found]);
+    else if (loose.get(part)?.[0] !== view) loose.delete(part);
+    let through = !loose.has(part);
+    for (const field of fields) if ("value" in field && !handed(field.value)) through = false;
     if (through) whole.add(part);
     return through;
   };
   return {
     passed,
-    loose,
+    /** What was found on a part as it was handed over, when it was kept. */
+    found: (part: unknown): string | undefined => (typeof part === "object" && part !== null ? loose.get(part)?.[1] : undefined),
+    /** A view begins: what the views before it kept no longer holds for a part this one hands over frozen and plain. */
+    begin: (): void => void (view += 1),
     handed,
     evaluation: null as unknown,
     metrics: null as unknown,
@@ -630,12 +651,14 @@ function placed(list: ReadonlyMap<unknown, number>, value: unknown, what: string
 
 /**
  * Stops the test when a given part could have changed since it was given: it is read after the
- * call. It must be frozen now, and must have been as the function handed it over (#100 F3): a
- * part given loose can be changed and frozen before it is read here.
+ * call. It must be frozen now, and must have been frozen and plain as the function handed it
+ * over (#100 F3, F8, F9): a part given loose can be changed and frozen before it is read here,
+ * and one that is frozen but not plain can read otherwise without being changed.
  */
 function fixed(part: unknown, what: string): void {
   if (!Object.isFrozen(part)) throw new Error(`${what} is not frozen`);
-  if (GIVEN.loose.has(part as object)) throw new Error(`${what} was not frozen when it was given`);
+  const found = GIVEN.found(part);
+  if (found !== undefined) throw new Error(`${what} ${found}`);
 }
 
 /** The place in WORSTS, which has none first, of a worst a result holds. */
@@ -672,9 +695,10 @@ function see(passed: Passed, asOf: string, evaluation: EngineResult, metrics: Me
     if (state?.schedule !== evaluation.schedule || state.provisional !== evaluation.provisional || evaluation.unverified.length > 0 !== evaluation.provisional) throw new Error("alertView was given an evaluation in a state that is not a listed one");
     // Its paths are the ones listed for the state, path by path, as the metrics' are below (#100
     // F2, F5): a list of the right length can hold an empty place, or a path the metrics list too.
+    // Each place is the list's own (#100 F8): an empty one reads what a prototype has there.
     const stated: readonly string[] = state.unverified;
     if (evaluation.unverified.length !== stated.length) throw new Error("alertView was given an evaluation's list of unverified paths that is not a listed one");
-    for (let path = 0; path < stated.length; path += 1) if (evaluation.unverified[path] !== stated[path]) throw new Error("alertView was given an evaluation's list of unverified paths that is not a listed one");
+    for (let path = 0; path < stated.length; path += 1) if (!Object.hasOwn(evaluation.unverified, path) || evaluation.unverified[path] !== stated[path]) throw new Error("alertView was given an evaluation's list of unverified paths that is not a listed one");
     fixed(evaluation.rows, "a given list of rows");
     SEEN.rows = evaluation.rows;
   } else {
@@ -690,7 +714,7 @@ function see(passed: Passed, asOf: string, evaluation: EngineResult, metrics: Me
     const paths = metrics.unverified.length;
     const listed = UNVERIFIED[paths];
     if (listed === undefined) throw new Error("alertView was given a list of unverified paths that is not a listed one");
-    for (let path = 0; path < paths; path += 1) if (metrics.unverified[path] !== listed[path]) throw new Error("alertView was given a list of unverified paths that is not a listed one");
+    for (let path = 0; path < paths; path += 1) if (!Object.hasOwn(metrics.unverified, path) || metrics.unverified[path] !== listed[path]) throw new Error("alertView was given a list of unverified paths that is not a listed one");
     SEEN.worst = measuredWorst(metrics.worst);
     SEEN.date = metrics.date === asOf ? 0 : metrics.date === DAYS[SEEN.day]?.[1] ? 1 : placed(NOT_LISTED, metrics.date, "a date of the metrics");
     SEEN.paths = paths;
@@ -847,6 +871,7 @@ function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: C
   const metricsCalls = GIVEN.noteMetrics.calls;
   GIVEN.evaluation = evaluation.given;
   GIVEN.metrics = measured;
+  GIVEN.begin();
   // What the terms hold as the adapter is given them. Two calls that agree with each other can
   // both have been passed something else, changed before them and put back after (#97, F20).
   const entered = GIVEN.passed(terms);
@@ -1594,6 +1619,9 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     const passed = GIVEN.passed(first.terms[1]);
     const given = measured.given[0] as Metrics;
     const evaluated = evaluation.given as Extract<EngineResult, { kind: "evaluated" }>;
+    // A list with no place of its own, on a prototype that holds these paths in its places (#100 F8). It is a list, it is frozen, and it reads as the listed one.
+    const inherited = (...paths: string[]): string[] => Object.freeze(Object.setPrototypeOf(new Array<string>(paths.length), Object.freeze(Object.assign(Object.create(Array.prototype) as object, { ...paths })))) as string[];
+    expect([[...inherited("call.level", "barrier.level")], Array.isArray(inherited("dates.maturity")), Object.isFrozen(inherited("dates.maturity")), Object.keys(inherited("dates.maturity"))]).toEqual([["call.level", "barrier.level"], true, true, []]);
     const notListed: Array<[what: string, read: (value: unknown) => void, values: unknown[]]> = [
       ["a call level", (callLevel) => see({ ...passed, callLevel }, day[0], evaluated, given), [8999, 10003, "9000", null, undefined]],
       ["a barrier level", (barrierLevel) => see({ ...passed, barrierLevel }, day[0], evaluated, given), [5999, 7001, "6000", null, undefined]],
@@ -1620,6 +1648,9 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       // path after another. The last list is given on an estimated schedule.
       ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), [Array<string>(1), [""], ["barrier.level"], ["dates.maturity", "dates.maturity"], ["barrier.level", "dates.maturity"]]],
       ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...givenEvaluated("live", [], null, 2), unverified }) as EngineResult, given), [["barrier.level"]]],
+      // The listed paths in places that are not the list's own (#100 F8), for the evaluation and for the metrics.
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), [inherited("dates.maturity")]],
+      ["a list of unverified paths", (unverified) => see(passed, day[0], evaluated, frozen({ ...given, unverified }) as MetricsResult), [inherited("call.level", "barrier.level")]],
       ["a kind of metrics", (kind) => see(passed, day[0], evaluated, frozen({ ...given, kind }) as MetricsResult), ["unsupported", null, undefined]],
       ["a date of the metrics", (date) => see(passed, day[0], evaluated, frozen({ ...given, date }) as MetricsResult), ["2028-01-12", null, undefined]],
       ["a list of unverified paths", (unverified) => see(passed, day[0], evaluated, frozen({ ...given, unverified }) as MetricsResult), [["barrier.level", "call.level"], ["call.level"], ["", "", "", ""]]],
@@ -1648,7 +1679,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         stopped += 1;
       }
     }
-    expect(stopped).toBe(85 + 7 + 6);
+    expect(stopped).toBe(85 + 7 + 6 + 2);
     // Such a row passes the comparison, since the view has what was given; reading the rows stops.
     for (const [field, what, values] of ofRow.slice(0, 3)) {
       const rows = [{ ...row, [field]: values[0] } as RowSpec];
@@ -1719,6 +1750,86 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       expect([Object.isFrozen(part), JSON.stringify(part) === before], what).toEqual([true, false]);
     }
     expect(latelyChanged).toBe(9);
+    // And plain as it was given (#100 F8, F9). A part can be frozen as the adapter returns, or
+    // all along, and still read otherwise than it did for the view: through a prototype made for
+    // it, through a getter, under a field that is not listed when the result is enumerated, or
+    // because the first function handed it over loose and it was frozen by the second. Each
+    // part below is given through `viewed` in such a result. The view is the one written, and
+    // what the part reads afterwards is a listed value. So only what the function saw as it
+    // handed the part over can stop the reading, on the check that names what it saw.
+    const NOT_FROZEN = "was not frozen when it was given";
+    const NOT_ORDINARY = "was not an ordinary object or list when it was given";
+    const NOT_HELD = "had a field that is not held as a value when it was given";
+    const taking =
+      (after: () => void): typeof alertView =>
+      (terms, closes, asOf, givenCalendar) => {
+        const view = alertView(terms, closes, asOf, givenCalendar);
+        after();
+        return view;
+      };
+    const withEvaluation = (result: object): Case => ({ ...evaluation, given: result as EngineResult });
+    const withMetrics = (result: object): GivenMetrics => ({ ...measured, given: [result as MetricsResult] });
+    // A path in no place of the list's own: the evaluation's one path is read from a prototype.
+    const inheritedPaths = inherited("dates.maturity");
+    // A worst whose ratio is its prototype's, which is changed once the view is taken.
+    const holder = { ratio: "3/5" };
+    const inheritedWorst = Object.freeze(Object.create(holder, { ticker: { value: "CHRL", enumerable: true } })) as Metrics["worst"];
+    // The evaluation's list of paths under a field that is not enumerated: empty as it is given, and given its path and frozen once the view is taken.
+    const hiddenPaths: string[] = [];
+    // One worst in a row and in the metrics, loose as evaluateNote hands the row over, then changed to the metrics' worst and frozen before noteMetrics hands the metrics over.
+    const shared = { ...secondRow.worst } as { ticker: string; ratio: string };
+    const sharedEvaluation = Object.freeze({ ...evaluated, rows: Object.freeze([firstRow, Object.freeze({ ...secondRow, worst: shared })]) as Row[] });
+    const sharedMetrics = Object.freeze({ ...given, worst: shared });
+    // A worst whose ratio is a getter, which answers 3/5 until the view is taken and 19/20 after.
+    let taken = false;
+    const answering = Object.freeze({
+      ticker: "CHRL",
+      get ratio() {
+        return taken ? "19/20" : "3/5";
+      },
+    });
+    const plain: Array<[name: string, what: string, found: string, evaluation: Case, metrics: GivenMetrics, adapter: typeof alertView, reads: () => unknown, read: unknown]> = [
+      ["a path read from a prototype", "a given evaluation's list of unverified paths", NOT_ORDINARY, withEvaluation(Object.freeze({ ...evaluated, unverified: inheritedPaths })), measured, alertView, () => [Object.isFrozen(inheritedPaths), Object.hasOwn(inheritedPaths, 0), inheritedPaths[0]], [true, false, "dates.maturity"]],
+      ["a worst's ratio read from a prototype", "a given worst", NOT_ORDINARY, evaluation, withMetrics(Object.freeze({ ...given, worst: inheritedWorst })), taking(() => (holder.ratio = "19/20")), () => [Object.isFrozen(inheritedWorst), Object.hasOwn(inheritedWorst, "ratio"), inheritedWorst.ratio], [true, false, "19/20"]],
+      [
+        "a list of paths under a field that is not enumerated",
+        "a given evaluation's list of unverified paths",
+        NOT_FROZEN,
+        withEvaluation(Object.freeze(Object.defineProperty({ ...evaluated }, "unverified", { value: hiddenPaths, enumerable: false }))),
+        measured,
+        taking(() => void [hiddenPaths.push("dates.maturity"), Object.freeze(hiddenPaths)]),
+        () => [Object.isFrozen(hiddenPaths), hiddenPaths],
+        [true, ["dates.maturity"]],
+      ],
+      [
+        "a worst in a row and in the metrics, changed between the two calls",
+        "a given worst",
+        NOT_FROZEN,
+        withEvaluation(sharedEvaluation),
+        withMetrics(sharedMetrics),
+        calling((terms, closes, asOf, givenCalendar) => {
+          evaluateNote(terms, givenCalendar, closes, asOf);
+          Object.freeze(Object.assign(shared, given.worst));
+          noteMetrics(terms, closes, asOf);
+        }),
+        () => [Object.isFrozen(shared), shared, secondRow.worst, given.worst],
+        [true, { ticker: "CHRL", ratio: "3/5" }, { ticker: "BRVO", ratio: "9499/10000" }, { ticker: "CHRL", ratio: "3/5" }],
+      ],
+      ["a worst's ratio behind a getter", "a given worst", NOT_HELD, evaluation, withMetrics(Object.freeze({ ...given, worst: answering })), taking(() => (taken = true)), () => [Object.isFrozen(answering), answering.ratio], [true, "19/20"]],
+    ];
+    let plainStopped = 0;
+    for (const [name, what, found, evaluationCase, metricsCase, adapter, reads, read] of plain) {
+      expect(() => viewed(first, 1, day[0], evaluationCase, metricsCase, adapter), name).toThrow(new RegExp(`^${what} ${found}$`));
+      expect(reads(), name).toEqual(read);
+      plainStopped += 1;
+    }
+    expect(plainStopped).toBe(5);
+    // A part is kept for the view it was loose in, and not for good. The shared worst is frozen
+    // now: handed over again in a view of its own, with the view written for what it holds, it
+    // passes and its row is read.
+    const [oneRow, otherRow] = CONTROL_ROWS as [RowSpec, RowSpec];
+    viewed(first, 1, day[0], { ...withEvaluation(sharedEvaluation), view: viewEvaluated("live", viewRows([oneRow, { ...otherRow, worst: { ticker: "CHRL", ratio: "3/5" } }]), CONTROL_NEXT) }, withMetrics(sharedMetrics));
+    expect([SEEN.worst, [...rowFields(rowCode(SEEN.rows[1] as Row), new Int32Array(7))][3]]).toEqual([1 + 2 * 10 + 1, 1 + 2 * 10 + 1]);
     // And after all of them alertView still passes.
     viewed(first, 1, day[0], evaluation, measured);
   });
