@@ -1309,6 +1309,36 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     expect([mislabelled.callLevel, mislabelled.barrierLevel, BARRIER_STATUSES[1], GIVEN.passed(mislabelled.terms[1])]).toEqual([9000, 6000, "document", { callLevel: 10000, barrierLevel: 7000, barrierStatus: "estimate" }]);
     viewed(mislabelled, 1, day[0], evaluation, measured);
     expect(SEEN).toMatchObject({ day: 0, call: 2, barrier: 1, barrierStatus: 4 });
+    // That case keeps the other pair's two places, since its metrics are measured and the view
+    // of them holds the barrier: a tally counting by a place asked for read the same there
+    // (#100 F1). With no metrics the view holds no barrier, so every value asked for can be the
+    // first pair's: its levels, its place among the ten and its barrier's place, with the same
+    // terms of 10000 and 7000 at an estimate. The tallies still read those terms.
+    expect([first.place, first.barrierPlace, GIVEN.passed(elsewhere.terms[4])]).toEqual([0, 0, { callLevel: 10000, barrierLevel: 7000, barrierStatus: "estimate" }]);
+    viewed({ ...first, terms: elsewhere.terms.slice(3) }, 1, day[0], evaluation, none);
+    expect(SEEN).toMatchObject({ day: 0, call: 2, barrier: 1, barrierStatus: 4 });
+    // And so for every value asked for against every terms handed over: each of the sixty terms
+    // under each of the ten pairs of levels and each of the six statuses asked for, with no
+    // metrics, and with the measured metrics wherever the barrier asked for is the terms' own.
+    // Each time the tallies hold the levels and the status that the terms have, whichever call
+    // level, barrier level, status, place or barrier's place `viewed` was asked for.
+    let relabelled = 0;
+    for (const asked of LEVELS) {
+      for (const askedStatus of BARRIER_STATUSES.keys()) {
+        for (const held of LEVELS) {
+          for (const terms of held.terms) {
+            const labelled: Levels = { ...asked, terms: BARRIER_STATUSES.map(() => terms) };
+            const { callLevel, barrierLevel, barrierStatus } = GIVEN.passed(terms);
+            for (const metrics of asked.barrierPlace === held.barrierPlace ? [none, measured] : [none]) {
+              viewed(labelled, askedStatus, day[0], evaluation, metrics);
+              expect([SEEN.day, CALL_LEVELS[SEEN.call], BARRIERS[SEEN.barrier]?.[0], BARRIER_STATUSES[SEEN.barrierStatus]]).toEqual([0, callLevel, barrierLevel, barrierStatus]);
+              relabelled += 1;
+            }
+          }
+        }
+      }
+    }
+    expect(relabelled).toBe(3_600 + 1_800);
     const asAsked = { day: 0, call: 0, barrier: 0, barrierStatus: 2 };
     viewed(first, 2, day[0], evaluation, measured, asGiven);
     expect(SEEN).toMatchObject(asAsked);
