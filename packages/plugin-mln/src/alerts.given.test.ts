@@ -29,12 +29,19 @@ interface Passed {
   barrierStatus: unknown;
 }
 
-// The results the two functions give, and the call each one last had with what it gave back. The
-// terms are not frozen, so each call also copies the fields of them that a tally reads (PR #93,
-// round 3, F16): what is counted is what was passed, whatever the terms hold after the call.
-// `viewed` copies the same fields once more as it hands the terms to the adapter, and holds each
-// call to that copy (#97, F20): in these three fields, what was passed is what the adapter was
-// given. No other field of the terms is compared.
+// The results the two functions give, and the call each one last had with what it gave back.
+//
+// The terms, the closes and the calendar that the crosses hand to the adapter are frozen through
+// (#100 F4): a change to any part of one throws, so an adapter cannot give a call any of them
+// changed and put it back afterwards. With each call held to the very terms, closes and calendar
+// the adapter got, what a function was passed is what the adapter was given, in every field the
+// engine can read.
+//
+// Each call also copies the fields of the terms that a tally reads (PR #93, round 3, F16), so
+// what is counted is what was passed, and `viewed` copies the same fields once more as it hands
+// the terms over and holds each call to that copy (#97, F20). On frozen terms the copies cannot
+// differ. The controls show those checks on terms of their own that are not frozen; there the
+// three copied fields are compared, and no other field of the terms.
 const GIVEN = vi.hoisted(() => {
   const passed = (terms: unknown): Passed => {
     const { call, barrier } = terms as Terms;
@@ -83,7 +90,8 @@ vi.mock("./engine.ts", () => ({
   },
 }));
 
-const cal = calendar();
+// Frozen through, like the terms and the closes below (#100 F4).
+const cal = frozen(calendar());
 const GOLDEN = "g04-final-above-call";
 
 // ---------------------------------------------------------------------------------------------
@@ -230,18 +238,24 @@ interface Levels {
   terms: Terms[];
 }
 
-/** Each call level with each barrier level: ten pairs, each with its six terms. */
-const LEVELS: Levels[] = CALL_LEVELS.flatMap((callLevel, callPlace) =>
-  BARRIERS.map(([barrierLevel, barrier], barrierPlace) => ({
-    callLevel,
-    barrierLevel,
-    barrier,
-    barrierPlace,
-    place: callPlace * BARRIERS.length + barrierPlace,
-    terms: BARRIER_STATUSES.map((status) => termsWith(callLevel, barrierLevel, status)),
-  })),
+/**
+ * Each call level with each barrier level: ten pairs, each with its six terms. The list is frozen
+ * through, every part of every terms included, and so are the closes (#100 F4): what the crosses
+ * hand to alertView cannot be changed, for a call or for good.
+ */
+const LEVELS: Levels[] = frozen(
+  CALL_LEVELS.flatMap((callLevel, callPlace) =>
+    BARRIERS.map(([barrierLevel, barrier], barrierPlace) => ({
+      callLevel,
+      barrierLevel,
+      barrier,
+      barrierPlace,
+      place: callPlace * BARRIERS.length + barrierPlace,
+      terms: BARRIER_STATUSES.map((status) => termsWith(callLevel, barrierLevel, status)),
+    })),
+  ),
 );
-const CLOSES: Close[] = readGolden(GOLDEN).input.closes;
+const CLOSES: Close[] = frozen(readGolden(GOLDEN).input.closes);
 
 // ---------------------------------------------------------------------------------------------
 // What the engine is made to give, and the view written for it
@@ -253,6 +267,11 @@ function frozen<T>(value: T): T {
     Object.freeze(value);
   }
   return value;
+}
+
+/** Whether a value is frozen through: itself and every part of it. */
+function through(value: unknown): boolean {
+  return typeof value !== "object" || value === null || (Object.isFrozen(value) && Object.values(value).every(through));
 }
 
 // The reasons of results that are not evaluated or not measured, as the engine's types have them.
@@ -816,7 +835,8 @@ const ENTERED = ["evaluateNote passed the levels and status the adapter was give
  * terms held another call level, barrier level or status of the barrier level at a call than when
  * the adapter was given them (#97, F20), or when a function gave back another result. When it
  * passes, SEEN holds what was given at the calls, which in those three fields is what the adapter
- * was given. The adapter is alertView; the controls below put others through it, which must fail.
+ * was given. The adapter is alertView. The controls below put others through it: the negative
+ * controls must fail, and an adapter that calls the two functions as alertView does must pass.
  */
 function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: Case, metrics: GivenMetrics, adapter: typeof alertView = alertView): void {
   const terms = levels.terms[statusPlace];
@@ -1191,6 +1211,15 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     expect(LEVELS.flatMap(({ terms }) => terms)).toHaveLength(60);
     expect(BARRIER_STATUSES.map((status) => BARRIER_TERM[status].loaded.status)).toEqual(["primary", "document", "advisor", "user", "estimate", "assumed"]);
     for (const { terms } of LEVELS) for (const loaded of terms) expect(loaded.underlyings.members.map((member) => member.ticker)).toEqual(TICKERS);
+    // What the crosses hand to alertView is frozen through (#100 F4): the ten pairs with all
+    // sixty terms, the closes and the calendar. A copy is not, nor is one frozen only on top or
+    // with one inner part left loose, so the check can fail.
+    expect([through(LEVELS), through(CLOSES), through(cal), CLOSES.length, cal.closures.length > 0]).toEqual([true, true, true, 232, true]);
+    const [someTerms] = LEVELS[0]?.terms ?? [];
+    if (someTerms === undefined) throw new Error("the lists are empty");
+    const onTop = Object.freeze(structuredClone(someTerms));
+    const butOne = Object.freeze({ ...someTerms, barrier: Object.freeze({ ...someTerms.barrier, level: { ...someTerms.barrier.level } }) });
+    expect([through(someTerms), through(structuredClone(someTerms)), [Object.isFrozen(onTop), through(onTop)], [Object.isFrozen(butOne), Object.isFrozen(butOne.barrier), through(butOne)], through(Object.freeze([...CLOSES, {}]))]).toEqual([true, false, [true, false], [true, true, false], false]);
     // No value the engine's results hold outside the copied fields is a listed one.
     expect(DAYS.flat()).not.toContain("2001-01-02");
     expect(DAYS.flat()).not.toContain("2001-01-03");
@@ -1320,6 +1349,14 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     // calls agreeing with each other, fails on both checks; and a change made once both calls
     // are done passes, with the tallies reading what was passed at the calls and not what the
     // terms hold once the adapter has returned.
+    //
+    // The crosses' terms are frozen through and cannot be changed at all (#100 F4). So the
+    // controls that change terms run on terms of their own, loaded again for the same levels and
+    // statuses and left as the loader gives them: each still fails on the check it names.
+    const unfrozen = (levels: Levels): Levels => ({ ...levels, terms: BARRIER_STATUSES.map((status) => termsWith(levels.callLevel, levels.barrierLevel, status)) });
+    const own = unfrozen(first);
+    expect([own.terms, own.terms.map((terms) => [Object.isFrozen(terms), Object.isFrozen(terms.barrier.level), Object.isFrozen(terms.call.level)].includes(true)), first.terms.every(through)]).toEqual([first.terms, [false, false, false, false, false, false], true]);
+    const shifted: Array<[name: string, check: string, adapter: typeof alertView]> = [];
     const shifting = (terms: Terms): Array<[name: string, part: Part, field: string, value: unknown]> => [
       ["the status of the barrier level", terms.barrier.level as unknown as Part, "status", "document"],
       ["the barrier level", terms.barrier.level as unknown as Part, "value", 7000],
@@ -1379,11 +1416,11 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     const asAsked = { day: 0, call: 0, barrier: 0, barrierStatus: 2 };
     viewed(first, 2, day[0], evaluation, measured, asGiven);
     expect(SEEN).toMatchObject(asAsked);
-    for (const [name, part, field, value] of shifting(first.terms[2] as Terms)) {
+    for (const [name, part, field, value] of shifting(own.terms[2] as Terms)) {
       // After both calls, and still so when `viewed` reads what was given: it passes, as asked.
       const kept = part[field];
       try {
-        viewed(first, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
+        viewed(own, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
           const view = asGiven(terms, closes, asOf, givenCalendar);
           part[field] = value;
           return view;
@@ -1397,7 +1434,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         const [, shifted] = shifting(terms).find(([other]) => other === name) ?? [];
         changedFor(shifted as Part, field, value === "document" ? "advisor" : value, run);
       };
-      calls.push([
+      shifted.push([
         `${name} changed for the first call`,
         ENTERED[0],
         calling((terms, closes, asOf, givenCalendar) => {
@@ -1405,7 +1442,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
           noteMetrics(terms, closes, asOf);
         }),
       ]);
-      calls.push([
+      shifted.push([
         `${name} changed for the second call`,
         ENTERED[1],
         calling((terms, closes, asOf, givenCalendar) => {
@@ -1413,7 +1450,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
           during(terms, () => void noteMetrics(terms, closes, asOf));
         }),
       ]);
-      calls.push([`${name} changed for both calls`, ENTERED.join("; "), calling((terms, closes, asOf, givenCalendar) => during(terms, () => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)]))]);
+      shifted.push([`${name} changed for both calls`, ENTERED.join("; "), calling((terms, closes, asOf, givenCalendar) => during(terms, () => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)]))]);
     }
     // alertView itself, with the barrier level's status another while it runs and put back before
     // it returns (#97, F20): an advisor's as a document's; and under barrier level 7000 on
@@ -1423,7 +1460,8 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     const [, sevenThousand] = LEVELS;
     if (sevenThousand === undefined) throw new Error("the lists are empty");
     expect([sevenThousand.barrierLevel, day[0]]).toEqual([7000, "2028-01-14"]);
-    const swaps: Array<[levels: Levels, statusPlace: number, status: BarrierStatus]> = [[first, 2, "document"], [sevenThousand, 0, "user"], [sevenThousand, 3, "primary"]];
+    const ownSevenThousand = unfrozen(sevenThousand);
+    const swaps: Array<[levels: Levels, statusPlace: number, status: BarrierStatus]> = [[own, 2, "document"], [ownSevenThousand, 0, "user"], [ownSevenThousand, 3, "primary"]];
     for (const [levels, statusPlace, status] of swaps) {
       const swapping: typeof alertView = (terms, closes, asOf, givenCalendar) => {
         let view: ReturnType<typeof alertView> | undefined;
@@ -1433,16 +1471,82 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       expect(() => viewed(levels, statusPlace, day[0], evaluation, measured, swapping), status).toThrow(new RegExp(`: not so: ${ENTERED.join("; ")}$`));
       expect([GIVEN.evaluateNote.passed.barrierStatus, GIVEN.noteMetrics.passed.barrierStatus, levels.terms[statusPlace]?.barrier.level.status], status).toEqual([status, status, BARRIER_STATUSES[statusPlace]]);
     }
-    viewed(first, 1, day[0], evaluation, measured, asGiven);
+    // The thirteen calls made another way run on the crosses' frozen terms, as before; the nine
+    // changes of the terms around the calls run on the terms that are not frozen.
+    expect([calls.length, shifted.length]).toEqual([13, 3 + 6]);
     let failed = 0;
-    for (const [name, check, adapter] of calls) {
-      // It fails on the one check named, or on the two when the change is for both calls, and on no other.
-      expect(() => viewed(first, 1, day[0], evaluation, measured, adapter), name).toThrow(new RegExp(`: not so: ${check}$`));
-      failed += 1;
-      // And between them the adapter that calls as alertView does still passes.
-      viewed(first, 1, day[0], evaluation, measured, asGiven);
+    for (const [levels, adapters] of [[first, calls], [own, shifted]] as const) {
+      viewed(levels, 1, day[0], evaluation, measured, asGiven);
+      for (const [name, check, adapter] of adapters) {
+        // It fails on the one check named, or on the two when the change is for both calls, and on no other.
+        expect(() => viewed(levels, 1, day[0], evaluation, measured, adapter), name).toThrow(new RegExp(`: not so: ${check}$`));
+        failed += 1;
+        // And between them the adapter that calls as alertView does still passes.
+        viewed(levels, 1, day[0], evaluation, measured, asGiven);
+      }
     }
     expect(failed).toBe(13 + 3 + 6);
+    // What the crosses hand over cannot be changed for a call and put back (#100 F4). On the
+    // frozen terms, closes and calendar, an adapter that tries one of these changes does not get
+    // past it: the change throws, before both calls, which would be for both or for the first,
+    // and between them, which would be for the second. Each is a change, as it shows on copies
+    // that are not frozen. So both functions were passed what the adapter was given in every
+    // field, and not only in the three that are copied.
+    const at = (whole: unknown, ...names: PropertyKey[]): Part => names.reduce<unknown>((part, name) => (part as Part)[name], whole) as Part;
+    const listAt = (whole: unknown, ...names: PropertyKey[]): unknown[] => at(whole, ...names) as unknown as unknown[];
+    const tries: Array<[name: string, change: (terms: unknown, closes: unknown, givenCalendar: unknown) => unknown]> = [
+      ["the status of the call level", (terms) => (at(terms, "call", "level").status = "user")],
+      ["the call level", (terms) => (at(terms, "call", "level").value = 10002)],
+      ["the months before the first call", (terms) => (at(terms, "call", "non_call_months").value = 3)],
+      ["the status of the barrier level", (terms) => (at(terms, "barrier", "level").status = "user")],
+      ["the barrier level", (terms) => (at(terms, "barrier", "level").value = 7000)],
+      ["how the barrier is observed", (terms) => (at(terms, "barrier", "observation").value = "continuous")],
+      ["a member's initial level", (terms) => (at(terms, "underlyings", "members", 1, "initial").value = "80.51")],
+      ["the status of a member's initial level", (terms) => (at(terms, "underlyings", "members", 1, "initial").status = "user")],
+      ["a member's ticker", (terms) => (at(terms, "underlyings", "members", 0).ticker = "ZULU")],
+      ["a member left out", (terms) => listAt(terms, "underlyings", "members").pop()],
+      ["the premium's rate", (terms) => (at(terms, "premium", "rate_per_year").value = 851)],
+      ["the maturity date", (terms) => (at(terms, "dates", "maturity").value = "2031-03-04")],
+      ["the final valuation date", (terms) => (at(terms, "dates", "final_valuation").value = "2031-02-25")],
+      ["an observation date", (terms) => (at(terms, "dates", "observation_schedule", 5).value = "2027-12-02")],
+      ["the status of an observation date", (terms) => (at(terms, "dates", "observation_schedule", 5).status = "user")],
+      ["an observation left out", (terms) => listAt(terms, "dates", "observation_schedule").pop()],
+      ["an observation added", (terms) => listAt(terms, "dates", "observation_schedule").push({ value: "2031-02-27", status: "user" })],
+      ["a field added to the terms", (terms) => (at(terms).extra = null)],
+      ["a part taken from the terms", (terms) => delete at(terms).premium],
+      ["the first close replaced by the second", (_terms, closes) => (listAt(closes)[0] = listAt(closes)[1])],
+      ["a close's value", (_terms, closes) => (at(closes, 0).value = "0.01")],
+      ["a close's date", (_terms, closes) => (at(closes, 0).date = "2026-08-28")],
+      ["a close's ticker", (_terms, closes) => (at(closes, 0).ticker = "BRVO")],
+      ["a close left out", (_terms, closes) => listAt(closes).pop()],
+      ["a close added", (_terms, closes) => listAt(closes).push({ ...at(closes, 0), date: "2031-03-04" })],
+      ["the closes in another order", (_terms, closes) => listAt(closes).reverse()],
+      ["no closes", (_terms, closes) => (listAt(closes).length = 0)],
+      ["a closure of the calendar left out", (_terms, _closes, givenCalendar) => listAt(givenCalendar, "closures").pop()],
+      ["a closure's date", (_terms, _closes, givenCalendar) => (at(givenCalendar, "closures", 0).date = "2001-01-02")],
+      ["the calendar's last year", (_terms, _closes, givenCalendar) => (at(givenCalendar).toYear = 2027)],
+    ];
+    expect(new Set(tries.map(([name]) => name)).size).toBe(tries.length);
+    const handedOver = [first.terms[1], CLOSES, cal];
+    const asHandedOver = JSON.stringify(handedOver);
+    let tried = 0;
+    for (const [name, change] of tries) {
+      const copies = structuredClone(handedOver);
+      change(copies[0], copies[1], copies[2]);
+      expect(JSON.stringify(copies) === asHandedOver, name).toBe(false);
+      for (const between of [false, true]) {
+        const trying = calling((terms, closes, asOf, givenCalendar) => {
+          if (between) evaluateNote(terms, givenCalendar, closes, asOf);
+          change(terms, closes, givenCalendar);
+          if (!between) evaluateNote(terms, givenCalendar, closes, asOf);
+          noteMetrics(terms, closes, asOf);
+        });
+        expect(() => viewed(first, 1, day[0], evaluation, measured, trying), name).toThrow(TypeError);
+        tried += 1;
+      }
+      viewed(first, 1, day[0], evaluation, measured, asGiven);
+    }
+    expect([tries.length, tried, JSON.stringify(handedOver) === asHandedOver]).toEqual([30, 60, true]);
     // alertView itself, called on a copy of the terms, on another day, or twice.
     expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => alertView({ ...terms }, closes, asOf, givenCalendar))).toThrow(": not so: evaluateNote given the terms; noteMetrics given the terms");
     expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => ({ ...alertView(terms, closes, otherDay[0], givenCalendar), asOf }))).toThrow(": not so: evaluateNote given the day; noteMetrics given the day");
