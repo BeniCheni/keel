@@ -32,6 +32,8 @@ interface Passed {
 // The results the two functions give, and the call each one last had with what it gave back. The
 // terms are not frozen, so each call also copies the fields of them that a tally reads (PR #93,
 // round 3, F16): what is counted is what was passed, whatever the terms hold after the call.
+// `viewed` copies the same fields once more as it hands the terms to the adapter, and holds each
+// call to that copy (#97, F20): what was passed is what the adapter was given.
 const GIVEN = vi.hoisted(() => {
   const passed = (terms: unknown): Passed => {
     const { call, barrier } = terms as Terms;
@@ -767,17 +769,21 @@ function readRows(rows: readonly Row[]): RowsRead {
   return read;
 }
 
-/** Whether two calls were passed the same call level, barrier level and status of the barrier level. */
+/** Whether two copies of the terms' fields hold the same call level, barrier level and status of the barrier level. */
 const agree = (one: Passed, other: Passed): boolean => one.callLevel === other.callLevel && one.barrierLevel === other.barrierLevel && one.barrierStatus === other.barrierStatus;
+
+/** The two checks of the calls against what the adapter was given, by the names `viewed` gives them. */
+const ENTERED = ["evaluateNote passed the levels and status the adapter was given", "noteMetrics passed the levels and status the adapter was given"] as const;
 
 /**
  * One call of an adapter on given results: under these levels with the barrier level at the
  * status in this place, on this day, with this evaluation and these metrics. It fails when the
  * view is not the expected one, when either engine function was not called exactly once, when a
  * call did not get the terms, the calendar, the closes and the day that the adapter got, when the
- * terms held another level or status at one call than at the other, or when a function gave back
- * another result. When it passes, SEEN holds what was given at the calls. The adapter is
- * alertView; the controls below put others through it, which must fail.
+ * terms held another level or status at a call than when the adapter was given them (#97, F20),
+ * or when a function gave back another result. When it passes, SEEN holds what was given at the
+ * calls, which is what the adapter was given. The adapter is alertView; the controls below put
+ * others through it, which must fail.
  */
 function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: Case, metrics: GivenMetrics, adapter: typeof alertView = alertView): void {
   const terms = levels.terms[statusPlace];
@@ -788,6 +794,9 @@ function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: C
   const metricsCalls = GIVEN.noteMetrics.calls;
   GIVEN.evaluation = evaluation.given;
   GIVEN.metrics = measured;
+  // What the terms hold as the adapter is given them. Two calls that agree with each other can
+  // both have been passed something else, changed before them and put back after (#97, F20).
+  const entered = GIVEN.passed(terms);
   const view = adapter(terms, CLOSES, asOf, cal);
   const expected = { asOf, evaluation: evaluation.view, metrics: written };
   const one = GIVEN.evaluateNote;
@@ -805,7 +814,8 @@ function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: C
     other.closes === CLOSES &&
     other.asOf === asOf &&
     other.gave === measured &&
-    agree(one.passed, other.passed)
+    agree(one.passed, entered) &&
+    agree(other.passed, entered)
   ) {
     see(one.passed, one.asOf as string, one.gave as EngineResult, other.gave as MetricsResult);
     return;
@@ -824,7 +834,8 @@ function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: C
     ["noteMetrics given the closes", other.closes === CLOSES],
     ["noteMetrics given the day", other.asOf === asOf],
     ["noteMetrics gave the result set for it", other.gave === measured],
-    ["the two functions passed the same levels and status", agree(one.passed, other.passed)],
+    [ENTERED[0], agree(one.passed, entered)],
+    [ENTERED[1], agree(other.passed, entered)],
   ];
   const failing = calls.filter(([, holds]) => !holds).map(([name]) => name);
   if (failing.length > 0) throw new Error(`${label}: not so: ${failing.join("; ")}`);
@@ -1225,7 +1236,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     expect(changed).toBe(94 + 6 + 21);
     // Each call made another way. These adapters call the two functions themselves and give the
     // view written for the results, so only the checks on the calls can fail them: one check
-    // each, which `viewed` names.
+    // each, which `viewed` names, and two for a change of the terms that lasts for both calls.
     const written = { asOf: day[0], evaluation: evaluation.view, metrics: measured.views[0] as ViewMetrics };
     const other = { terms: { ...(first.terms[1] as Terms) }, closes: [...CLOSES], calendar: { ...cal }, asOf: otherDay[0] };
     const calling =
@@ -1265,12 +1276,16 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         }),
       ],
     ];
-    // The terms changed for the length of a call, or of both (PR #93, round 3, F16). The tallies
-    // read what was passed at the calls, not what the terms hold once the adapter has returned.
-    const shifting = (terms: Terms): Array<[name: string, part: Part, field: string, value: unknown, seen: Partial<typeof SEEN>]> => [
-      ["the status of the barrier level", terms.barrier.level as unknown as Part, "status", "document", { barrierStatus: 1 }],
-      ["the barrier level", terms.barrier.level as unknown as Part, "value", 7000, { barrier: 1 }],
-      ["the call level", terms.call.level as unknown as Part, "value", 10002, { call: 4 }],
+    // The terms changed around the calls (PR #93, round 3, F16; #97, F20). Each call is held to
+    // what the terms had when the adapter was given them. So a change for the length of one call
+    // fails on that call's check; the same change for the length of both, which leaves the two
+    // calls agreeing with each other, fails on both checks; and a change made once both calls
+    // are done passes, with the tallies reading what was passed at the calls and not what the
+    // terms hold once the adapter has returned.
+    const shifting = (terms: Terms): Array<[name: string, part: Part, field: string, value: unknown]> => [
+      ["the status of the barrier level", terms.barrier.level as unknown as Part, "status", "document"],
+      ["the barrier level", terms.barrier.level as unknown as Part, "value", 7000],
+      ["the call level", terms.call.level as unknown as Part, "value", 10002],
     ];
     const changedFor = (part: Part, field: string, value: unknown, run: () => void): void => {
       const kept = part[field];
@@ -1284,40 +1299,70 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     const asAsked = { day: 0, call: 0, barrier: 0, barrierStatus: 2 };
     viewed(first, 2, day[0], evaluation, measured, asGiven);
     expect(SEEN).toMatchObject(asAsked);
-    for (const [name, part, field, value, seen] of shifting(first.terms[2] as Terms)) {
-      viewed(first, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
-        let view: ReturnType<typeof alertView> | undefined;
-        changedFor(part, field, value, () => (view = asGiven(terms, closes, asOf, givenCalendar)));
-        return view as ReturnType<typeof alertView>;
-      });
-      expect(SEEN, name).toMatchObject({ ...asAsked, ...seen });
+    for (const [name, part, field, value] of shifting(first.terms[2] as Terms)) {
+      // After both calls, and still so when `viewed` reads what was given: it passes, as asked.
+      const kept = part[field];
+      try {
+        viewed(first, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
+          const view = asGiven(terms, closes, asOf, givenCalendar);
+          part[field] = value;
+          return view;
+        });
+        expect([part[field], { ...SEEN }], name).toMatchObject([value, asAsked]);
+      } finally {
+        part[field] = kept;
+      }
+      // For one call, or for both. The status is a document's on the terms these run on, so it is changed to an advisor's.
+      const during = (terms: Terms, run: () => void): void => {
+        const [, shifted] = shifting(terms).find(([other]) => other === name) ?? [];
+        changedFor(shifted as Part, field, value === "document" ? "advisor" : value, run);
+      };
       calls.push([
-        `${name} changed for the second call`,
-        "the two functions passed the same levels and status",
+        `${name} changed for the first call`,
+        ENTERED[0],
         calling((terms, closes, asOf, givenCalendar) => {
-          evaluateNote(terms, givenCalendar, closes, asOf);
-          const [, shifted] = shifting(terms).find(([other]) => other === name) ?? [];
-          changedFor(shifted as Part, field, value === "document" ? "advisor" : value, () => void noteMetrics(terms, closes, asOf));
+          during(terms, () => void evaluateNote(terms, givenCalendar, closes, asOf));
+          noteMetrics(terms, closes, asOf);
         }),
       ]);
+      calls.push([
+        `${name} changed for the second call`,
+        ENTERED[1],
+        calling((terms, closes, asOf, givenCalendar) => {
+          evaluateNote(terms, givenCalendar, closes, asOf);
+          during(terms, () => void noteMetrics(terms, closes, asOf));
+        }),
+      ]);
+      calls.push([`${name} changed for both calls`, ENTERED.join("; "), calling((terms, closes, asOf, givenCalendar) => during(terms, () => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)]))]);
     }
-    // alertView itself, with every advisor status a document's while it runs.
-    viewed(first, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
-      let view: ReturnType<typeof alertView> | undefined;
-      changedFor(terms.barrier.level as unknown as Part, "status", "document", () => (view = alertView(terms, closes, asOf, givenCalendar)));
-      return view as ReturnType<typeof alertView>;
-    });
-    expect([SEEN.barrierStatus, first.terms[2]?.barrier.level.status]).toEqual([1, "advisor"]);
+    // alertView itself, with the barrier level's status another while it runs and put back before
+    // it returns (#97, F20): an advisor's as a document's; and under barrier level 7000 on
+    // 2028-01-14 a primary one as a user's and a user's as a primary one, which the real engine
+    // answers differently. The view is the expected one and the two calls agree with each other,
+    // but neither was passed the status the adapter was given, and the terms end as they began.
+    const [, sevenThousand] = LEVELS;
+    if (sevenThousand === undefined) throw new Error("the lists are empty");
+    expect([sevenThousand.barrierLevel, day[0]]).toEqual([7000, "2028-01-14"]);
+    const swaps: Array<[levels: Levels, statusPlace: number, status: BarrierStatus]> = [[first, 2, "document"], [sevenThousand, 0, "user"], [sevenThousand, 3, "primary"]];
+    for (const [levels, statusPlace, status] of swaps) {
+      const swapping: typeof alertView = (terms, closes, asOf, givenCalendar) => {
+        let view: ReturnType<typeof alertView> | undefined;
+        changedFor(terms.barrier.level as unknown as Part, "status", status, () => (view = alertView(terms, closes, asOf, givenCalendar)));
+        return view as ReturnType<typeof alertView>;
+      };
+      expect(() => viewed(levels, statusPlace, day[0], evaluation, measured, swapping), status).toThrow(new RegExp(`: not so: ${ENTERED.join("; ")}$`));
+      expect([GIVEN.evaluateNote.passed.barrierStatus, GIVEN.noteMetrics.passed.barrierStatus, levels.terms[statusPlace]?.barrier.level.status], status).toEqual([status, status, BARRIER_STATUSES[statusPlace]]);
+    }
     viewed(first, 1, day[0], evaluation, measured, asGiven);
     let failed = 0;
     for (const [name, check, adapter] of calls) {
-      // It fails on the one check named, and on no other.
+      // It fails on the one check named, or on the two when the change is for both calls, and on no other.
       expect(() => viewed(first, 1, day[0], evaluation, measured, adapter), name).toThrow(new RegExp(`: not so: ${check}$`));
       failed += 1;
       // And between them the adapter that calls as alertView does still passes.
       viewed(first, 1, day[0], evaluation, measured, asGiven);
     }
-    expect(failed).toBe(13 + 3);
+    expect(failed).toBe(13 + 3 + 6);
     // alertView itself, called on a copy of the terms, on another day, or twice.
     expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => alertView({ ...terms }, closes, asOf, givenCalendar))).toThrow(": not so: evaluateNote given the terms; noteMetrics given the terms");
     expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => ({ ...alertView(terms, closes, otherDay[0], givenCalendar), asOf }))).toThrow(": not so: evaluateNote given the day; noteMetrics given the day");
