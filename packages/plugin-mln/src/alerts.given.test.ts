@@ -1474,6 +1474,57 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     // Of each twentieth, 3,600 views have no metrics and 3,600 have measured ones; 1,800 of the
     // measured ones are the views with the barrier asked for apart from the terms' own.
     expect([relabelled, apart]).toEqual([(3_600 + 3_600) * 20, 1_800 * 20]);
+    // A tally can also count by a value asked for only while one other field of the view holds
+    // one of its values (#100 F7): the twenty above have three of the five statuses, two next
+    // events, two lists of rows and one written metrics for a day. So every listed value of every
+    // other field is put in a view whose values asked for are not the terms' own. There are
+    // forty-one turns, as many as the longest list has values. On turn t the evaluation has the
+    // status, the next event and the state in place t of their lists, each list gone round as
+    // often as it takes, and one row with each of its seven fields in place t of its list. The
+    // measured metrics have the worst, the date and the paths in place t of theirs, and the day
+    // is the one in place t. On each turn each of the sixty askings, a pair of levels with a
+    // status, goes with the terms of the pair three places on at the status one place on: neither
+    // level asked for is the terms' own, nor the status, the place or the barrier's place. Each
+    // runs with no metrics and with the measured ones, under the terms' barrier as above, and
+    // each time the tallies hold the levels and the status that the terms have. This is one
+    // other field at one value: two or more of them at once are met only as the turns pair them.
+    const round = <T>(list: readonly T[], place: number): T => list[place % list.length] as T;
+    const metIn: Record<string, Set<number>> = {};
+    const meet = (field: string, place: number): void => void (metIn[field] ??= new Set()).add(place);
+    const rowPlaces = new Int32Array(ROW_FIELDS.length);
+    let turned = 0;
+    let theirOwn = 0;
+    for (let turn = 0; turn < WORSTS.length; turn += 1) {
+      const dayPlace = turn % DAYS.length;
+      const [asOf, before] = DAYS[dayPlace] as [string, string];
+      const rows: RowSpec[] = [{ kind: round(ROW_KINDS, turn), outcome: round(OUTCOMES, turn), payoutCents: round(PAYOUTS, turn), worst: round(WORSTS, turn), scheduleIndex: round(ROW_INDEXES, turn), dateStatus: round(DATE_STATUSES, turn), date: round(ROW_DATES, turn) }];
+      const inTurn = evaluatedCase(round(STATUSES, turn), givenRows(rows), viewRows(rows), round(NEXTS, turn), turn % STATES.length);
+      const [measuredInTurn] = metricsWith([{ date: round([asOf, before], turn), worst: round(WORSTS.slice(1), turn) as WorstSpec, unverified: round(UNVERIFIED, turn) }]);
+      if (measuredInTurn === undefined) throw new Error("no metrics");
+      for (const asked of LEVELS) {
+        const held = round(LEVELS, asked.place + 3);
+        for (const askedStatus of BARRIER_STATUSES.keys()) {
+          const terms = round(held.terms, askedStatus + 1);
+          const labelled: Levels = { ...asked, terms: BARRIER_STATUSES.map(() => terms) };
+          const { callLevel, barrierLevel, barrierStatus } = GIVEN.passed(terms);
+          if (callLevel === asked.callLevel || barrierLevel === asked.barrierLevel || barrierStatus === BARRIER_STATUSES[askedStatus] || held.place === asked.place || held.barrierPlace === asked.barrierPlace) theirOwn += 1;
+          const both: GivenMetrics[] = [none, under(held, measuredInTurn)];
+          for (const metrics of both) {
+            viewed(labelled, askedStatus, asOf, inTurn, metrics);
+            expect([SEEN.day, CALL_LEVELS[SEEN.call], BARRIERS[SEEN.barrier]?.[0], BARRIER_STATUSES[SEEN.barrierStatus], SEEN.metrics > 0]).toEqual([dayPlace, callLevel, barrierLevel, barrierStatus, metrics !== none]);
+            turned += 1;
+            // What each view held, as places in the lists, read from what was given.
+            rowFields(rowCode(SEEN.rows[0] as Row), rowPlaces);
+            for (const [field, place] of [SEEN.day, SEEN.evaluation, SEEN.next, SEEN.state, ...rowPlaces].entries()) meet(["day", "status", "next event", "state", "row kind", "row outcome", "row payout", "row worst", "row index", "row date status", "row date"][field] as string, place);
+            if (metrics !== none) for (const [field, place] of [SEEN.worst, SEEN.date, SEEN.paths].entries()) meet(["worst", "date", "paths"][field] as string, place);
+          }
+        }
+      }
+    }
+    // Forty-one turns of sixty askings, each with no metrics and with measured ones; no asking met
+    // a value of its own in the terms; and every value of each of the fourteen lists was in a view.
+    expect([turned, theirOwn]).toEqual([41 * 60 * 2, 0]);
+    expect(Object.fromEntries(Object.entries(metIn).map(([field, met]) => [field, met.size]))).toEqual({ day: 4, status: 5, "next event": 33, state: 3, "row kind": 2, "row outcome": 6, "row payout": 3, "row worst": 41, "row index": 20, "row date status": 6, "row date": 5, worst: 40, date: 2, paths: 4 });
     const asAsked = { day: 0, call: 0, barrier: 0, barrierStatus: 2 };
     viewed(first, 2, day[0], evaluation, measured, asGiven);
     expect(SEEN).toMatchObject(asAsked);
