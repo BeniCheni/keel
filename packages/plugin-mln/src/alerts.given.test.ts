@@ -41,8 +41,26 @@ const GIVEN = vi.hoisted(() => {
     return { callLevel: "value" in call.level ? call.level.value : null, barrierLevel: "value" in barrier.level ? barrier.level.value : null, barrierStatus: barrier.level.status };
   };
   const none: Passed = { callLevel: null, barrierLevel: null, barrierStatus: null };
+  // The parts of a given result that were not frozen as a function handed it over (#100 F3).
+  // What a tally reads is read once the adapter has returned, and a part that is frozen by then
+  // can have been changed first. So each function goes through the result it gives, every part
+  // of it, and keeps the ones that are not frozen; a part found frozen through is not gone
+  // through again, since it can no longer change.
+  const loose = new WeakSet<object>();
+  const whole = new WeakSet<object>();
+  const handed = (part: unknown): boolean => {
+    if (typeof part !== "object" || part === null || whole.has(part)) return true;
+    let through = Object.isFrozen(part);
+    if (through) loose.delete(part);
+    else loose.add(part);
+    for (const inner of Object.values(part)) if (!handed(inner)) through = false;
+    if (through) whole.add(part);
+    return through;
+  };
   return {
     passed,
+    loose,
+    handed,
     evaluation: null as unknown,
     metrics: null as unknown,
     evaluateNote: { calls: 0, terms: null as unknown, passed: none, calendar: null as unknown, closes: null as unknown, asOf: null as unknown, gave: null as unknown },
@@ -53,11 +71,13 @@ const GIVEN = vi.hoisted(() => {
 vi.mock("./engine.ts", () => ({
   evaluateNote: (terms: unknown, givenCalendar: unknown, closes: unknown, asOf: unknown) => {
     const gave = GIVEN.evaluation;
+    GIVEN.handed(gave);
     GIVEN.evaluateNote = { calls: GIVEN.evaluateNote.calls + 1, terms, passed: GIVEN.passed(terms), calendar: givenCalendar, closes, asOf, gave };
     return gave;
   },
   noteMetrics: (terms: unknown, closes: unknown, asOf: unknown) => {
     const gave = GIVEN.metrics;
+    GIVEN.handed(gave);
     GIVEN.noteMetrics = { calls: GIVEN.noteMetrics.calls + 1, terms, passed: GIVEN.passed(terms), closes, asOf, gave };
     return gave;
   },
@@ -589,9 +609,14 @@ function placed(list: ReadonlyMap<unknown, number>, value: unknown, what: string
   return place;
 }
 
-/** Stops the test when a given part could have changed since it was given: it is read after the call. */
+/**
+ * Stops the test when a given part could have changed since it was given: it is read after the
+ * call. It must be frozen now, and must have been as the function handed it over (#100 F3): a
+ * part given loose can be changed and frozen before it is read here.
+ */
 function fixed(part: unknown, what: string): void {
   if (!Object.isFrozen(part)) throw new Error(`${what} is not frozen`);
+  if (GIVEN.loose.has(part as object)) throw new Error(`${what} was not frozen when it was given`);
 }
 
 /** The place in WORSTS, which has none first, of a worst a result holds. */
@@ -1491,6 +1516,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       expect(() => readRows(SEEN.rows), what).toThrow(`alertView was given ${what} that is not a listed one`);
     }
     // What is read after the call cannot have changed since it was given: one part that is not frozen stops the reading.
+    // These are read directly, with no call; the parts changed around a call follow them.
     const loose: Array<[what: string, read: () => void]> = [
       ["a given evaluation", () => see(passed, day[0], { ...evaluated }, given)],
       ["a given next event", () => see(passed, day[0], Object.freeze({ ...evaluated, next: { ...evaluated.next } }) as EngineResult, given)],
@@ -1516,6 +1542,43 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     };
     expect(() => viewed(first, 1, day[0], lateCase, measured, adding)).toThrow("a given evaluation's list of unverified paths is not frozen");
     expect([GIVEN.evaluateNote.gave === lateCase.given, late]).toEqual([true, ["dates.maturity"]]);
+    // And frozen once it is changed (#100 F3). Each part that `fixed` is called on is given
+    // loose, in a result that is frozen everywhere else, changed to another listed value once
+    // alertView has returned, and frozen then. The view is the one written, since alertView
+    // copied what it was given; read afterwards the part is frozen and holds a listed value, so
+    // only what the function saw as it handed the part over can stop the reading. A row and its
+    // worst are read with the rows, after `viewed` has passed.
+    const [firstRow, secondRow] = evaluated.rows as [Row, Row];
+    const lately: Array<[what: string, make: () => { result: EngineResult | MetricsResult; part: Part; change: () => void }, withTheRows?: boolean]> = [
+      ["a given evaluation", () => ((part) => ({ result: part as unknown as EngineResult, part, change: () => (part.status = "called") }))({ ...evaluated } as Part)],
+      ["a given next event", () => ((part) => ({ result: Object.freeze({ ...evaluated, next: part as unknown as NextEvent }), part, change: () => (part.date = null) }))({ ...evaluated.next } as Part)],
+      ["a given evaluation's list of unverified paths", () => ((part) => ({ result: Object.freeze({ ...evaluated, unverified: part }), part: part as unknown as Part, change: () => part.push("dates.maturity") }))([] as string[])],
+      ["a given list of rows", () => ((part) => ({ result: Object.freeze({ ...evaluated, rows: part }), part: part as unknown as Part, change: () => part.pop() }))([...evaluated.rows])],
+      ["a given row", () => ((part) => ({ result: Object.freeze({ ...evaluated, rows: Object.freeze([firstRow, part as unknown as Row]) as Row[] }), part, change: () => (part.outcome = "called") }))({ ...secondRow } as Part), true],
+      ["a given worst", () => ((part) => ({ result: Object.freeze({ ...evaluated, rows: Object.freeze([firstRow, Object.freeze({ ...secondRow, worst: part as unknown as Row["worst"] })]) as Row[] }), part, change: () => (part.ratio = "19/20") }))({ ...secondRow.worst } as Part), true],
+      ["a given metrics", () => ((part) => ({ result: part as unknown as MetricsResult, part, change: () => (part.date = day[0]) }))({ ...given } as Part)],
+      ["a given list of unverified paths", () => ((part) => ({ result: Object.freeze({ ...given, unverified: part }), part: part as unknown as Part, change: () => part.shift() }))([...given.unverified])],
+      ["a given worst", () => ((part) => ({ result: Object.freeze({ ...given, worst: part as unknown as Metrics["worst"] }), part, change: () => (part.ticker = "ALFA") }))({ ...given.worst } as Part)],
+    ];
+    let latelyChanged = 0;
+    for (const [what, make, withTheRows] of lately) {
+      const { result, part, change } = make();
+      const lateEvaluation: Case = result.kind === "metrics" ? evaluation : { ...evaluation, given: result as EngineResult };
+      const lateMetrics: GivenMetrics = result.kind === "metrics" ? { ...measured, given: [result] } : measured;
+      const before = JSON.stringify(part);
+      expect(() => {
+        viewed(first, 1, day[0], lateEvaluation, lateMetrics, (terms, closes, asOf, givenCalendar) => {
+          const view = alertView(terms, closes, asOf, givenCalendar);
+          change();
+          Object.freeze(part);
+          latelyChanged += 1;
+          return view;
+        });
+        if (withTheRows === true) readRows(SEEN.rows);
+      }, what).toThrow(`${what} was not frozen when it was given`);
+      expect([Object.isFrozen(part), JSON.stringify(part) === before], what).toEqual([true, false]);
+    }
+    expect(latelyChanged).toBe(9);
     // And after all of them alertView still passes.
     viewed(first, 1, day[0], evaluation, measured);
   });
