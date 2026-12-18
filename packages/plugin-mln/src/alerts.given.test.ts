@@ -616,6 +616,8 @@ function see(passed: Passed, asOf: string, evaluation: EngineResult, metrics: Me
     // Its place in STATES. An estimated schedule that is not provisional is not a listed state, nor is a result that is provisional with no unverified path.
     SEEN.state = evaluation.provisional ? (evaluation.schedule === "estimated" ? 2 : 1) : 0;
     const state = STATES[SEEN.state];
+    // A list of paths is a list before its length is read (#97, F15): text has a length too, and is frozen.
+    if (!Array.isArray(evaluation.unverified)) throw new Error("alertView was given an evaluation's list of unverified paths that is not a listed one");
     // The evaluation's own list of paths is read after the call like the other parts (#97, F21).
     fixed(evaluation.unverified, "a given evaluation's list of unverified paths");
     if (state?.schedule !== evaluation.schedule || state.provisional !== evaluation.provisional || evaluation.unverified.length > 0 !== evaluation.provisional) throw new Error("alertView was given an evaluation in a state that is not a listed one");
@@ -629,6 +631,7 @@ function see(passed: Passed, asOf: string, evaluation: EngineResult, metrics: Me
   }
   fixed(metrics, "a given metrics");
   if (metrics.kind === "metrics") {
+    if (!Array.isArray(metrics.unverified)) throw new Error("alertView was given a list of unverified paths that is not a listed one");
     fixed(metrics.unverified, "a given list of unverified paths");
     const paths = metrics.unverified.length;
     const listed = UNVERIFIED[paths];
@@ -1341,9 +1344,16 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       ["an evaluation in a state", (schedule) => see(passed, day[0], frozen({ ...givenEvaluated("live", [], null, 0), schedule }) as EngineResult, given), ["estimated", null]],
       ["an evaluation in a state", (provisional) => see(passed, day[0], frozen({ ...evaluated, provisional }) as EngineResult, given), [false, 1, "true", undefined]],
       ["an evaluation in a state", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), [[]]],
+      // Paths that are not a list (#97, F15): text, or an object with a length and places. Each is
+      // frozen and has the length that the state it is given in asks for, one path when the
+      // evaluation is provisional and none when it is not, so only what it is can stop the reading.
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), ["y", { 0: "dates.maturity", length: 1 }]],
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...givenEvaluated("live", [], null, 0), unverified }) as EngineResult, given), ["", { length: 0 }]],
       ["a kind of metrics", (kind) => see(passed, day[0], evaluated, frozen({ ...given, kind }) as MetricsResult), ["unsupported", null, undefined]],
       ["a date of the metrics", (date) => see(passed, day[0], evaluated, frozen({ ...given, date }) as MetricsResult), ["2028-01-12", null, undefined]],
       ["a list of unverified paths", (unverified) => see(passed, day[0], evaluated, frozen({ ...given, unverified }) as MetricsResult), [["barrier.level", "call.level"], ["call.level"], ["", "", "", ""]]],
+      // The same for the metrics (#97, F15): text with no character, which spreads to the listed empty list, and objects that hold a listed list's length and paths.
+      ["a list of unverified paths", (unverified) => see(passed, day[0], evaluated, frozen({ ...given, unverified }) as MetricsResult), ["", { length: 0 }, { 0: "call.level", 1: "barrier.level", length: 2 }]],
       ["a ticker", (ticker) => see(passed, day[0], evaluated, frozen({ ...given, worst: { ...given.worst, ticker } }) as MetricsResult), ["ZULU", null]],
       ["a ratio", (ratio) => see(passed, day[0], evaluated, frozen({ ...given, worst: { ...given.worst, ratio } }) as MetricsResult), ["1/7", "6000/10000", null]],
     ];
@@ -1367,7 +1377,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         stopped += 1;
       }
     }
-    expect(stopped).toBe(85);
+    expect(stopped).toBe(85 + 7);
     // Such a row passes the comparison, since the view has what was given; reading the rows stops.
     for (const [field, what, values] of ofRow.slice(0, 3)) {
       const rows = [{ ...row, [field]: values[0] } as RowSpec];
