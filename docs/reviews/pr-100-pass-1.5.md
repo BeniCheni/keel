@@ -395,9 +395,9 @@ Every figure carries the command that reproduces it, run in your session, and na
 Limits: no push, no PR, no label change, no edit of #100 or its body, no `gh pr ready`, no approval, review or merge beyond your one comment. Save no memory notes. When you have posted, reply in chat with the comment URL, the verdict, F1, F4 and F7 to F12 closed or open in one line each, and each new finding's number, group and severity, then stop.
 ````
 
-## The Pass 2.5 prompt, as delivered
+## The Pass 2.5 prompt, as prepared
 
-Sent on 2026-12-19 at 09:06 EST as the first message of the Pass 2.5 session (`start_session`), after Beni's "Start it". This copy is the archive.
+Prepared by the PM on 2026-12-19 and sent at 09:06 EST as the first message of the Pass 2.5 session (`start_session`), after Beni's "Start it". This copy is the file the PM wrote and is the archive; the sent bytes were not compared with it, so it is the prompt as prepared, not a verified copy of what was delivered.
 
 ````text
 You are the Pass 2.5 synthesis seat on BeniCheni/keel PR #100 (`s05/issue-97` into `main`), S05 follow-up: F15, F20 and F21 (issue #97). The PM wrote this prompt on Sat 19 Dec 2026 (America/New_York).
