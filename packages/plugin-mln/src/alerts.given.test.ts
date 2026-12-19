@@ -29,17 +29,66 @@ interface Passed {
   barrierStatus: unknown;
 }
 
-// The results the two functions give, and the call each one last had with what it gave back. The
-// terms are not frozen, so each call also copies the fields of them that a tally reads (PR #93,
-// round 3, F16): what is counted is what was passed, whatever the terms hold after the call.
+// The results the two functions give, and the call each one last had with what it gave back.
+//
+// The terms, the closes and the calendar that the crosses hand to the adapter are frozen through
+// (#100 F4): a change to any part of one throws, so an adapter cannot give a call any of them
+// changed and put it back afterwards. With each call held to the very terms, closes and calendar
+// the adapter got, what a function was passed is what the adapter was given, in every field the
+// engine can read.
+//
+// Each call also copies the fields of the terms that a tally reads (PR #93, round 3, F16), so
+// what is counted is what was passed, and `viewed` copies the same fields once more as it hands
+// the terms over and holds each call to that copy (#97, F20). On frozen terms the copies cannot
+// differ. The controls show those checks on terms of their own that are not frozen; there the
+// three copied fields are compared, and no other field of the terms.
 const GIVEN = vi.hoisted(() => {
   const passed = (terms: unknown): Passed => {
     const { call, barrier } = terms as Terms;
     return { callLevel: "value" in call.level ? call.level.value : null, barrierLevel: "value" in barrier.level ? barrier.level.value : null, barrierStatus: barrier.level.status };
   };
   const none: Passed = { callLevel: null, barrierLevel: null, barrierStatus: null };
+  // The parts of a given result that could still read otherwise later, as a function handed the
+  // result over (#100 F3, F8, F9). What a tally reads is read once the adapter has returned, and
+  // a part that is frozen by then can have been changed first. So each function goes through
+  // the result it gives, every part of it, and keeps each part that is not frozen and plain,
+  // with what was found:
+  // - it is not frozen;
+  // - it is not an ordinary object or list, so a field or a place it does not have of its own
+  //   can be read from a prototype made for it, which can change;
+  // - it has a field that is not held as a value: a getter can answer otherwise each time.
+  // Every own field is gone through, whether or not it is listed when the part is enumerated.
+  // A part kept in a view stays kept for that view (#100 F9): one part can be in both results,
+  // loose in the first and frozen by the second. A later view that hands it over frozen and
+  // plain takes it back. A part found frozen and plain through is not gone through again,
+  // since it can no longer change.
+  const loose = new WeakMap<object, [view: number, found: string]>();
+  const whole = new WeakSet<object>();
+  let view = 0;
+  const handed = (part: unknown): boolean => {
+    if (typeof part !== "object" || part === null || whole.has(part)) return true;
+    const fields = Reflect.ownKeys(part).map((name) => Object.getOwnPropertyDescriptor(part, name) as PropertyDescriptor);
+    const found = !Object.isFrozen(part)
+      ? "was not frozen when it was given"
+      : Object.getPrototypeOf(part) !== (Array.isArray(part) ? Array.prototype : Object.prototype)
+        ? "was not an ordinary object or list when it was given"
+        : fields.some((field) => !("value" in field))
+          ? "had a field that is not held as a value when it was given"
+          : null;
+    if (found !== null) loose.set(part, [view, found]);
+    else if (loose.get(part)?.[0] !== view) loose.delete(part);
+    let through = !loose.has(part);
+    for (const field of fields) if ("value" in field && !handed(field.value)) through = false;
+    if (through) whole.add(part);
+    return through;
+  };
   return {
     passed,
+    /** What was found on a part as it was handed over, when it was kept. */
+    found: (part: unknown): string | undefined => (typeof part === "object" && part !== null ? loose.get(part)?.[1] : undefined),
+    /** A view begins: what the views before it kept no longer holds for a part this one hands over frozen and plain. */
+    begin: (): void => void (view += 1),
+    handed,
     evaluation: null as unknown,
     metrics: null as unknown,
     evaluateNote: { calls: 0, terms: null as unknown, passed: none, calendar: null as unknown, closes: null as unknown, asOf: null as unknown, gave: null as unknown },
@@ -50,17 +99,20 @@ const GIVEN = vi.hoisted(() => {
 vi.mock("./engine.ts", () => ({
   evaluateNote: (terms: unknown, givenCalendar: unknown, closes: unknown, asOf: unknown) => {
     const gave = GIVEN.evaluation;
+    GIVEN.handed(gave);
     GIVEN.evaluateNote = { calls: GIVEN.evaluateNote.calls + 1, terms, passed: GIVEN.passed(terms), calendar: givenCalendar, closes, asOf, gave };
     return gave;
   },
   noteMetrics: (terms: unknown, closes: unknown, asOf: unknown) => {
     const gave = GIVEN.metrics;
+    GIVEN.handed(gave);
     GIVEN.noteMetrics = { calls: GIVEN.noteMetrics.calls + 1, terms, passed: GIVEN.passed(terms), closes, asOf, gave };
     return gave;
   },
 }));
 
-const cal = calendar();
+// Frozen through, like the terms and the closes below (#100 F4).
+const cal = frozen(calendar());
 const GOLDEN = "g04-final-above-call";
 
 // ---------------------------------------------------------------------------------------------
@@ -82,10 +134,12 @@ const DAYS: Array<[asOf: string, before: string]> = [["2028-01-14", "2028-01-13"
 const UNVERIFIED = [[], ["barrier.level"], ["call.level", "barrier.level"], ["underlyings.members[0].initial", "call.level", "barrier.level"]];
 // The three states of an evaluated result (PR #93, round 2, item G). The engine's listed schedule
 // is provisional whenever a term it uses is not primary, and its estimated schedule always is.
+// Each state has the unverified paths an evaluation in it lists (#100 F2, F5): none, or one path
+// that no list of the metrics' paths holds.
 const STATES = [
-  { provisional: false, schedule: "listed" },
-  { provisional: true, schedule: "listed" },
-  { provisional: true, schedule: "estimated" },
+  { provisional: false, schedule: "listed", unverified: [] },
+  { provisional: true, schedule: "listed", unverified: ["dates.maturity"] },
+  { provisional: true, schedule: "estimated", unverified: ["dates.maturity"] },
 ] as const;
 const ROW_KINDS = ["call", "final"] as const;
 const OUTCOMES: Outcome[] = ["called", "not-called", "final-above-call", "final-at-or-above-barrier", "final-below-barrier", "unknown"];
@@ -205,18 +259,24 @@ interface Levels {
   terms: Terms[];
 }
 
-/** Each call level with each barrier level: ten pairs, each with its six terms. */
-const LEVELS: Levels[] = CALL_LEVELS.flatMap((callLevel, callPlace) =>
-  BARRIERS.map(([barrierLevel, barrier], barrierPlace) => ({
-    callLevel,
-    barrierLevel,
-    barrier,
-    barrierPlace,
-    place: callPlace * BARRIERS.length + barrierPlace,
-    terms: BARRIER_STATUSES.map((status) => termsWith(callLevel, barrierLevel, status)),
-  })),
+/**
+ * Each call level with each barrier level: ten pairs, each with its six terms. The list is frozen
+ * through, every part of every terms included, and so are the closes (#100 F4): what the crosses
+ * hand to alertView cannot be changed, for a call or for good.
+ */
+const LEVELS: Levels[] = frozen(
+  CALL_LEVELS.flatMap((callLevel, callPlace) =>
+    BARRIERS.map(([barrierLevel, barrier], barrierPlace) => ({
+      callLevel,
+      barrierLevel,
+      barrier,
+      barrierPlace,
+      place: callPlace * BARRIERS.length + barrierPlace,
+      terms: BARRIER_STATUSES.map((status) => termsWith(callLevel, barrierLevel, status)),
+    })),
+  ),
 );
-const CLOSES: Close[] = readGolden(GOLDEN).input.closes;
+const CLOSES: Close[] = frozen(readGolden(GOLDEN).input.closes);
 
 // ---------------------------------------------------------------------------------------------
 // What the engine is made to give, and the view written for it
@@ -228,6 +288,11 @@ function frozen<T>(value: T): T {
     Object.freeze(value);
   }
   return value;
+}
+
+/** Whether a value is frozen through: itself and every part of it. */
+function through(value: unknown): boolean {
+  return typeof value !== "object" || value === null || (Object.isFrozen(value) && Object.values(value).every(through));
 }
 
 // The reasons of results that are not evaluated or not measured, as the engine's types have them.
@@ -584,9 +649,16 @@ function placed(list: ReadonlyMap<unknown, number>, value: unknown, what: string
   return place;
 }
 
-/** Stops the test when a given part could have changed since it was given: it is read after the call. */
+/**
+ * Stops the test when a given part could have changed since it was given: it is read after the
+ * call. It must be frozen now, and must have been frozen and plain as the function handed it
+ * over (#100 F3, F8, F9): a part given loose can be changed and frozen before it is read here,
+ * and one that is frozen but not plain can read otherwise without being changed.
+ */
 function fixed(part: unknown, what: string): void {
   if (!Object.isFrozen(part)) throw new Error(`${what} is not frozen`);
+  const found = GIVEN.found(part);
+  if (found !== undefined) throw new Error(`${what} ${found}`);
 }
 
 /** The place in WORSTS, which has none first, of a worst a result holds. */
@@ -616,7 +688,17 @@ function see(passed: Passed, asOf: string, evaluation: EngineResult, metrics: Me
     // Its place in STATES. An estimated schedule that is not provisional is not a listed state, nor is a result that is provisional with no unverified path.
     SEEN.state = evaluation.provisional ? (evaluation.schedule === "estimated" ? 2 : 1) : 0;
     const state = STATES[SEEN.state];
+    // A list of paths is a list before its length is read (#97, F15): text has a length too, and is frozen.
+    if (!Array.isArray(evaluation.unverified)) throw new Error("alertView was given an evaluation's list of unverified paths that is not a listed one");
+    // The evaluation's own list of paths is read after the call like the other parts (#97, F21).
+    fixed(evaluation.unverified, "a given evaluation's list of unverified paths");
     if (state?.schedule !== evaluation.schedule || state.provisional !== evaluation.provisional || evaluation.unverified.length > 0 !== evaluation.provisional) throw new Error("alertView was given an evaluation in a state that is not a listed one");
+    // Its paths are the ones listed for the state, path by path, as the metrics' are below (#100
+    // F2, F5): a list of the right length can hold an empty place, or a path the metrics list too.
+    // Each place is the list's own (#100 F8): an empty one reads what a prototype has there.
+    const stated: readonly string[] = state.unverified;
+    if (evaluation.unverified.length !== stated.length) throw new Error("alertView was given an evaluation's list of unverified paths that is not a listed one");
+    for (let path = 0; path < stated.length; path += 1) if (!Object.hasOwn(evaluation.unverified, path) || evaluation.unverified[path] !== stated[path]) throw new Error("alertView was given an evaluation's list of unverified paths that is not a listed one");
     fixed(evaluation.rows, "a given list of rows");
     SEEN.rows = evaluation.rows;
   } else {
@@ -627,11 +709,12 @@ function see(passed: Passed, asOf: string, evaluation: EngineResult, metrics: Me
   }
   fixed(metrics, "a given metrics");
   if (metrics.kind === "metrics") {
+    if (!Array.isArray(metrics.unverified)) throw new Error("alertView was given a list of unverified paths that is not a listed one");
     fixed(metrics.unverified, "a given list of unverified paths");
     const paths = metrics.unverified.length;
     const listed = UNVERIFIED[paths];
     if (listed === undefined) throw new Error("alertView was given a list of unverified paths that is not a listed one");
-    for (let path = 0; path < paths; path += 1) if (metrics.unverified[path] !== listed[path]) throw new Error("alertView was given a list of unverified paths that is not a listed one");
+    for (let path = 0; path < paths; path += 1) if (!Object.hasOwn(metrics.unverified, path) || metrics.unverified[path] !== listed[path]) throw new Error("alertView was given a list of unverified paths that is not a listed one");
     SEEN.worst = measuredWorst(metrics.worst);
     SEEN.date = metrics.date === asOf ? 0 : metrics.date === DAYS[SEEN.day]?.[1] ? 1 : placed(NOT_LISTED, metrics.date, "a date of the metrics");
     SEEN.paths = paths;
@@ -762,17 +845,22 @@ function readRows(rows: readonly Row[]): RowsRead {
   return read;
 }
 
-/** Whether two calls were passed the same call level, barrier level and status of the barrier level. */
+/** Whether two copies of the terms' fields hold the same call level, barrier level and status of the barrier level. */
 const agree = (one: Passed, other: Passed): boolean => one.callLevel === other.callLevel && one.barrierLevel === other.barrierLevel && one.barrierStatus === other.barrierStatus;
+
+/** The two checks of the calls against what the adapter was given, by the names `viewed` gives them. */
+const ENTERED = ["evaluateNote passed the levels and status the adapter was given", "noteMetrics passed the levels and status the adapter was given"] as const;
 
 /**
  * One call of an adapter on given results: under these levels with the barrier level at the
  * status in this place, on this day, with this evaluation and these metrics. It fails when the
  * view is not the expected one, when either engine function was not called exactly once, when a
  * call did not get the terms, the calendar, the closes and the day that the adapter got, when the
- * terms held another level or status at one call than at the other, or when a function gave back
- * another result. When it passes, SEEN holds what was given at the calls. The adapter is
- * alertView; the controls below put others through it, which must fail.
+ * terms held another call level, barrier level or status of the barrier level at a call than when
+ * the adapter was given them (#97, F20), or when a function gave back another result. When it
+ * passes, SEEN holds what was given at the calls, which in those three fields is what the adapter
+ * was given. The adapter is alertView. The controls below put others through it: the negative
+ * controls must fail, and an adapter that calls the two functions as alertView does must pass.
  */
 function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: Case, metrics: GivenMetrics, adapter: typeof alertView = alertView): void {
   const terms = levels.terms[statusPlace];
@@ -783,6 +871,10 @@ function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: C
   const metricsCalls = GIVEN.noteMetrics.calls;
   GIVEN.evaluation = evaluation.given;
   GIVEN.metrics = measured;
+  GIVEN.begin();
+  // What the terms hold as the adapter is given them. Two calls that agree with each other can
+  // both have been passed something else, changed before them and put back after (#97, F20).
+  const entered = GIVEN.passed(terms);
   const view = adapter(terms, CLOSES, asOf, cal);
   const expected = { asOf, evaluation: evaluation.view, metrics: written };
   const one = GIVEN.evaluateNote;
@@ -800,7 +892,8 @@ function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: C
     other.closes === CLOSES &&
     other.asOf === asOf &&
     other.gave === measured &&
-    agree(one.passed, other.passed)
+    agree(one.passed, entered) &&
+    agree(other.passed, entered)
   ) {
     see(one.passed, one.asOf as string, one.gave as EngineResult, other.gave as MetricsResult);
     return;
@@ -819,7 +912,8 @@ function viewed(levels: Levels, statusPlace: number, asOf: string, evaluation: C
     ["noteMetrics given the closes", other.closes === CLOSES],
     ["noteMetrics given the day", other.asOf === asOf],
     ["noteMetrics gave the result set for it", other.gave === measured],
-    ["the two functions passed the same levels and status", agree(one.passed, other.passed)],
+    [ENTERED[0], agree(one.passed, entered)],
+    [ENTERED[1], agree(other.passed, entered)],
   ];
   const failing = calls.filter(([, holds]) => !holds).map(([name]) => name);
   if (failing.length > 0) throw new Error(`${label}: not so: ${failing.join("; ")}`);
@@ -1111,6 +1205,11 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       [true, 1, "listed"],
       [true, 1, "estimated"],
     ]);
+    // The paths an evaluation lists in each state, written out (#100 F2, F5): what is given holds
+    // exactly them, and none is a path the metrics list, so a view that took one differs.
+    expect(STATES.map((state) => state.unverified)).toEqual([[], ["dates.maturity"], ["dates.maturity"]]);
+    expect([0, 1, 2].map((state) => givenEvaluated("live", [], null, state)).map((result) => (result.kind === "evaluated" ? result.unverified : null))).toEqual(STATES.map((state) => state.unverified));
+    expect(STATES.flatMap((state) => state.unverified).filter((path) => UNVERIFIED.flat().includes(path))).toEqual([]);
     // Every given result is frozen through, so one read once is the one compared each time.
     expect(Object.isFrozen(givenRows(ROWS)) && givenRows(ROWS).every((row) => Object.isFrozen(row) && Object.isFrozen(row.worst) && Object.isFrozen(row.members) && Object.isFrozen(row.reasons))).toBe(true);
     // The reasons of the three results that are not evaluated or not measured: three, two and two.
@@ -1137,6 +1236,15 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     expect(LEVELS.flatMap(({ terms }) => terms)).toHaveLength(60);
     expect(BARRIER_STATUSES.map((status) => BARRIER_TERM[status].loaded.status)).toEqual(["primary", "document", "advisor", "user", "estimate", "assumed"]);
     for (const { terms } of LEVELS) for (const loaded of terms) expect(loaded.underlyings.members.map((member) => member.ticker)).toEqual(TICKERS);
+    // What the crosses hand to alertView is frozen through (#100 F4): the ten pairs with all
+    // sixty terms, the closes and the calendar. A copy is not, nor is one frozen only on top or
+    // with one inner part left loose, so the check can fail.
+    expect([through(LEVELS), through(CLOSES), through(cal), CLOSES.length, cal.closures.length > 0]).toEqual([true, true, true, 232, true]);
+    const [someTerms] = LEVELS[0]?.terms ?? [];
+    if (someTerms === undefined) throw new Error("the lists are empty");
+    const onTop = Object.freeze(structuredClone(someTerms));
+    const butOne = Object.freeze({ ...someTerms, barrier: Object.freeze({ ...someTerms.barrier, level: { ...someTerms.barrier.level } }) });
+    expect([through(someTerms), through(structuredClone(someTerms)), [Object.isFrozen(onTop), through(onTop)], [Object.isFrozen(butOne), Object.isFrozen(butOne.barrier), through(butOne)], through(Object.freeze([...CLOSES, {}]))]).toEqual([true, false, [true, false], [true, true, false], false]);
     // No value the engine's results hold outside the copied fields is a listed one.
     expect(DAYS.flat()).not.toContain("2001-01-02");
     expect(DAYS.flat()).not.toContain("2001-01-03");
@@ -1220,7 +1328,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     expect(changed).toBe(94 + 6 + 21);
     // Each call made another way. These adapters call the two functions themselves and give the
     // view written for the results, so only the checks on the calls can fail them: one check
-    // each, which `viewed` names.
+    // each, which `viewed` names, and two for a change of the terms that lasts for both calls.
     const written = { asOf: day[0], evaluation: evaluation.view, metrics: measured.views[0] as ViewMetrics };
     const other = { terms: { ...(first.terms[1] as Terms) }, closes: [...CLOSES], calendar: { ...cal }, asOf: otherDay[0] };
     const calling =
@@ -1260,12 +1368,24 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         }),
       ],
     ];
-    // The terms changed for the length of a call, or of both (PR #93, round 3, F16). The tallies
-    // read what was passed at the calls, not what the terms hold once the adapter has returned.
-    const shifting = (terms: Terms): Array<[name: string, part: Part, field: string, value: unknown, seen: Partial<typeof SEEN>]> => [
-      ["the status of the barrier level", terms.barrier.level as unknown as Part, "status", "document", { barrierStatus: 1 }],
-      ["the barrier level", terms.barrier.level as unknown as Part, "value", 7000, { barrier: 1 }],
-      ["the call level", terms.call.level as unknown as Part, "value", 10002, { call: 4 }],
+    // The terms changed around the calls (PR #93, round 3, F16; #97, F20). Each call is held to
+    // what the terms had when the adapter was given them. So a change for the length of one call
+    // fails on that call's check; the same change for the length of both, which leaves the two
+    // calls agreeing with each other, fails on both checks; and a change made once both calls
+    // are done passes, with the tallies reading what was passed at the calls and not what the
+    // terms hold once the adapter has returned.
+    //
+    // The crosses' terms are frozen through and cannot be changed at all (#100 F4). So the
+    // controls that change terms run on terms of their own, loaded again for the same levels and
+    // statuses and left as the loader gives them: each still fails on the check it names.
+    const unfrozen = (levels: Levels): Levels => ({ ...levels, terms: BARRIER_STATUSES.map((status) => termsWith(levels.callLevel, levels.barrierLevel, status)) });
+    const own = unfrozen(first);
+    expect([own.terms, own.terms.map((terms) => [Object.isFrozen(terms), Object.isFrozen(terms.barrier.level), Object.isFrozen(terms.call.level)].includes(true)), first.terms.every(through)]).toEqual([first.terms, [false, false, false, false, false, false], true]);
+    const shifted: Array<[name: string, check: string, adapter: typeof alertView]> = [];
+    const shifting = (terms: Terms): Array<[name: string, part: Part, field: string, value: unknown]> => [
+      ["the status of the barrier level", terms.barrier.level as unknown as Part, "status", "document"],
+      ["the barrier level", terms.barrier.level as unknown as Part, "value", 7000],
+      ["the call level", terms.call.level as unknown as Part, "value", 10002],
     ];
     const changedFor = (part: Part, field: string, value: unknown, run: () => void): void => {
       const kept = part[field];
@@ -1276,43 +1396,269 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         part[field] = kept;
       }
     };
+    // What is counted is what was passed, not what `viewed` was asked for (PR #93, round 3, F16;
+    // #97, F20). The changes for both calls showed it while they passed, and now they fail. So
+    // here the terms themselves are another pair's: asked for call level 9000 and barrier level
+    // 6000 at a document's status, `viewed` hands alertView the terms of 10000 and 7000 at an
+    // estimate. alertView passes on what it was given, the view passes, and the tallies read
+    // the levels and the status of those terms.
+    const [, , , , , elsewhere] = LEVELS;
+    if (elsewhere === undefined) throw new Error("the lists are empty");
+    const mislabelled: Levels = { ...elsewhere, callLevel: first.callLevel, barrierLevel: first.barrierLevel, terms: elsewhere.terms.slice(3) };
+    expect([mislabelled.callLevel, mislabelled.barrierLevel, BARRIER_STATUSES[1], GIVEN.passed(mislabelled.terms[1])]).toEqual([9000, 6000, "document", { callLevel: 10000, barrierLevel: 7000, barrierStatus: "estimate" }]);
+    viewed(mislabelled, 1, day[0], evaluation, measured);
+    expect(SEEN).toMatchObject({ day: 0, call: 2, barrier: 1, barrierStatus: 4 });
+    // That case keeps the other pair's two places, since its metrics are measured and the view
+    // of them holds the barrier: a tally counting by a place asked for read the same there
+    // (#100 F1). With no metrics the view holds no barrier, so every value asked for can be the
+    // first pair's: its levels, its place among the ten and its barrier's place, with the same
+    // terms of 10000 and 7000 at an estimate. The tallies still read those terms.
+    expect([first.place, first.barrierPlace, GIVEN.passed(elsewhere.terms[4])]).toEqual([0, 0, { callLevel: 10000, barrierLevel: 7000, barrierStatus: "estimate" }]);
+    viewed({ ...first, terms: elsewhere.terms.slice(3) }, 1, day[0], evaluation, none);
+    expect(SEEN).toMatchObject({ day: 0, call: 2, barrier: 1, barrierStatus: 4 });
+    // With measured metrics the view holds the barrier, and alertView takes it from the terms it
+    // is handed. So where the barrier asked for is not the terms' own, the view that `viewed`
+    // expects in the place asked for has to be the one written for the terms' barrier (#100 F7):
+    // these are the measured metrics with that view in both places. alertView gives that view,
+    // and not the one written for the barrier asked for, and the tallies read the terms. Here it
+    // is at each barrier: asked for 9000 and 6000 with the terms of 10000 and 7000, and asked for
+    // 10000 and 7000 with the terms of 9000 and 6000, each with the places asked for as well.
+    const under = (held: Levels, metrics: GivenMetrics): GivenMetrics => ({ ...metrics, views: BARRIERS.map(() => metrics.views[held.barrierPlace] as ViewMetrics) });
+    expect([under(elsewhere, measured).views.map((view) => (view as { barrier?: string }).barrier), under(first, measured).views.map((view) => (view as { barrier?: string }).barrier)]).toEqual([["7/10", "7/10"], ["3/5", "3/5"]]);
+    expect(() => viewed({ ...first, terms: elsewhere.terms.slice(3) }, 1, day[0], evaluation, measured)).toThrow(notOnTheCalls);
+    viewed({ ...first, terms: elsewhere.terms.slice(3) }, 1, day[0], evaluation, under(elsewhere, measured));
+    expect(SEEN).toMatchObject({ day: 0, call: 2, barrier: 1, barrierStatus: 4, worst: 1 + 2 * 10 + 1 });
+    expect([elsewhere.place, elsewhere.barrierPlace, GIVEN.passed(first.terms[4])]).toEqual([5, 1, { callLevel: 9000, barrierLevel: 6000, barrierStatus: "estimate" }]);
+    expect(() => viewed({ ...elsewhere, terms: first.terms }, 4, day[0], evaluation, measured)).toThrow(notOnTheCalls);
+    viewed({ ...elsewhere, terms: first.terms }, 4, day[0], evaluation, under(first, measured));
+    expect(SEEN).toMatchObject({ day: 0, call: 0, barrier: 0, barrierStatus: 4, worst: 1 + 2 * 10 + 1 });
+    // And so for every value asked for against every terms handed over: each of the sixty terms
+    // under each of the ten pairs of levels and each of the six statuses asked for, with no
+    // metrics and with measured ones, whether or not the barrier asked for is the terms' own.
+    // Each time the tallies hold the levels and the status that the terms have, whichever call
+    // level, barrier level, status, place or barrier's place `viewed` was asked for. A tally can
+    // count by a value asked for only while something else holds, as #100 F7's does only while
+    // the metrics are measured. So all of that runs on each day, with an evaluation in each of
+    // the three states, an unavailable one and an unsupported one: twenty times, on the day of
+    // each with that day's measured metrics. The first of the twenty is the control's own day
+    // and evaluation, with the metrics it had.
+    const settled = evaluatedCase("matured", givenRows([]), [], null, 0);
+    const kinds = [evaluation, bare, settled, ...NOT_EVALUATED];
+    expect(kinds.map((kind) => (kind.given.kind === "evaluated" ? `${kind.given.status} ${String(STATES.findIndex((state) => state.schedule === (kind.given as { schedule: string }).schedule && state.provisional === (kind.given as { provisional: boolean }).provisional))}` : kind.given.kind))).toEqual(["live 1", "unknown 2", "matured 0", "unavailable", "unsupported"]);
+    let relabelled = 0;
+    let apart = 0;
+    for (const [dayPlace, [asOf, before]] of DAYS.entries()) {
+      const measuredThen: GivenMetrics | undefined = dayPlace === 0 ? measured : metricsWith([{ ...(CONTROL_METRICS as NonNullable<MetricsSpec>), date: before }])[0];
+      if (measuredThen === undefined) throw new Error("no metrics");
+      const measuredUnder: GivenMetrics[] = LEVELS.slice(0, BARRIERS.length).map((held) => under(held, measuredThen));
+      for (const kind of kinds) {
+        for (const asked of LEVELS) {
+          for (const askedStatus of BARRIER_STATUSES.keys()) {
+            for (const held of LEVELS) {
+              for (const terms of held.terms) {
+                const labelled: Levels = { ...asked, terms: BARRIER_STATUSES.map(() => terms) };
+                const { callLevel, barrierLevel, barrierStatus } = GIVEN.passed(terms);
+                const both: GivenMetrics[] = [none, asked.barrierPlace === held.barrierPlace ? measuredThen : (measuredUnder[held.barrierPlace] as GivenMetrics)];
+                for (const metrics of both) {
+                  viewed(labelled, askedStatus, asOf, kind, metrics);
+                  expect([SEEN.day, CALL_LEVELS[SEEN.call], BARRIERS[SEEN.barrier]?.[0], BARRIER_STATUSES[SEEN.barrierStatus], SEEN.metrics > 0]).toEqual([dayPlace, callLevel, barrierLevel, barrierStatus, metrics !== none]);
+                  relabelled += 1;
+                  if (metrics !== none && asked.barrierPlace !== held.barrierPlace) apart += 1;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    // Of each twentieth, 3,600 views have no metrics and 3,600 have measured ones; 1,800 of the
+    // measured ones are the views with the barrier asked for apart from the terms' own.
+    expect([relabelled, apart]).toEqual([(3_600 + 3_600) * 20, 1_800 * 20]);
+    // A tally can also count by a value asked for only while one other field of the view holds
+    // one of its values (#100 F7): the twenty above have three of the five statuses, two next
+    // events, two lists of rows and one written metrics for a day. So every listed value of every
+    // other field is put in a view whose values asked for are not the terms' own. There are
+    // forty-one turns, as many as the longest list has values. On turn t the evaluation has the
+    // status, the next event and the state in place t of their lists, each list gone round as
+    // often as it takes, and one row with each of its seven fields in place t of its list. The
+    // measured metrics have the worst, the date and the paths in place t of theirs, and the day
+    // is the one in place t. On each turn each of the sixty askings, a pair of levels with a
+    // status, goes with the terms of the pair three places on at the status one place on: neither
+    // level asked for is the terms' own, nor the status, the place or the barrier's place. Each
+    // runs with no metrics and with the measured ones, under the terms' barrier as above, and
+    // each time the tallies hold the levels and the status that the terms have. This is one
+    // other field at one value: two or more of them at once are met only as the turns pair them.
+    const round = <T>(list: readonly T[], place: number): T => list[place % list.length] as T;
+    const metIn: Record<string, Set<number>> = {};
+    const meet = (field: string, place: number): void => void (metIn[field] ??= new Set()).add(place);
+    const rowPlaces = new Int32Array(ROW_FIELDS.length);
+    let turned = 0;
+    let theirOwn = 0;
+    for (let turn = 0; turn < WORSTS.length; turn += 1) {
+      const dayPlace = turn % DAYS.length;
+      const [asOf, before] = DAYS[dayPlace] as [string, string];
+      const rows: RowSpec[] = [{ kind: round(ROW_KINDS, turn), outcome: round(OUTCOMES, turn), payoutCents: round(PAYOUTS, turn), worst: round(WORSTS, turn), scheduleIndex: round(ROW_INDEXES, turn), dateStatus: round(DATE_STATUSES, turn), date: round(ROW_DATES, turn) }];
+      const inTurn = evaluatedCase(round(STATUSES, turn), givenRows(rows), viewRows(rows), round(NEXTS, turn), turn % STATES.length);
+      const [measuredInTurn] = metricsWith([{ date: round([asOf, before], turn), worst: round(WORSTS.slice(1), turn) as WorstSpec, unverified: round(UNVERIFIED, turn) }]);
+      if (measuredInTurn === undefined) throw new Error("no metrics");
+      for (const asked of LEVELS) {
+        const held = round(LEVELS, asked.place + 3);
+        for (const askedStatus of BARRIER_STATUSES.keys()) {
+          const terms = round(held.terms, askedStatus + 1);
+          const labelled: Levels = { ...asked, terms: BARRIER_STATUSES.map(() => terms) };
+          const { callLevel, barrierLevel, barrierStatus } = GIVEN.passed(terms);
+          if (callLevel === asked.callLevel || barrierLevel === asked.barrierLevel || barrierStatus === BARRIER_STATUSES[askedStatus] || held.place === asked.place || held.barrierPlace === asked.barrierPlace) theirOwn += 1;
+          const both: GivenMetrics[] = [none, under(held, measuredInTurn)];
+          for (const metrics of both) {
+            viewed(labelled, askedStatus, asOf, inTurn, metrics);
+            expect([SEEN.day, CALL_LEVELS[SEEN.call], BARRIERS[SEEN.barrier]?.[0], BARRIER_STATUSES[SEEN.barrierStatus], SEEN.metrics > 0]).toEqual([dayPlace, callLevel, barrierLevel, barrierStatus, metrics !== none]);
+            turned += 1;
+            // What each view held, as places in the lists, read from what was given.
+            rowFields(rowCode(SEEN.rows[0] as Row), rowPlaces);
+            for (const [field, place] of [SEEN.day, SEEN.evaluation, SEEN.next, SEEN.state, ...rowPlaces].entries()) meet(["day", "status", "next event", "state", "row kind", "row outcome", "row payout", "row worst", "row index", "row date status", "row date"][field] as string, place);
+            if (metrics !== none) for (const [field, place] of [SEEN.worst, SEEN.date, SEEN.paths].entries()) meet(["worst", "date", "paths"][field] as string, place);
+          }
+        }
+      }
+    }
+    // Forty-one turns of sixty askings, each with no metrics and with measured ones; no asking met
+    // a value of its own in the terms; and every value of each of the fourteen lists was in a view.
+    expect([turned, theirOwn]).toEqual([41 * 60 * 2, 0]);
+    expect(Object.fromEntries(Object.entries(metIn).map(([field, met]) => [field, met.size]))).toEqual({ day: 4, status: 5, "next event": 33, state: 3, "row kind": 2, "row outcome": 6, "row payout": 3, "row worst": 41, "row index": 20, "row date status": 6, "row date": 5, worst: 40, date: 2, paths: 4 });
     const asAsked = { day: 0, call: 0, barrier: 0, barrierStatus: 2 };
     viewed(first, 2, day[0], evaluation, measured, asGiven);
     expect(SEEN).toMatchObject(asAsked);
-    for (const [name, part, field, value, seen] of shifting(first.terms[2] as Terms)) {
-      viewed(first, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
-        let view: ReturnType<typeof alertView> | undefined;
-        changedFor(part, field, value, () => (view = asGiven(terms, closes, asOf, givenCalendar)));
-        return view as ReturnType<typeof alertView>;
-      });
-      expect(SEEN, name).toMatchObject({ ...asAsked, ...seen });
-      calls.push([
-        `${name} changed for the second call`,
-        "the two functions passed the same levels and status",
+    for (const [name, part, field, value] of shifting(own.terms[2] as Terms)) {
+      // After both calls, and still so when `viewed` reads what was given: it passes, as asked.
+      const kept = part[field];
+      try {
+        viewed(own, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
+          const view = asGiven(terms, closes, asOf, givenCalendar);
+          part[field] = value;
+          return view;
+        });
+        expect([part[field], { ...SEEN }], name).toMatchObject([value, asAsked]);
+      } finally {
+        part[field] = kept;
+      }
+      // For one call, or for both. The status is a document's on the terms these run on, so it is changed to an advisor's.
+      const during = (terms: Terms, run: () => void): void => {
+        const [, shifted] = shifting(terms).find(([other]) => other === name) ?? [];
+        changedFor(shifted as Part, field, value === "document" ? "advisor" : value, run);
+      };
+      shifted.push([
+        `${name} changed for the first call`,
+        ENTERED[0],
         calling((terms, closes, asOf, givenCalendar) => {
-          evaluateNote(terms, givenCalendar, closes, asOf);
-          const [, shifted] = shifting(terms).find(([other]) => other === name) ?? [];
-          changedFor(shifted as Part, field, value === "document" ? "advisor" : value, () => void noteMetrics(terms, closes, asOf));
+          during(terms, () => void evaluateNote(terms, givenCalendar, closes, asOf));
+          noteMetrics(terms, closes, asOf);
         }),
       ]);
+      shifted.push([
+        `${name} changed for the second call`,
+        ENTERED[1],
+        calling((terms, closes, asOf, givenCalendar) => {
+          evaluateNote(terms, givenCalendar, closes, asOf);
+          during(terms, () => void noteMetrics(terms, closes, asOf));
+        }),
+      ]);
+      shifted.push([`${name} changed for both calls`, ENTERED.join("; "), calling((terms, closes, asOf, givenCalendar) => during(terms, () => void [evaluateNote(terms, givenCalendar, closes, asOf), noteMetrics(terms, closes, asOf)]))]);
     }
-    // alertView itself, with every advisor status a document's while it runs.
-    viewed(first, 2, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => {
-      let view: ReturnType<typeof alertView> | undefined;
-      changedFor(terms.barrier.level as unknown as Part, "status", "document", () => (view = alertView(terms, closes, asOf, givenCalendar)));
-      return view as ReturnType<typeof alertView>;
-    });
-    expect([SEEN.barrierStatus, first.terms[2]?.barrier.level.status]).toEqual([1, "advisor"]);
-    viewed(first, 1, day[0], evaluation, measured, asGiven);
+    // alertView itself, with the barrier level's status another while it runs and put back before
+    // it returns (#97, F20): an advisor's as a document's; and under barrier level 7000 on
+    // 2028-01-14 a primary one as a user's and a user's as a primary one, which the real engine
+    // answers differently. The view is the expected one and the two calls agree with each other,
+    // but neither was passed the status the adapter was given, and the terms end as they began.
+    const [, sevenThousand] = LEVELS;
+    if (sevenThousand === undefined) throw new Error("the lists are empty");
+    expect([sevenThousand.barrierLevel, day[0]]).toEqual([7000, "2028-01-14"]);
+    const ownSevenThousand = unfrozen(sevenThousand);
+    const swaps: Array<[levels: Levels, statusPlace: number, status: BarrierStatus]> = [[own, 2, "document"], [ownSevenThousand, 0, "user"], [ownSevenThousand, 3, "primary"]];
+    for (const [levels, statusPlace, status] of swaps) {
+      const swapping: typeof alertView = (terms, closes, asOf, givenCalendar) => {
+        let view: ReturnType<typeof alertView> | undefined;
+        changedFor(terms.barrier.level as unknown as Part, "status", status, () => (view = alertView(terms, closes, asOf, givenCalendar)));
+        return view as ReturnType<typeof alertView>;
+      };
+      expect(() => viewed(levels, statusPlace, day[0], evaluation, measured, swapping), status).toThrow(new RegExp(`: not so: ${ENTERED.join("; ")}$`));
+      expect([GIVEN.evaluateNote.passed.barrierStatus, GIVEN.noteMetrics.passed.barrierStatus, levels.terms[statusPlace]?.barrier.level.status], status).toEqual([status, status, BARRIER_STATUSES[statusPlace]]);
+    }
+    // The thirteen calls made another way run on the crosses' frozen terms, as before; the nine
+    // changes of the terms around the calls run on the terms that are not frozen.
+    expect([calls.length, shifted.length]).toEqual([13, 3 + 6]);
     let failed = 0;
-    for (const [name, check, adapter] of calls) {
-      // It fails on the one check named, and on no other.
-      expect(() => viewed(first, 1, day[0], evaluation, measured, adapter), name).toThrow(new RegExp(`: not so: ${check}$`));
-      failed += 1;
-      // And between them the adapter that calls as alertView does still passes.
+    for (const [levels, adapters] of [[first, calls], [own, shifted]] as const) {
+      viewed(levels, 1, day[0], evaluation, measured, asGiven);
+      for (const [name, check, adapter] of adapters) {
+        // It fails on the one check named, or on the two when the change is for both calls, and on no other.
+        expect(() => viewed(levels, 1, day[0], evaluation, measured, adapter), name).toThrow(new RegExp(`: not so: ${check}$`));
+        failed += 1;
+        // And between them the adapter that calls as alertView does still passes.
+        viewed(levels, 1, day[0], evaluation, measured, asGiven);
+      }
+    }
+    expect(failed).toBe(13 + 3 + 6);
+    // What the crosses hand over cannot be changed for a call and put back (#100 F4). On the
+    // frozen terms, closes and calendar, an adapter that tries one of these changes does not get
+    // past it: the change throws, before both calls, which would be for both or for the first,
+    // and between them, which would be for the second. Each is a change, as it shows on copies
+    // that are not frozen. So both functions were passed what the adapter was given in every
+    // field, and not only in the three that are copied.
+    const at = (whole: unknown, ...names: PropertyKey[]): Part => names.reduce<unknown>((part, name) => (part as Part)[name], whole) as Part;
+    const listAt = (whole: unknown, ...names: PropertyKey[]): unknown[] => at(whole, ...names) as unknown as unknown[];
+    const tries: Array<[name: string, change: (terms: unknown, closes: unknown, givenCalendar: unknown) => unknown]> = [
+      ["the status of the call level", (terms) => (at(terms, "call", "level").status = "user")],
+      ["the call level", (terms) => (at(terms, "call", "level").value = 10002)],
+      ["the months before the first call", (terms) => (at(terms, "call", "non_call_months").value = 3)],
+      ["the status of the barrier level", (terms) => (at(terms, "barrier", "level").status = "user")],
+      ["the barrier level", (terms) => (at(terms, "barrier", "level").value = 7000)],
+      ["how the barrier is observed", (terms) => (at(terms, "barrier", "observation").value = "continuous")],
+      ["a member's initial level", (terms) => (at(terms, "underlyings", "members", 1, "initial").value = "80.51")],
+      ["the status of a member's initial level", (terms) => (at(terms, "underlyings", "members", 1, "initial").status = "user")],
+      ["a member's ticker", (terms) => (at(terms, "underlyings", "members", 0).ticker = "ZULU")],
+      ["a member left out", (terms) => listAt(terms, "underlyings", "members").pop()],
+      ["the premium's rate", (terms) => (at(terms, "premium", "rate_per_year").value = 851)],
+      ["the maturity date", (terms) => (at(terms, "dates", "maturity").value = "2031-03-04")],
+      ["the final valuation date", (terms) => (at(terms, "dates", "final_valuation").value = "2031-02-25")],
+      ["an observation date", (terms) => (at(terms, "dates", "observation_schedule", 5).value = "2027-12-02")],
+      ["the status of an observation date", (terms) => (at(terms, "dates", "observation_schedule", 5).status = "user")],
+      ["an observation left out", (terms) => listAt(terms, "dates", "observation_schedule").pop()],
+      ["an observation added", (terms) => listAt(terms, "dates", "observation_schedule").push({ value: "2031-02-27", status: "user" })],
+      ["a field added to the terms", (terms) => (at(terms).extra = null)],
+      ["a part taken from the terms", (terms) => delete at(terms).premium],
+      ["the first close replaced by the second", (_terms, closes) => (listAt(closes)[0] = listAt(closes)[1])],
+      ["a close's value", (_terms, closes) => (at(closes, 0).value = "0.01")],
+      ["a close's date", (_terms, closes) => (at(closes, 0).date = "2026-08-28")],
+      ["a close's ticker", (_terms, closes) => (at(closes, 0).ticker = "BRVO")],
+      ["a close left out", (_terms, closes) => listAt(closes).pop()],
+      ["a close added", (_terms, closes) => listAt(closes).push({ ...at(closes, 0), date: "2031-03-04" })],
+      ["the closes in another order", (_terms, closes) => listAt(closes).reverse()],
+      ["no closes", (_terms, closes) => (listAt(closes).length = 0)],
+      ["a closure of the calendar left out", (_terms, _closes, givenCalendar) => listAt(givenCalendar, "closures").pop()],
+      ["a closure's date", (_terms, _closes, givenCalendar) => (at(givenCalendar, "closures", 0).date = "2001-01-02")],
+      ["the calendar's last year", (_terms, _closes, givenCalendar) => (at(givenCalendar).toYear = 2027)],
+    ];
+    expect(new Set(tries.map(([name]) => name)).size).toBe(tries.length);
+    const handedOver = [first.terms[1], CLOSES, cal];
+    const asHandedOver = JSON.stringify(handedOver);
+    let tried = 0;
+    for (const [name, change] of tries) {
+      const copies = structuredClone(handedOver);
+      change(copies[0], copies[1], copies[2]);
+      expect(JSON.stringify(copies) === asHandedOver, name).toBe(false);
+      for (const between of [false, true]) {
+        const trying = calling((terms, closes, asOf, givenCalendar) => {
+          if (between) evaluateNote(terms, givenCalendar, closes, asOf);
+          change(terms, closes, givenCalendar);
+          if (!between) evaluateNote(terms, givenCalendar, closes, asOf);
+          noteMetrics(terms, closes, asOf);
+        });
+        expect(() => viewed(first, 1, day[0], evaluation, measured, trying), name).toThrow(TypeError);
+        tried += 1;
+      }
       viewed(first, 1, day[0], evaluation, measured, asGiven);
     }
-    expect(failed).toBe(13 + 3);
+    expect([tries.length, tried, JSON.stringify(handedOver) === asHandedOver]).toEqual([30, 60, true]);
     // alertView itself, called on a copy of the terms, on another day, or twice.
     expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => alertView({ ...terms }, closes, asOf, givenCalendar))).toThrow(": not so: evaluateNote given the terms; noteMetrics given the terms");
     expect(() => viewed(first, 1, day[0], evaluation, measured, (terms, closes, asOf, givenCalendar) => ({ ...alertView(terms, closes, otherDay[0], givenCalendar), asOf }))).toThrow(": not so: evaluateNote given the day; noteMetrics given the day");
@@ -1324,6 +1670,9 @@ describe("AC8: alertView copies given engine results, at every listed value of e
     const passed = GIVEN.passed(first.terms[1]);
     const given = measured.given[0] as Metrics;
     const evaluated = evaluation.given as Extract<EngineResult, { kind: "evaluated" }>;
+    // A list with no place of its own, on a prototype that holds these paths in its places (#100 F8). It is a list, it is frozen, and it reads as the listed one.
+    const inherited = (...paths: string[]): string[] => Object.freeze(Object.setPrototypeOf(new Array<string>(paths.length), Object.freeze(Object.assign(Object.create(Array.prototype) as object, { ...paths })))) as string[];
+    expect([[...inherited("call.level", "barrier.level")], Array.isArray(inherited("dates.maturity")), Object.isFrozen(inherited("dates.maturity")), Object.keys(inherited("dates.maturity"))]).toEqual([["call.level", "barrier.level"], true, true, []]);
     const notListed: Array<[what: string, read: (value: unknown) => void, values: unknown[]]> = [
       ["a call level", (callLevel) => see({ ...passed, callLevel }, day[0], evaluated, given), [8999, 10003, "9000", null, undefined]],
       ["a barrier level", (barrierLevel) => see({ ...passed, barrierLevel }, day[0], evaluated, given), [5999, 7001, "6000", null, undefined]],
@@ -1339,9 +1688,25 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       ["an evaluation in a state", (schedule) => see(passed, day[0], frozen({ ...givenEvaluated("live", [], null, 0), schedule }) as EngineResult, given), ["estimated", null]],
       ["an evaluation in a state", (provisional) => see(passed, day[0], frozen({ ...evaluated, provisional }) as EngineResult, given), [false, 1, "true", undefined]],
       ["an evaluation in a state", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), [[]]],
+      // Paths that are not a list (#97, F15): text, or an object with a length and places. Each is
+      // frozen and has the length that the state it is given in asks for, one path when the
+      // evaluation is provisional and none when it is not, so only what it is can stop the reading.
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), ["y", { 0: "dates.maturity", length: 1 }]],
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...givenEvaluated("live", [], null, 0), unverified }) as EngineResult, given), ["", { length: 0 }]],
+      // Paths that are not the state's (#100 F2, F5). Each is a frozen list with a path, as a
+      // provisional evaluation has, so only what it holds can stop the reading: an empty place,
+      // text with no character, a path the metrics list, the state's path twice, and the state's
+      // path after another. The last list is given on an estimated schedule.
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), [Array<string>(1), [""], ["barrier.level"], ["dates.maturity", "dates.maturity"], ["barrier.level", "dates.maturity"]]],
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...givenEvaluated("live", [], null, 2), unverified }) as EngineResult, given), [["barrier.level"]]],
+      // The listed paths in places that are not the list's own (#100 F8), for the evaluation and for the metrics.
+      ["an evaluation's list of unverified paths", (unverified) => see(passed, day[0], frozen({ ...evaluated, unverified }) as EngineResult, given), [inherited("dates.maturity")]],
+      ["a list of unverified paths", (unverified) => see(passed, day[0], evaluated, frozen({ ...given, unverified }) as MetricsResult), [inherited("call.level", "barrier.level")]],
       ["a kind of metrics", (kind) => see(passed, day[0], evaluated, frozen({ ...given, kind }) as MetricsResult), ["unsupported", null, undefined]],
       ["a date of the metrics", (date) => see(passed, day[0], evaluated, frozen({ ...given, date }) as MetricsResult), ["2028-01-12", null, undefined]],
       ["a list of unverified paths", (unverified) => see(passed, day[0], evaluated, frozen({ ...given, unverified }) as MetricsResult), [["barrier.level", "call.level"], ["call.level"], ["", "", "", ""]]],
+      // The same for the metrics (#97, F15): text with no character, which spreads to the listed empty list, and objects that hold a listed list's length and paths.
+      ["a list of unverified paths", (unverified) => see(passed, day[0], evaluated, frozen({ ...given, unverified }) as MetricsResult), ["", { length: 0 }, { 0: "call.level", 1: "barrier.level", length: 2 }]],
       ["a ticker", (ticker) => see(passed, day[0], evaluated, frozen({ ...given, worst: { ...given.worst, ticker } }) as MetricsResult), ["ZULU", null]],
       ["a ratio", (ratio) => see(passed, day[0], evaluated, frozen({ ...given, worst: { ...given.worst, ratio } }) as MetricsResult), ["1/7", "6000/10000", null]],
     ];
@@ -1365,7 +1730,7 @@ describe("AC8: alertView copies given engine results, at every listed value of e
         stopped += 1;
       }
     }
-    expect(stopped).toBe(85);
+    expect(stopped).toBe(85 + 7 + 6 + 2);
     // Such a row passes the comparison, since the view has what was given; reading the rows stops.
     for (const [field, what, values] of ofRow.slice(0, 3)) {
       const rows = [{ ...row, [field]: values[0] } as RowSpec];
@@ -1373,10 +1738,12 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       expect(() => readRows(SEEN.rows), what).toThrow(`alertView was given ${what} that is not a listed one`);
     }
     // What is read after the call cannot have changed since it was given: one part that is not frozen stops the reading.
+    // These are read directly, with no call; the parts changed around a call follow them.
     const loose: Array<[what: string, read: () => void]> = [
       ["a given evaluation", () => see(passed, day[0], { ...evaluated }, given)],
       ["a given next event", () => see(passed, day[0], Object.freeze({ ...evaluated, next: { ...evaluated.next } }) as EngineResult, given)],
       ["a given list of rows", () => see(passed, day[0], Object.freeze({ ...evaluated, rows: [...evaluated.rows] }), given)],
+      ["a given evaluation's list of unverified paths", () => see(passed, day[0], Object.freeze({ ...evaluated, unverified: [...evaluated.unverified] }), given)],
       ["a given metrics", () => see(passed, day[0], evaluated, { ...given })],
       ["a given list of unverified paths", () => see(passed, day[0], evaluated, Object.freeze({ ...given, unverified: [...given.unverified] }))],
       ["a given worst", () => see(passed, day[0], evaluated, Object.freeze({ ...given, worst: { ...given.worst } }))],
@@ -1385,6 +1752,135 @@ describe("AC8: alertView copies given engine results, at every listed value of e
       ["a given list of rows", () => void readRows([...evaluated.rows])],
     ];
     for (const [what, read] of loose) expect(read, what).toThrow(`${what} is not frozen`);
+    // The same through `viewed` (#97, F21): a provisional evaluation given with no path, in a list
+    // that is not frozen, and a path added to the list once alertView has returned. Read then, the
+    // evaluation would pass as a listed state; as given, provisional with no path, it is in none.
+    const late: string[] = [];
+    const lateCase: Case = { ...evaluation, given: Object.freeze({ ...evaluated, unverified: late }) };
+    const adding: typeof alertView = (terms, closes, asOf, givenCalendar) => {
+      const view = alertView(terms, closes, asOf, givenCalendar);
+      late.push("dates.maturity");
+      return view;
+    };
+    expect(() => viewed(first, 1, day[0], lateCase, measured, adding)).toThrow("a given evaluation's list of unverified paths is not frozen");
+    expect([GIVEN.evaluateNote.gave === lateCase.given, late]).toEqual([true, ["dates.maturity"]]);
+    // And frozen once it is changed (#100 F3). Each part that `fixed` is called on is given
+    // loose, in a result that is frozen everywhere else, changed to another listed value once
+    // alertView has returned, and frozen then. The view is the one written, since alertView
+    // copied what it was given; read afterwards the part is frozen and holds a listed value, so
+    // only what the function saw as it handed the part over can stop the reading. A row and its
+    // worst are read with the rows, after `viewed` has passed.
+    const [firstRow, secondRow] = evaluated.rows as [Row, Row];
+    const lately: Array<[what: string, make: () => { result: EngineResult | MetricsResult; part: Part; change: () => void }, withTheRows?: boolean]> = [
+      ["a given evaluation", () => ((part) => ({ result: part as unknown as EngineResult, part, change: () => (part.status = "called") }))({ ...evaluated } as Part)],
+      ["a given next event", () => ((part) => ({ result: Object.freeze({ ...evaluated, next: part as unknown as NextEvent }), part, change: () => (part.date = null) }))({ ...evaluated.next } as Part)],
+      ["a given evaluation's list of unverified paths", () => ((part) => ({ result: Object.freeze({ ...evaluated, unverified: part }), part: part as unknown as Part, change: () => part.push("dates.maturity") }))([] as string[])],
+      ["a given list of rows", () => ((part) => ({ result: Object.freeze({ ...evaluated, rows: part }), part: part as unknown as Part, change: () => part.pop() }))([...evaluated.rows])],
+      ["a given row", () => ((part) => ({ result: Object.freeze({ ...evaluated, rows: Object.freeze([firstRow, part as unknown as Row]) as Row[] }), part, change: () => (part.outcome = "called") }))({ ...secondRow } as Part), true],
+      ["a given worst", () => ((part) => ({ result: Object.freeze({ ...evaluated, rows: Object.freeze([firstRow, Object.freeze({ ...secondRow, worst: part as unknown as Row["worst"] })]) as Row[] }), part, change: () => (part.ratio = "19/20") }))({ ...secondRow.worst } as Part), true],
+      ["a given metrics", () => ((part) => ({ result: part as unknown as MetricsResult, part, change: () => (part.date = day[0]) }))({ ...given } as Part)],
+      ["a given list of unverified paths", () => ((part) => ({ result: Object.freeze({ ...given, unverified: part }), part: part as unknown as Part, change: () => part.shift() }))([...given.unverified])],
+      ["a given worst", () => ((part) => ({ result: Object.freeze({ ...given, worst: part as unknown as Metrics["worst"] }), part, change: () => (part.ticker = "ALFA") }))({ ...given.worst } as Part)],
+    ];
+    let latelyChanged = 0;
+    for (const [what, make, withTheRows] of lately) {
+      const { result, part, change } = make();
+      const lateEvaluation: Case = result.kind === "metrics" ? evaluation : { ...evaluation, given: result as EngineResult };
+      const lateMetrics: GivenMetrics = result.kind === "metrics" ? { ...measured, given: [result] } : measured;
+      const before = JSON.stringify(part);
+      expect(() => {
+        viewed(first, 1, day[0], lateEvaluation, lateMetrics, (terms, closes, asOf, givenCalendar) => {
+          const view = alertView(terms, closes, asOf, givenCalendar);
+          change();
+          Object.freeze(part);
+          latelyChanged += 1;
+          return view;
+        });
+        if (withTheRows === true) readRows(SEEN.rows);
+      }, what).toThrow(`${what} was not frozen when it was given`);
+      expect([Object.isFrozen(part), JSON.stringify(part) === before], what).toEqual([true, false]);
+    }
+    expect(latelyChanged).toBe(9);
+    // And plain as it was given (#100 F8, F9). A part can be frozen as the adapter returns, or
+    // all along, and still read otherwise than it did for the view: through a prototype made for
+    // it, through a getter, under a field that is not listed when the result is enumerated, or
+    // because the first function handed it over loose and it was frozen by the second. Each
+    // part below is given through `viewed` in such a result. The view is the one written, and
+    // what the part reads afterwards is a listed value. So only what the function saw as it
+    // handed the part over can stop the reading, on the check that names what it saw.
+    const NOT_FROZEN = "was not frozen when it was given";
+    const NOT_ORDINARY = "was not an ordinary object or list when it was given";
+    const NOT_HELD = "had a field that is not held as a value when it was given";
+    const taking =
+      (after: () => void): typeof alertView =>
+      (terms, closes, asOf, givenCalendar) => {
+        const view = alertView(terms, closes, asOf, givenCalendar);
+        after();
+        return view;
+      };
+    const withEvaluation = (result: object): Case => ({ ...evaluation, given: result as EngineResult });
+    const withMetrics = (result: object): GivenMetrics => ({ ...measured, given: [result as MetricsResult] });
+    // A path in no place of the list's own: the evaluation's one path is read from a prototype.
+    const inheritedPaths = inherited("dates.maturity");
+    // A worst whose ratio is its prototype's, which is changed once the view is taken.
+    const holder = { ratio: "3/5" };
+    const inheritedWorst = Object.freeze(Object.create(holder, { ticker: { value: "CHRL", enumerable: true } })) as Metrics["worst"];
+    // The evaluation's list of paths under a field that is not enumerated: empty as it is given, and given its path and frozen once the view is taken.
+    const hiddenPaths: string[] = [];
+    // One worst in a row and in the metrics, loose as evaluateNote hands the row over, then changed to the metrics' worst and frozen before noteMetrics hands the metrics over.
+    const shared = { ...secondRow.worst } as { ticker: string; ratio: string };
+    const sharedEvaluation = Object.freeze({ ...evaluated, rows: Object.freeze([firstRow, Object.freeze({ ...secondRow, worst: shared })]) as Row[] });
+    const sharedMetrics = Object.freeze({ ...given, worst: shared });
+    // A worst whose ratio is a getter, which answers 3/5 until the view is taken and 19/20 after.
+    let taken = false;
+    const answering = Object.freeze({
+      ticker: "CHRL",
+      get ratio() {
+        return taken ? "19/20" : "3/5";
+      },
+    });
+    const plain: Array<[name: string, what: string, found: string, evaluation: Case, metrics: GivenMetrics, adapter: typeof alertView, reads: () => unknown, read: unknown]> = [
+      ["a path read from a prototype", "a given evaluation's list of unverified paths", NOT_ORDINARY, withEvaluation(Object.freeze({ ...evaluated, unverified: inheritedPaths })), measured, alertView, () => [Object.isFrozen(inheritedPaths), Object.hasOwn(inheritedPaths, 0), inheritedPaths[0]], [true, false, "dates.maturity"]],
+      ["a worst's ratio read from a prototype", "a given worst", NOT_ORDINARY, evaluation, withMetrics(Object.freeze({ ...given, worst: inheritedWorst })), taking(() => (holder.ratio = "19/20")), () => [Object.isFrozen(inheritedWorst), Object.hasOwn(inheritedWorst, "ratio"), inheritedWorst.ratio], [true, false, "19/20"]],
+      [
+        "a list of paths under a field that is not enumerated",
+        "a given evaluation's list of unverified paths",
+        NOT_FROZEN,
+        withEvaluation(Object.freeze(Object.defineProperty({ ...evaluated }, "unverified", { value: hiddenPaths, enumerable: false }))),
+        measured,
+        taking(() => void [hiddenPaths.push("dates.maturity"), Object.freeze(hiddenPaths)]),
+        () => [Object.isFrozen(hiddenPaths), hiddenPaths],
+        [true, ["dates.maturity"]],
+      ],
+      [
+        "a worst in a row and in the metrics, changed between the two calls",
+        "a given worst",
+        NOT_FROZEN,
+        withEvaluation(sharedEvaluation),
+        withMetrics(sharedMetrics),
+        calling((terms, closes, asOf, givenCalendar) => {
+          evaluateNote(terms, givenCalendar, closes, asOf);
+          Object.freeze(Object.assign(shared, given.worst));
+          noteMetrics(terms, closes, asOf);
+        }),
+        () => [Object.isFrozen(shared), shared, secondRow.worst, given.worst],
+        [true, { ticker: "CHRL", ratio: "3/5" }, { ticker: "BRVO", ratio: "9499/10000" }, { ticker: "CHRL", ratio: "3/5" }],
+      ],
+      ["a worst's ratio behind a getter", "a given worst", NOT_HELD, evaluation, withMetrics(Object.freeze({ ...given, worst: answering })), taking(() => (taken = true)), () => [Object.isFrozen(answering), answering.ratio], [true, "19/20"]],
+    ];
+    let plainStopped = 0;
+    for (const [name, what, found, evaluationCase, metricsCase, adapter, reads, read] of plain) {
+      expect(() => viewed(first, 1, day[0], evaluationCase, metricsCase, adapter), name).toThrow(new RegExp(`^${what} ${found}$`));
+      expect(reads(), name).toEqual(read);
+      plainStopped += 1;
+    }
+    expect(plainStopped).toBe(5);
+    // A part is kept for the view it was loose in, and not for good. The shared worst is frozen
+    // now: handed over again in a view of its own, with the view written for what it holds, it
+    // passes and its row is read.
+    const [oneRow, otherRow] = CONTROL_ROWS as [RowSpec, RowSpec];
+    viewed(first, 1, day[0], { ...withEvaluation(sharedEvaluation), view: viewEvaluated("live", viewRows([oneRow, { ...otherRow, worst: { ticker: "CHRL", ratio: "3/5" } }]), CONTROL_NEXT) }, withMetrics(sharedMetrics));
+    expect([SEEN.worst, [...rowFields(rowCode(SEEN.rows[1] as Row), new Int32Array(7))][3]]).toEqual([1 + 2 * 10 + 1, 1 + 2 * 10 + 1]);
     // And after all of them alertView still passes.
     viewed(first, 1, day[0], evaluation, measured);
   });
