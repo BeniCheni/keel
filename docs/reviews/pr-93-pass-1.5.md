@@ -516,3 +516,18 @@ Then message the PM session (`local_32d48da0-d342-45d7-9361-317e1ed25b3c`) with:
 - the full executive brief as text, the handoff block included;
 - each finding's number, group, severity and status.
 ````
+
+## The records PR's merge
+
+Added by the PM on 2026-12-19 (America/New_York), in #100's records PR. #98 recorded this PR and #96.
+
+- **The merge:** #98 merged at 18:12:58 EST on 2026-12-17 (23:12:58Z) as squash `231737b565fbc636e182b5a6ddac603c6370f2be`, from reviewed head `1e5a103f8feddbb1926e621a709a2308f7a65016` (`gh pr view 98 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`).
+  - Its parent is `cc87004`, #93's squash, and its tree is `e520839d503b8d7c8165d4f69f30cd6517364d69`, the reviewed head's (`git rev-parse '231737b^' '231737b^{tree}' '1e5a103^{tree}'`).
+  - It changes 8 files, with 1,066 insertions (`git diff --shortstat 231737b^ 231737b`).
+  - It carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B 231737b | grep -i co-authored-by`).
+- **CI on the push to `main`:** run 50180819060, attempt 1, completed `success` (started 23:13:01Z), with all six check-runs `success` (`gh api repos/BeniCheni/keel/commits/231737b565fbc636e182b5a6ddac603c6370f2be/check-runs`). The reviewed head `1e5a103` also had six of six `success`, after Beni's re-run of the cancelled macOS Node 26 cell (attempt 2 of run 50110128522).
+- **The reviews,** three Codex comments on #98, all with GPT-6.2 Sol at High requested:
+  - The records cold read ([7811967039](https://github.com/BeniCheni/keel/pull/98#issuecomment-7811967039)), posted at 11:01:28 EST on 2026-12-17 at `7b4e35b`, neither model nor effort reported, said Mergeable after fixes. F1 (Medium): `pr-93-pass-1.5.md:279` said the squash and reviewed head share a tree, which they do not. F2 (Low): the PR body's check command was missing its two post-run counts.
+  - Its first re-read ([7815553737](https://github.com/BeniCheni/keel/pull/98#issuecomment-7815553737)), at 13:00:16 EST at `1e5a103` (model and effort observed), said Mergeable after fixes: F1 to F3 fixed, F4 (Medium) open, because the body's command treated a failed read as a clean one. F3 (Low) was that command not passing a failing `pnpm verify` on.
+  - Its second re-read ([7823861108](https://github.com/BeniCheni/keel/pull/98#issuecomment-7823861108)), at 17:57:52 EST at `1e5a103` (neither reported), said Mergeable: F1 to F4 fixed. F2 to F4 were fixed in the PR body only.
+- **Findings:** F1 to F4.

@@ -65,3 +65,7 @@ Beni merged #96 at 15:17:59 EST on 2026-12-16 (20:17:59Z) as squash `e9f583ef872
 The squash message is #96's PR body (`git log -1 --format=%B e9f583e`, 6,580 bytes), not the handoff block's message. It has one trailer, `Co-authored-by: Claude <noreply@anthropic.com>`. The `Codex <noreply@openai.com>` trailer that the handoff block names for Passes 1 and 2 is missing, as on #88. The squash message quotes the first commit's "one exception" wording only in describing what the second commit corrected (its line 77). A merged commit is not rewritten. This is recorded here and carried to the records PR.
 
 CI on `main` at `e9f583e`, read by the PM on 2026-12-16 at 22:15 EST: push run 49895130403 succeeded, and `verify`, both ubuntu cells, both macOS cells and `swift` all report `success` (`gh api repos/BeniCheni/keel/commits/e9f583ef8723be150c5c27e12a1284fb0a0019e5/check-runs`; `verify` completed at 20:31:34Z). This merge line was added in #93's records PR.
+
+## The records PR's merge
+
+Added by the PM on 2026-12-19 (America/New_York), in #100's records PR. This brief's records PR is #98, which also recorded #93. Its merge, its reviews and its CI are in `pr-93-pass-1.5.md`, under "The records PR's merge".
