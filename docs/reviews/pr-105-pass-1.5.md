@@ -53,3 +53,44 @@ Every disposition rests on a run in this session or on reading lines at the head
 ## What the re-read gets
 
 Codex re-reads the commit that adds this brief, at the head that `git ls-remote` shows for `docs/s00.3-spec`, by R105.1, and checks each fix above against its finding. Decisions 6 to 9, the Records section, the replay cases and the validator's conditions stay the PM's, open on their merits.
+
+## After re-read 1
+
+Written by the PM on 2026-12-20 (America/New_York), after reading Codex's re-read 1, [7891287386](https://github.com/BeniCheni/keel/pull/105#issuecomment-7891287386), at head `d918666173d3144dcb81e005fc93f6f771964c5c`. It found F2, F4 to F8 and F10 to F13 fixed; F1, F3 (High) and F9 open in part; and three new Mediums, F14 to F16. The PM reproduced all six and accepts all six. They are fixed in one Claude commit, the one that adds this section.
+
+### Probes
+
+Each ran in this session on elenchus at `d492bcc`, or on Git alone. `replay-probe.mjs` and `round-probe.mjs` are both printed in the PR body.
+
+| Probe | Result |
+| --- | --- |
+| Case 24d: round two's 1.7 starts after a commit that no record lists | `check` prints no `FAIL` at any point, and `status` names `authorize` |
+| The same late start in round one | `FAIL sha-chain` on Pass 1.7, so only later rounds have the gap |
+| Case 24e: the other vendor wrote every fix, and the 1.7 names that vendor's runtime | No `FAIL` |
+| `round-probe.mjs`, the validator's new Pass 1.7 conditions on commits in a temporary Git repository, with `main` merged in | 10 records for each of a Claude and a Codex build. The 3 right ones are accepted, and the 7 wrong ones refused, each for its own reason: a left-out commit, a left-out merge, a late start, the other vendor's commit listed, the other vendor's commit under its own runtime, the wrong runtime, and a commit after the record |
+| Case 32: a redesign after Pass 2, and after Pass 2.5. The fresh Pass 1 opens a finding and needs no commit | Right after the fresh Pass 1, `FAIL finding-carry` on each later record. All clear once 1.7 is corrected and Pass 2, and Pass 2.5 if it had recorded, record again |
+| Case 33: the same without Pass 2's new record; and with the 1.7 correction marked `reread` | `FAIL finding-carry` on Pass 2 to the end; `FAIL schema` |
+| The preflight rule, before each Pass 2 and Pass 2.5 record of the reviews that are in order | 45 preflights, none stopped by a `FAIL` that names an earlier pass |
+| `schema/seat-record-1.2.json`, `source`, `recommended_by` and `confirmed_by` | Free strings |
+| `.claude/skills/keel-pr-review/SKILL.md`, section 1 step 1 | Fetches `title,body` before the diff is read |
+| `status` on a review whose Pass 2.5 has not recorded | Names Pass 2.5. Pass 3 is next only once that record is posted |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F1 | Medium | accept | Reproduced by reading Scope 5 against Records. | Scope 5 and Records' Rounds say the same: a first round always ends with a Pass 1.7 record, and a later one only if it moved the head. It counts either way. |
+| F3 | High | accept | Reproduced, cases 24d and 24e. Both commands trust the start and the runtime the record gives. | The validator compares a Pass 1.7 record with Git, from a start and a vendor that the reader supplies and never takes from the record. The poster runs it before posting, Pass 2 and Pass 2.5 before they read, and Pass 2.5 once for every round. AC6 tests each condition in a temporary repository, on both builds. |
+| F9 | Medium | accept | Reproduced, above. | The validator fixes every `source` and `route` value, and a Pass 0 or 1.5 record has no free text left. The skill's section 1 step 1 stops fetching the title and body, and every fresh Pass 1 opens them after its own read. |
+| F14 | Medium | accept | Reproduced, cases 32 and 33. | Records' "A redesign": each later pass that had recorded records again, on either build. Read-back: Pass 2 and Pass 2.5 stop on a `FAIL` that names an earlier pass, and not on one about a record that is due to be replaced. |
+| F15 | Medium | accept | Reproduced, above. | Decision 9: the record first, then the read-back in the executive brief. |
+| F16 | Medium | accept | Reproduced by reading: a branch can predate the build. | Decision 9: the head must hold the build before Pass 0 records, with the `git cat-file` command that tests it. |
+
+Two places where the fix differs from Codex's wording:
+
+- **F3, no recorded base SHA.** `main` moves only by a PR merge (`AGENTS.md`, Merge gate), so a commit of `main` that was merged into the branch stays reachable from `origin/main`. After a fetch, `--not origin/main` gives the same answer whenever it runs.
+- **F14, no escalation.** Codex would send Beni any redesign whose normal routing leaves an old record standing. The PM has Pass 2 record again instead, because a fresh Pass 1 has findings to adjudicate and that is Pass 2's work. On a Codex build whose redesign Pass 2.5 sent, this is one Pass 2 read more than `AGENTS.md` names today. It is the PM's reading, told to Beni with this commit, and his to overrule.
+
+### What re-read 2 gets
+
+Codex re-reads the commit that adds this section, at the head that `git ls-remote` shows for `docs/s00.3-spec`, by R105.1.
