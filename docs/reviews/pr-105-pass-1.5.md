@@ -94,3 +94,48 @@ Two places where the fix differs from Codex's wording:
 ### What re-read 2 gets
 
 Codex re-reads the commit that adds this section, at the head that `git ls-remote` shows for `docs/s00.3-spec`, by R105.1.
+
+## After re-read 2
+
+Written by the PM on 2026-12-20 (America/New_York), after reading Codex's re-read 2, [7893896901](https://github.com/BeniCheni/keel/pull/105#issuecomment-7893896901), at head `5eafec4a7cde57c09f05528ff320f82b143ca621`. It found F2, F4 to F13 and F15 fixed; F1, F3 (High), F14 and F16 open in part; and three new Mediums, F17 to F19. The PM reproduced all seven and accepts all seven. They are fixed in one Claude commit, the one that adds this section.
+
+**Ruling from Beni, 2026-12-20, in the PM's session, after re-read 1.** R105.2, "Keep the extra read", to whether Pass 2 records again when Pass 2.5 sends a Codex-built PR back for a redesign, over bringing each such case to him. It settles the second difference listed under "After re-read 1". It is the spec's Decision 10.
+
+### Probes
+
+Each ran in this session on elenchus at `d492bcc`, or on Git alone. Both scripts are printed in the PR body.
+
+| Probe | Result |
+| --- | --- |
+| `round-probe.mjs`, round one's record held to the head under review after round two | Refused, though the record is right |
+| The same review with each round held to its own two ends | Both rounds accepted |
+| The same script, round one's left-out commit hidden by round two's record; no record for round two; a commit after the last round; a commit between the last record and its cold read | Each refused |
+| The same script, `main` merged in and `origin/main` not fetched | A right record is refused, and accepted after the fetch |
+| The same script, the merge commit listed twice in place of the fix | The comparison printed with `5eafec4` accepts it. With no repeats allowed it is refused |
+| Case 34: Pass 2 records before 1.7 does | `FAIL sequence` on that first record, to the end, after a same-head correction and after a re-read at a later head alike |
+| Every `FAIL` that `check` prints before a Pass 2 or 2.5 record in the reviews that are in order | Only `finding-carry`, only in case 32, and only on records older than the fresh Pass 1: 5 of 53 preflights |
+| Case 22's fourth part: a Codex build, a redesign of a finding Pass 2 already lists, no new Pass 2 record | `check` prints no `FAIL` at the end, and `status` names `authorize` |
+| A head that holds only `tools/elenchus/validate.mjs` | The old test accepts it, and the new one refuses it. The new one also refuses a head without the build, and any head while `main` has no build |
+| Case 31, with `AGENTS.md` and `null` in every record's `route` | Passes, like case 1 |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F1 | Medium | accept | Reproduced by reading the checklist against Records' Rounds. | The checklist's first point: a round with a Pass 1.7 record passes the validator, a later round without one is checked in its comments, and both count. |
+| F3 | High | accept | Reproduced, above, both parts. | Records' Rounds defines a round's two ends by what the cold reads before and after it read, with the head under review as the last round's end. Read-back and Pass 2.5's own check both use that one definition. Scope 3: `git fetch origin` right before every run of the validator, the writer's included. AC6 names the new cases. |
+| F14 | Medium | accept | Reproduced, case 34. | Read-back allows one kind of `FAIL` and stops on the rest. After Pass 2.5's record no `FAIL` is left, and one that no correction clears goes to Beni. The replay tests both what preflight allows and four reviews it stops. |
+| F16 | Medium | accept | Reproduced, above. | Decision 9: the build's squash commit has to be an ancestor of the head. |
+| F17 | Medium | accept | Reproduced, above. The spec's words already asked for the exact set, and the PM's script did not. | Scope 3 says each commit once and nothing else, the script refuses a repeat, and AC6 names the case. |
+| F18 | Medium | accept | Reproduced by reading the Seats table: a standing pin has nobody's confirmation. | Scope 3 and Records: `recommended_by` is `AGENTS.md`, `PM` or `null`, and `confirmed_by` is `Beni` or `null`. Both stay closed lists. |
+| F19 | Medium | accept | Reproduced, above. | The checklist's second point, on either build; Scope 5, for Independence in `AGENTS.md`; Scope 6, for the skill; Decision 10; and case 22. |
+
+Three places where the fix differs from Codex's wording:
+
+- **F1, the latest comment, not each posted one.** A wrong record that its seat corrected stays on the PR, and it would fail the validator for good.
+- **F14, not only new ids.** When Pass 2.5 opens a finding and sends a redesign, the fresh Pass 1 repeats that earlier id, and `check` then finds it missing from the older Pass 2 record. So what Read-back allows depends on the record's age, not on whether the id is new.
+- **F16, no second test for each tool file.** A head that descends from the build's squash commit lacks one of its files only if the branch itself removed it, and that is a change to a sensitive path, in the diff every seat reads.
+
+### What re-read 3 gets
+
+Codex re-reads the commit that adds this section, at the head that `git ls-remote` shows for `docs/s00.3-spec`, by R105.1.
