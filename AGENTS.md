@@ -46,7 +46,7 @@ Seat conduct:
 - A seat opens nothing its prompt does not name, the host's own logs and settings included, without asking Beni first.
 - A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing. The builder pushes its fix commits one at a time, so that each gets its own CI run.
 - Review seats save no memory notes. Memory is a channel between seats that no brief or seat prompt covers.
-- No seat re-runs or cancels a CI job. A seat whose job fails or is cancelled for want of a runner stops and tells the PM. The PM re-runs a job only on Beni's word.
+- No seat re-runs or cancels a CI job. A seat whose job gets no runner stops and tells the PM, whether the job was cancelled or failed for it. The PM re-runs a job only on Beni's word.
 
 Model pins are as of 2026-11-29, re-dated by Beni's rulings of that day, except the Planner row and the Codex sensitive-path pin on the Pass 1 reviewer row, as of Beni's rulings of 2026-12-11; the Claude pins on a Codex build carried forward unchanged. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
 
@@ -135,13 +135,13 @@ A PR touching any of these is a sensitive-path PR: each seat's sensitive-path pi
 | Medium | A wrong or stale claim in docs or UI copy; a missed edge case; a layout defect; a surviving mutant off a boundary; a connector without its provider terms file |
 | Low | Tidiness; a comment that overclaims |
 
-**Listed values.** By Beni's ruling of 2026-12-20, this limit on the table's surviving mutants applies to a PR whose body lists the values its test covers and, under "What it does not cross", the combinations of those values that the test leaves out. It applies to no other PR.
+**Listed values.** By Beni's ruling of 2026-12-20, this limit on the table's surviving mutants applies to a PR whose body lists the values its test covers and, under a heading such as "What it does not cross", the combinations of those values that the test leaves out. It covers only mutants of the claim that test is for, and it applies to no other PR.
 
-- A mutant that survives only at a value the list does not hold, or only on a combination listed as left out, is still a finding, at most Medium.
-- The boundaries that Engineering names must be on the list, and a boundary in an evaluation state is never a combination the body may list as left out. A mutant that survives at one of them stays High, unless it survives only on a wider combination listed as left out.
-- A mutant that survives on a combination the body says is crossed, or on one that the test misses and the body does not list, is outside the limit, and the table gives its severity.
+- A mutant that survives only at a value the list does not hold, or only on a combination listed as left out, is still a finding, at most Medium. At a boundary, the next line decides.
+- The boundaries that Engineering names must be on the list, and a boundary in an evaluation state is never a combination the body may list as left out. A mutant that survives at one of them stays High. The one exception is a mutant with an extra condition, either a value of another field that the list does not hold or other listed values in a combination listed as left out, where the suite kills the same mutant without that condition: it is at most Medium.
+- A mutant that survives on a combination the body says is crossed, or on one that the test misses and the body does not list, is outside the limit, and the table gives its severity. So is a mutant that the suite on the PR's base kills: a test that no longer kills it is a weakened test.
 
-The list is the one in the PR body when Pass 2 starts. Adding a line to it later, to cover a finding, needs Beni's word.
+The list is the one in the PR body at the head under review. Once Pass 1 has posted, adding a left-out line to cover a finding, or taking a value off the list, needs Beni's word.
 
 A High in tracked files closes only with a fix commit carrying a test that fails without it. A High outside tracked files (a PR body, a comment, a repository setting) closes with a recorded remediation check, such as a before-and-after equality assertion, plus Beni's written confirmation. An open High makes the verdict "not mergeable".
 
