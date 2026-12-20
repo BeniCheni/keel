@@ -46,6 +46,7 @@ Seat conduct:
 - A seat opens nothing its prompt does not name, the host's own logs and settings included, without asking Beni first.
 - A review seat writes only inside its fresh clone and its own temporary folders, and commits and pushes nothing. The builder pushes its fix commits one at a time, so that each gets its own CI run.
 - Review seats save no memory notes. Memory is a channel between seats that no brief or seat prompt covers.
+- No seat re-runs or cancels a CI job. A seat whose job fails or is cancelled for want of a runner stops and tells the PM. The PM re-runs a job only on Beni's word.
 
 Model pins are as of 2026-11-29, re-dated by Beni's rulings of that day, except the Planner row and the Codex sensitive-path pin on the Pass 1 reviewer row, as of Beni's rulings of 2026-12-11; the Claude pins on a Codex build carried forward unchanged. If a pinned model is unavailable, use the fallback and say so in the PR comment. A seat with no fallback stops and escalates.
 
@@ -87,7 +88,7 @@ A PR touching any of these is a sensitive-path PR: each seat's sensitive-path pi
 - The determinism check regenerates every registered output, takes the output trees from the registry (`pnpm -s fixtures:trees`), and then requires `git status --porcelain --untracked-files=all -- <those trees>` to succeed and print nothing. A failed Git command fails the check; it never reads as clean. A bare `git diff --exit-code` misses staged and untracked outputs and is not the check.
 - `packages/core` and every category plugin do no I/O: no file system, network, clock or randomness. Time, data and seeds are passed in.
 - Money is integer cents. Levels are decimal ratios with an explicit rounding rule taken from the terms.
-- Every engine or alert claim has at least three mutants that the suite kills, including each boundary (for example 95.00%, 94.99%, 60.00%, 59.99%).
+- Every engine or alert claim has at least three mutants that the suite kills, including each boundary (for example 95.00%, 94.99%, 60.00%, 59.99%) in each evaluation state (live, final-fixed, matured). Only a claim whose subject has no evaluation state, such as a claim about the schedule, is held to each boundary without the states.
 
 ## Workflow
 
@@ -130,9 +131,17 @@ A PR touching any of these is a sensitive-path PR: each seat's sensitive-path pi
 
 | Level | Meaning |
 | --- | --- |
-| High | A confident falsehood to the reader (a value or probability shown without evidence, a wrong payoff, a wrong or missed alert state); any personal-data leak; a trust claim the numbers do not support; a test that cannot fail, or a weakened honesty or boundary test; a surviving mutant on a boundary; a red build; a crash; an outbound request in the default configuration; an AA contrast failure on a new surface |
+| High | A confident falsehood to the reader (a value or probability shown without evidence, a wrong payoff, a wrong or missed alert state); any personal-data leak; a trust claim the numbers do not support; a test that cannot fail, or a weakened honesty or boundary test; a surviving mutant on a boundary, except as Listed values limits it; a red build; a crash; an outbound request in the default configuration; an AA contrast failure on a new surface |
 | Medium | A wrong or stale claim in docs or UI copy; a missed edge case; a layout defect; a surviving mutant off a boundary; a connector without its provider terms file |
 | Low | Tidiness; a comment that overclaims |
+
+**Listed values.** By Beni's ruling of 2026-12-20, this limit on the table's surviving mutants applies to a PR whose body lists the values its test covers and, under "What it does not cross", the combinations of those values that the test leaves out. It applies to no other PR.
+
+- A mutant that survives only at a value the list does not hold, or only on a combination listed as left out, is still a finding, at most Medium.
+- The boundaries that Engineering names must be on the list, and a boundary in an evaluation state is never a combination the body may list as left out. A mutant that survives at one of them stays High, unless it survives only on a wider combination listed as left out.
+- A mutant that survives on a combination the body says is crossed, or on one that the test misses and the body does not list, is outside the limit, and the table gives its severity.
+
+The list is the one in the PR body when Pass 2 starts. Adding a line to it later, to cover a finding, needs Beni's word.
 
 A High in tracked files closes only with a fix commit carrying a test that fails without it. A High outside tracked files (a PR body, a comment, a repository setting) closes with a recorded remediation check, such as a before-and-after equality assertion, plus Beni's written confirmation. An open High makes the verdict "not mergeable".
 
