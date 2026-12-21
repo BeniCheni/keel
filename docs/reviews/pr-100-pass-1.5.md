@@ -489,3 +489,18 @@ Then message the PM session (`local_32d48da0-d342-45d7-9361-317e1ed25b3c`) with:
 - the full executive brief as text, the handoff block included;
 - each finding's number, group, severity and status.
 ````
+
+## The records PR's merge
+
+Added by the PM on 2026-12-20 (America/New_York), in #105's records PR. #102 recorded this PR.
+
+- **The merge:** #102 merged at 08:36:38 EST on 2026-12-20 (13:36:38Z) as squash `6932fffce1cf00676f14ec71a53f79c8969d17e5`, from reviewed head `c9f6a841cda160396d074cf0ad556279e6376818` (`gh pr view 102 --repo BeniCheni/keel --json mergedAt,mergeCommit,headRefOid`).
+  - Its parent is `f20756b`, #100's squash, and its tree is `f38471acf2a871950da93ea6975c11e2d226fc84`, the reviewed head's (`git fetch origin pull/102/head`, then `git rev-parse '6932fff^' '6932fff^{tree}' 'c9f6a84^{tree}'`).
+  - It changes 6 files, with 766 insertions (`git diff --shortstat 6932fff^ 6932fff`).
+  - It carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B 6932fff | grep -i co-authored-by`), and its message says Beni ran the owner's private-list check.
+- **CI on the push to `main`:** run 50632145429, attempt 1, started 08:36:40 EST, was last updated at 08:39:33 EST and has conclusion `success`, with all six check-runs `success` (`gh api repos/BeniCheni/keel/actions/runs/50632145429` gives `run_started_at`, `updated_at`, `run_attempt` and `conclusion`; `gh api repos/BeniCheni/keel/commits/6932fffce1cf00676f14ec71a53f79c8969d17e5/check-runs` gives the check-runs).
+- **The reviews,** two Codex comments on #102, GPT-6.2 Sol at High requested in both:
+  - The records cold read ([7872562380](https://github.com/BeniCheni/keel/pull/102#issuecomment-7872562380)), 13:35:18 EST on 2026-12-19 at `934456c`, with the model and effort observed in thread metadata, said Mergeable after fixes. F1 (Medium): this brief headed the Pass 2.5 prompt "as delivered", though the sent bytes were never compared with the saved text. It was fixed in `c9f6a84` by renaming the heading "as prepared".
+  - Its re-read ([7887585460](https://github.com/BeniCheni/keel/pull/102#issuecomment-7887585460)), 08:30:27 EST on 2026-12-20 at `c9f6a84`, with the model and effort confirmed in thread metadata, said Mergeable now: F1 fixed, no new finding.
+- **Findings:** F1 only (Medium).
+- This merge line was added in #105's records PR.
