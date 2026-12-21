@@ -139,3 +139,40 @@ Three places where the fix differs from Codex's wording:
 ### What re-read 3 gets
 
 Codex re-reads the commit that adds this section, at the head that `git ls-remote` shows for `docs/s00.3-spec`, by R105.1.
+
+## After re-read 3
+
+Written by the PM on 2026-12-20 (America/New_York), after reading Codex's re-read 3, [7898820106](https://github.com/BeniCheni/keel/pull/105#issuecomment-7898820106), at head `a681e7976ae56069da4ac99080af597d3975c5fd`. It found F1, F2, F4 to F13, F15 and F17 to F19 fixed; F3 (High), F14 and F16 open in part; and one new Medium, F20. The PM reproduced all four and accepts all four. They are fixed in one Claude commit, the one that adds this section.
+
+F3 was open for a third time because each fix measured one round better, and nothing asked whether the rounds together cover the review. This commit drops the round's two ends that the last one defined, and asks that one question. The PR's Pass 1.7 records form a chain from the head the first Pass 1 read to the head under review, and each lists what Git lists for its own stretch. The writer, the PM before a redesign's fresh Pass 1, Pass 2 and Pass 2.5 all run the same command on all of them.
+
+### Probes
+
+Each ran in this session on elenchus at `d492bcc`, or on Git alone. Both scripts are printed in the PR body.
+
+| Probe | Result |
+| --- | --- |
+| Case 24's last part: a redesign's commit in no Pass 1.7 record, and the fix after its fresh Pass 1 in one; on a Claude and a Codex build, the redesign's commit by the other vendor in both | `check` prints no `FAIL` at the end, and `status` names `authorize` |
+| `round-probe.mjs`, the same review under the chain | Refused on both builds: the record after the fresh Pass 1 does not start where the last one ended. The PM's check before that Pass 1 refuses it too, since the last record does not end at the head |
+| The same script, every sequence of up to three records over seven commits, `main` merged in, each record from any commit to any other and listing all that Git lists or all but one | 980,199 sequences on each build. The chain accepts 145, and none of them leaves a commit in no record |
+| Case 35: that redesign's commit recorded late, in one 1.7 with the fix | `FAIL sha-chain`, to the end. The chain accepts it, so the commits are recorded, and what is left is for Beni |
+| Case 36: Pass 2 drops a finding, then records again after a redesign | `FAIL finding-carry` on its first record, to the end. Preflight stops before the fresh Pass 1 and again before Pass 2 |
+| Preflight in the reviews that are in order, now before a redesign's fresh Pass 1 too | 58, of which 5 show the one `FAIL` that is allowed, and none stops |
+| Decision 9's two commands, six checks per build | Pass with the build merged in, and with the configuration then edited. Refused before the build merges, without it, with only `validate.mjs`, and with the lockfile removed |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F3 | High | accept | Reproduced, above, on both builds. | Scope 3: the chain. Records: every commit is in a Pass 1.7 record before a cold read of it starts, a redesign's included, and the PM runs the two checks before the fresh Pass 1. The checklist's first point runs the same command at Pass 2.5's head. AC6 names the gap, and asks for the run over every sequence. |
+| F14 | Medium | accept | Reproduced, case 36. | Read-back allows the `FAIL` only for a finding that no record before the named one has. A seat can read that off the comments, and an omission that already failed never meets it. |
+| F16 | Medium | accept | Reproduced, above. | Decision 9: a second command, which names any file that `main` has under `.elenchus.json` and `tools/elenchus` and the branch lacks. If merging `main` does not bring it back, the PM stops and asks Beni. |
+| F20 | Medium | accept | Reproduced by reading: Read-back let a review go on past a `FAIL` that its next lines and Decision 9 did not allow. | Read-back: Beni's ruling lets later passes go past that one `FAIL` or reason, and past no other. The validator names every reason it finds, so a ruling on one hides no other. Decision 9 says the same of the trial, with the output and the ruling side by side. |
+
+One place where the fix differs from Codex's wording:
+
+- **F16, no list of required files.** The command compares the branch with `main` over the whole folder, so a file that a later change adds there is covered without an edit to the spec.
+
+### What re-read 4 gets
+
+Codex re-reads the commit that adds this section, at the head that `git ls-remote` shows for `docs/s00.3-spec`, by R105.1.
