@@ -46,7 +46,7 @@ Command: `python3 tools/reference/payoff.py fixtures/golden/`. Cases compared: <
 | Claim | Mutation | Suite result | Died for the right reason? |
 | --- | --- | --- | --- |
 
-A surviving mutant is a finding: High on a boundary, Medium elsewhere.
+A surviving mutant is a finding. Rate it by `AGENTS.md` (Severity), Listed values included: High on a boundary, Medium off one, and Medium where Listed values limits it.
 
 ## Privacy sweep
 
