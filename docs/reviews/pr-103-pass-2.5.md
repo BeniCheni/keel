@@ -158,3 +158,5 @@ Expected: "main is the squash", "tree is the reviewed tree", `2`, four lines tha
 ## After the brief
 
 The handoff block above is Pass 2.5's. The squash message Beni ran is the PM's `squash-msg-103.txt`, which is that block's message with one change: its open-findings sentence names F17 and F20 to F23 and records the ruling on F22, where the block names F17, F20 and F21, and F22 and F23 as new. The PM compared it with `git log -1 --format=%b 965446b` and they match (`pr-103-pass-1.5.md`, Merged).
+
+The brief's verification table says "35 cases of my own, 31 written before I opened the body or the briefs". The comment Pass 2.5 posted (7900550852) says it wrote 31 cases first and rated 33 in the end, two more for F22. The brief and the comment disagree by two, and the PM did not resolve which is right: the comment's 33 is the figure on GitHub.

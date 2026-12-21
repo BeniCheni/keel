@@ -234,7 +234,7 @@ Beni squashed #103 onto `main` as `965446b9cf420a00f4b8b8389abb30c1c56931b0` at 
 
 ### What these records do not hold
 
-- **Beni's rulings of 2026-12-20.** They were given on the PM's cards and in chat, and are quoted word for word in this brief and in the Pass 0 brief. #103's body also quotes nine. No public source holds them. He confirmed all eleven as quoted ("Yes, confirmed (Recommended)", ruling 11).
+- **Beni's rulings of 2026-12-20.** They were given on the PM's cards and in chat, and are quoted word for word in this brief and in the Pass 0 brief. The cards and the chat they came from are not public. Two public places quote them, both written by the PM: #103's body quotes nine, and issue #106 quotes ruling 9 (F22) with its description. Nothing else holds them. He confirmed all eleven as quoted ("Yes, confirmed (Recommended)", ruling 11).
 - **The pre-read.** Its findings went to the builder only, by rule, and no brief holds them. Its prompt is not archived.
 - **The Pass 2 stop.** Codex's Pass 2 stopped once, asking for the M1 to M3 edits in public. The PM added "The replay's exact edits" to this brief and told Beni, in chat, to send Codex a message that pointed at it and at the new checksum. That message was not saved.
 - **The prompts below are "as prepared".** They are the files the PM wrote, except that two paths in the Pass 2.5 prompt, written with the home folder spelled out, are written with `~` here, as every record in this repo does. The PM did not compare them with what was pasted into each session, and the re-read's prompt and Pass 2.5's were handed over after the briefs' checksums changed.
