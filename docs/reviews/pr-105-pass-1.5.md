@@ -176,3 +176,24 @@ One place where the fix differs from Codex's wording:
 ### What re-read 4 gets
 
 Codex re-reads the commit that adds this section, at the head that `git ls-remote` shows for `docs/s00.3-spec`, by R105.1.
+
+## After re-read 4
+
+Written by the PM on 2026-12-20 (America/New_York), after reading Codex's re-read 4, [7900309365](https://github.com/BeniCheni/keel/pull/105#issuecomment-7900309365), at head `967fbd19a804329d68b5077bac393855d1718eb6`. Its verdict is "Mergeable after fixes", with no High open: F3, F14 and F20 are fixed, F16 is open in part, and F21 is a new Medium. The PM reproduced both and accepts both. They are fixed in one Claude commit, the one that adds this section.
+
+### Probes
+
+Both ran in this session with `round-probe.mjs`, printed in the PR body, on a Claude and a Codex build.
+
+| Probe | Result |
+| --- | --- |
+| The lockfile renamed inside `tools/elenchus`, with `main` merged in | Decision 9's command at `967fbd1` accepts the head. With `--no-renames` it is refused |
+| Every sequence of up to three records, with coverage counted only from the records that stand | Unchanged: 980,199 sequences on each build, 145 accepted, none with a commit left out |
+| The same run with a fault planted, a check that also counts the commits of a replaced record | The test reports commits left out in 242 accepted sequences on each build, the number Codex measured |
+
+### Per finding
+
+| # | Severity | PM disposition | Reason | Fixed by |
+| --- | --- | --- | --- | --- |
+| F16 | Medium | accept | Reproduced, above. Git pairs the missing path with the new one and reports a rename, which the filter leaves out. | Decision 9: the command takes `--no-renames`. |
+| F21 | Medium | accept | Reproduced, above. The test took a commit as recorded if any record listed it, a replaced one included. | AC6 works out the records that stand apart from the validator, and requires the run with the planted fault to report commits left out. The PM's script does both. |
