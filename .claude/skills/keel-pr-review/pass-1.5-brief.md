@@ -1,6 +1,6 @@
 # Pass 1.5 brief: PR #<N>
 
-Written by the PM on <date, America/New_York> after reading the Pass 1 comment and any rulings from Beni. It becomes `docs/reviews/pr-<N>-pass-1.5.md` in the records PR after the merge, and stays off the branch until then. The Pass 2 seat receives this brief: Codex on a Claude-built PR, or the Claude Pass 2 seat on a Codex-built PR. The builder receives its rework.
+Written by the PM on <date, America/New_York> after reading the Pass 1 comment and any rulings from Beni. It becomes `docs/reviews/pr-<N>-pass-1.5.md` in the records PR after the merge: on a PR that posts the full set of seat records, briefs stay off the branch (`SKILL.md`, section 7, Records). The Pass 2 seat receives this brief: Codex on a Claude-built PR, or the Claude Pass 2 seat on a Codex-built PR. The builder receives its rework.
 
 On a PR that runs all six passes, once this brief is written, the PM validates and posts Pass 1.5's seat record and reads it back (`SKILL.md`, section 7, Records): a comment that carries only the record, with no findings and the verdict `brief delivered`. The builder posts a Pass 1.7 record when the round's last fix commit is green and before any cold read of it starts, with an empty list if this brief routes no rework.
 

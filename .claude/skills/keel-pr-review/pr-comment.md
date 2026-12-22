@@ -6,7 +6,7 @@ Verdict: <mergeable | mergeable after fixes | not mergeable>. An open High makes
 - Seat: <Claude Code | Codex>, model <name and effort>, fallback used: <no | yes, why>
 - This session holds no other seat on this PR: <yes>
 - Fresh clone: <yes>; `KEEL_DATA_DIR` pointed at an empty temp directory: <yes>
-- Before reading (Pass 2 and Pass 2.5): the validator on the PR's Pass 1.7 comments at this head <accepted>; `check` <printed no `FAIL` | printed only the `finding-carry` that Records allows | printed a `FAIL` Beni ruled on, quoted here>
+- Before reading (Pass 2 and Pass 2.5): the validator on the PR's Pass 1.7 comments at this head <accepted | refused only for a reason Beni ruled on, quoted here>; `check` <printed no `FAIL` | printed only the `finding-carry` that Records allows | printed a `FAIL` Beni ruled on, quoted here>
 - Commits given their cold read here (Pass 2): <full SHAs | none>. They go here, never in the seat record's `commits`
 - Baseline: <tests run / passed / failed> on Node <floor> and <current>; `pnpm verify` <green | red>
 - Diff: <files changed, insertions, deletions> against `origin/main`; `verify` run: <link and result>

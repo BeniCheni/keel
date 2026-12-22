@@ -4,7 +4,7 @@ Written by the PM on <date, America/New_York>, from a fresh read of the PR at `<
 
 ## Seat record
 
-This section applies to a PR that runs all six passes; any other PR keeps only its cold read's record. Before Pass 0 records, the PM checks that the head holds the S00.3 build, with the two commands in Decision 9 of `docs/specs/s00.3-seat-records.md`; if either fails, `main` is merged into the branch first. Once this brief is written, the PM validates and posts Pass 0's seat record and reads it back (`SKILL.md`, section 7, Records). The comment carries only the record, in fixed words: `findings` is empty and the verdict is `brief delivered`. Nothing from this brief goes in it, because every later seat can read it.
+This section applies to a PR that runs all six passes; any other PR keeps only its cold read's record. Before Pass 0 records, the PM checks that the head holds the S00.3 build, with the two commands in Decision 9 of `docs/specs/s00.3-seat-records.md`; if either fails, `main` is merged into the branch first. If a file is still missing then, the branch removed it, and the PM stops and asks Beni. Once this brief is written, the PM validates and posts Pass 0's seat record and reads it back (`SKILL.md`, section 7, Records). The comment carries only the record, in fixed words: `findings` is empty and the verdict is `brief delivered`. Nothing from this brief goes in it, because every later seat can read it.
 
 ## Seat for Pass 1
 

@@ -26,7 +26,7 @@ Seats: `AGENTS.md` (Seats) gives every seat's vendor, model and effort. Claude b
 ## 1. Read
 
 1. Take the head SHA from GitHub, not from any prompt: `gh pr view <N> --json headRefOid,baseRefName,files`. That gives the head, the base and the file list, and neither the PR's title nor its body. Pass 2 and Pass 2.5 then run the two checks of section 7 (Records, Before anyone reads new commits) before they read anything else.
-2. Read the spec lineage: `docs/specs/sNN-*.md`, any design brief it names, and the brief the PM gives you: for Pass 1 the Pass 0 brief, which lands as `docs/reviews/pr-<N>-pass-0.md` only after the merge (section 7, Briefs stay off the branch).
+2. Read the spec lineage: `docs/specs/sNN-*.md`, any design brief it names, and the brief the PM gives you: for Pass 1 the Pass 0 brief, which on a PR that posts the full set of records lands as `docs/reviews/pr-<N>-pass-0.md` only after the merge (section 7, Briefs stay off the branch).
 3. Read every hunk of the diff: `git diff origin/main...HEAD`.
 4. A fresh Pass 1 opens the PR body and any comment on the PR only after its own read of its brief and the diff. Treat the PR body as claims, not as a source.
 
@@ -87,7 +87,7 @@ List out-of-scope findings in the comment with a one-line reason and a rough siz
 
 1. Wait for `verify` to go green on the head you reviewed (`gh pr checks <N>`).
 2. Post exactly one PR comment using `pr-comment.md`. Keep the prose to one or two lines per finding plus the as-run list; long evidence goes in the seat record's evidence fields.
-3. End the comment with one fenced `json` seat record, with nothing after it, under the rules in Records at the end of this section: validate the comment, post it, then read back. The record stays whole in the comment, since elenchus reads it there.
+3. End the comment with one fenced `json` seat record, with nothing after it, under the rules in Records at the end of this section: validate the comment, post it and, on a PR that runs all six passes, read back. The record stays whole in the comment, since elenchus reads it there.
 4. Passes 1 and 2 stop here.
 5. Pass 2.5:
    - Re-run every number you will report, at the head SHA. Anything not re-run is listed as not verified.
@@ -129,11 +129,11 @@ elenchus checks keel's seat records against `.elenchus.json`. `tools/elenchus/` 
 - Pass 1.7, 2, 2.5 and 3 records repeat every finding id that any earlier record on the PR used, with its current status.
 - A later record of the same pass at a later head carries `"reread": true`. A wrong record is corrected, before the next pass records, by a new comment with the same two SHAs and no `reread`. A posted comment is never edited.
 
-**Validate, post, read back.** Every seat that posts a record does these three in order.
+**Validate, post, read back.** Every seat that posts a record validates it and then posts it. On a PR that runs all six passes the seat then reads back.
 
 1. Validate. Save the comment to a file, run `git fetch origin`, and then run `node tools/elenchus/validate.mjs <comment file> <N> <pass> <head>`, where `<head>` is the record's `output_sha` in full. For Pass 1.7 add `<first> <vendor>` and one file for every earlier Pass 1.7 comment on the PR, oldest first: `<first>` is the head in the first Pass 1 comment, and `<vendor>` is the builder's, `claude` or `codex`. Post nothing that it refuses.
 2. Post the comment.
-3. Read back. Right after posting, run `tools/elenchus/node_modules/.bin/elenchus status 'BeniCheni/keel#<N>' --config .elenchus.json` and the same with `check`. Correct a `FAIL` that names the record you just posted before the next pass starts.
+3. Read back, on a PR that runs all six passes. Right after posting, run `tools/elenchus/node_modules/.bin/elenchus status 'BeniCheni/keel#<N>' --config .elenchus.json` and the same with `check`. Correct a `FAIL` that names the record you just posted before the next pass starts. On any other PR this step is skipped: `status` and `check` are not run there (Which PRs).
 
 **Before anyone reads new commits.** Two checks run, and that read waits if either fails. Pass 2 and Pass 2.5 run them before they read anything else. For a redesign's fresh Pass 1 the PM runs them before writing its brief, because that seat opens no record before its own read.
 
