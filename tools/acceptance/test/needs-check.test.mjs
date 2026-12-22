@@ -146,9 +146,11 @@ test("evidence refuses a run that shows a needed job more than once", () => {
 // Reads the one shape that verify.yml uses: jobs at two spaces, a job's own keys at four, its
 // steps at six. It is not a YAML parser. It throws on a line it does not know and on a repeated
 // key, so that a new shape fails the tests below instead of slipping past them.
-// A blank line holds nothing but spaces. JavaScript's `trim` also drops a tab, a no-break space
-// and 18 more characters that YAML reads as text, so a line of one of them after a command
-// would be folded into that command by YAML and passed over here.
+// A blank line holds nothing but spaces. JavaScript's `trim` also empties a line of spaces and
+// one of 20 other characters, so such a line after a command was passed over here. By Ruby's
+// YAML parser, 17 of the 20 are text that is folded into the command: U+00A0, U+1680, U+2000 to
+// U+200A, U+202F, U+205F, U+3000 and U+FEFF. A tab leaves the command as it is, and a vertical
+// tab or a form feed is a parse error. None of the 20 makes a blank line for this reader.
 const isBlank = (line) => /^ *$/.test(line);
 
 function readWorkflow(text) {
@@ -229,17 +231,30 @@ const fetchMain = { name: "Fetch origin/main", run: "git fetch origin main:refs/
 // A step that starts unless the run was cancelled, once the step with this id has succeeded.
 const after = (id) => `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`;
 
-// What ends a Node part: the checkout is as the commit has it, with no tracked file changed and
-// no untracked file added. A failed `git status` fails the step; it does not read as unchanged.
-// The script names what it found and puts nothing back.
+// What ends a Node part: the checkout is as the job was given it. It is on the commit in
+// GITHUB_SHA, no tracked file is changed and no untracked file is added. An unset GITHUB_SHA, a
+// failed `git rev-parse` and a failed `git status` each fail the step; none reads as unchanged.
+// The script says which of the two it found, a moved commit or a changed file, and puts nothing
+// back.
 const unchanged = (node) =>
   [
+    'if [ -z "${GITHUB_SHA:-}" ]; then',
+    '  echo "checkout-unchanged: GITHUB_SHA is not set, so the commit this job was given is not known" >&2',
+    "  exit 1",
+    "fi",
+    'commit="$(git rev-parse --verify HEAD)"',
     'changed="$(git status --porcelain --untracked-files=all)"',
+    'if [ "$commit" != "$GITHUB_SHA" ]; then',
+    `  echo "checkout-unchanged: after pnpm verify on Node ${node} the checkout is on commit $commit, not on $GITHUB_SHA, the commit this job was given" >&2`,
+    "fi",
     'if [ -n "$changed" ]; then',
     `  echo "checkout-unchanged: pnpm verify on Node ${node} left the checkout changed" >&2`,
     "  printf '%s\\n' \"$changed\" >&2",
+    "fi",
+    'if [ "$commit" != "$GITHUB_SHA" ] || [ -n "$changed" ]; then',
     "  exit 1",
     "fi",
+    'echo "checkout-unchanged: on $GITHUB_SHA, with nothing changed"',
   ].join("\n");
 
 // One Node part of the macos job: its own Node, an emptied checkout, its own install, the
@@ -260,12 +275,13 @@ const nodePart = (node) => [
   { name: `Checkout unchanged (node ${node})`, if: after(`version_${node}`), run: unchanged(node) },
 ];
 
-// The Swift part, on the Node 24 part's install. Each command is the one the swift job ran.
+// The Swift part, on the Node 24 part's install: its first step waits for that install and for
+// nothing after it. Each command is the one the swift job ran.
 const swiftPart = [
   {
     name: "iOS SDK",
     id: "sdk",
-    if: after("version_24"),
+    if: after("install_24"),
     run: [
       'sdk="$(xcrun --sdk iphoneos --show-sdk-version)"',
       'major="${sdk%%.*}"',
@@ -367,7 +383,8 @@ test("the workflow reader takes a line as blank only when it holds nothing but s
     for (let index = 0; index < lines.length - 1; index += 1) seen(withLine(index, " ".repeat(10) + mark));
   }
   // After a command that is written on its `run:` line, YAML would fold such a line into the
-  // command: `git clean -ffdx` would gain an argument, and remove nothing.
+  // command for 17 of the 20: `git clean -ffdx` would gain an argument, and remove nothing. The
+  // reader refuses the line for all 20.
   const commands = lines.flatMap((line, index) => (/^ {8}run: [^|]/.test(line) ? [index] : []));
   expect(commands.map((index) => lines[index].trim())).toEqual([
     "run: git fetch origin main:refs/remotes/origin/main",
@@ -481,45 +498,93 @@ test("the checkout check of each Node part passes an unchanged checkout and fail
   const { steps } = workflow().jobs.macos;
   for (const node of ["26", "24"]) {
     const step = steps.find((item) => item.name === `Checkout unchanged (node ${node})`);
-    // `bash -e` is the shell GitHub gives a `run` step that names none.
-    const check = (cwd) => run("bash", ["-e", "-c", step.run], { cwd });
-    const said = (lines) => ({
-      status: 1,
-      stdout: "",
-      stderr: [`checkout-unchanged: pnpm verify on Node ${node} left the checkout changed`, ...lines, ""].join("\n"),
-    });
     const repo = tempGit();
     onTestFinished(repo.cleanup);
     write(repo.root, "tracked.txt", "one\n");
     write(repo.root, ".gitignore", "ignored/\n");
     commitAll(repo.root, "init");
+    const head = () => git(repo.root, ["rev-parse", "HEAD"]).stdout.trim();
+    const given = head();
+    expect(given).toMatch(/^[0-9a-f]{40}$/);
+    // `bash -e` is the shell GitHub gives a `run` step that names none. GITHUB_SHA is the commit
+    // the job was given, and null leaves it unset. The one this test itself runs under, if any,
+    // is never passed on.
+    const check = (cwd, sha = given) => {
+      const env = { ...process.env };
+      delete env.GITHUB_SHA;
+      if (sha !== null) env.GITHUB_SHA = sha;
+      return run("bash", ["-e", "-c", step.run], { cwd, env });
+    };
+    const same = { status: 0, stdout: `checkout-unchanged: on ${given}, with nothing changed\n`, stderr: "" };
+    const moved = (commit, sha) =>
+      `checkout-unchanged: after pnpm verify on Node ${node} the checkout is on commit ${commit}, not on ${sha}, the commit this job was given`;
+    const changed = (lines) => [`checkout-unchanged: pnpm verify on Node ${node} left the checkout changed`, ...lines];
+    const said = (lines) => ({ status: 1, stdout: "", stderr: [...lines, ""].join("\n") });
     // An ignored file is not a change: node_modules is one.
     write(repo.root, "ignored/file.txt", "x\n");
-    expect(check(repo.root)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(check(repo.root)).toEqual(same);
     // A tracked file changed, staged or not.
     write(repo.root, "tracked.txt", "two\n");
-    expect(check(repo.root)).toEqual(said([" M tracked.txt"]));
+    expect(check(repo.root)).toEqual(said(changed([" M tracked.txt"])));
     // It puts nothing back: the change is still there, and a second run says the same.
     expect(readFileSync(join(repo.root, "tracked.txt"), "utf8")).toBe("two\n");
-    expect(check(repo.root)).toEqual(said([" M tracked.txt"]));
+    expect(check(repo.root)).toEqual(said(changed([" M tracked.txt"])));
     expect(git(repo.root, ["add", "tracked.txt"]).status).toBe(0);
-    expect(check(repo.root)).toEqual(said(["M  tracked.txt"]));
+    expect(check(repo.root)).toEqual(said(changed(["M  tracked.txt"])));
     expect(git(repo.root, ["reset", "--hard", "HEAD"]).status).toBe(0);
-    expect(check(repo.root)).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(check(repo.root)).toEqual(same);
     // An untracked file added, named by its own path.
     write(repo.root, "added/file.txt", "x\n");
-    expect(check(repo.root)).toEqual(said(["?? added/file.txt"]));
+    expect(check(repo.root)).toEqual(said(changed(["?? added/file.txt"])));
     expect(readFileSync(join(repo.root, "added/file.txt"), "utf8")).toBe("x\n");
     // Both kinds at once, each path on its own line.
     write(repo.root, "tracked.txt", "two\n");
-    expect(check(repo.root)).toEqual(said([" M tracked.txt", "?? added/file.txt"]));
-    // A `git status` that fails is a failure, not an unchanged checkout.
+    expect(check(repo.root)).toEqual(said(changed([" M tracked.txt", "?? added/file.txt"])));
+    // No commit to compare with is a failure, whether GITHUB_SHA is unset or empty, and it is
+    // said before anything else is looked at.
+    const unknown = said(["checkout-unchanged: GITHUB_SHA is not set, so the commit this job was given is not known"]);
+    expect(check(repo.root, null)).toEqual(unknown);
+    expect(check(repo.root, "")).toEqual(unknown);
+    expect(git(repo.root, ["reset", "--hard", "HEAD"]).status).toBe(0);
+    expect(git(repo.root, ["clean", "-fd"]).status).toBe(0);
+    expect(check(repo.root, null)).toEqual(unknown);
+    expect(check(repo.root)).toEqual(same);
+    // A clean checkout on another commit is not the checkout the job was given: `git status`
+    // has nothing to say about it, since it compares with whatever HEAD is now.
+    write(repo.root, "tracked.txt", "three\n");
+    commitAll(repo.root, "later");
+    const later = head();
+    expect(later).not.toBe(given);
+    expect(git(repo.root, ["status", "--porcelain", "--untracked-files=all"]).stdout).toBe("");
+    expect(check(repo.root)).toEqual(said([moved(later, given)]));
+    // The same when the checkout went back to an earlier commit, or to a detached one.
+    expect(git(repo.root, ["checkout", "--detach", given]).status).toBe(0);
+    expect(check(repo.root, later)).toEqual(said([moved(given, later)]));
+    expect(check(repo.root)).toEqual(same);
+    // A name for the commit is not the commit: only the full id that GitHub gives passes.
+    expect(check(repo.root, given.slice(0, 12))).toEqual(said([moved(given, given.slice(0, 12))]));
+    // Moved and changed at once: it says both.
+    write(repo.root, "added/file.txt", "x\n");
+    expect(check(repo.root, later)).toEqual(said([moved(given, later), ...changed(["?? added/file.txt"])]));
+    // A Git command that fails is a failure, not an unchanged checkout and not a moved one.
+    // Outside a repository both commands fail. Where there is no commit yet `git rev-parse`
+    // fails alone, and with a broken index `git status` fails alone.
     const plain = mkdtempSync(join(tmpdir(), "keel-nogit-"));
     onTestFinished(() => rmSync(plain, { recursive: true, force: true }));
-    const failed = check(plain);
-    expect(failed.status).not.toBe(0);
-    expect(failed.stdout).toBe("");
-    expect(failed.stderr).not.toContain("checkout-unchanged");
+    const unborn = tempGit();
+    onTestFinished(unborn.cleanup);
+    expect(git(unborn.root, ["status", "--porcelain", "--untracked-files=all"])).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(git(unborn.root, ["rev-parse", "--verify", "HEAD"]).status).not.toBe(0);
+    write(repo.root, ".git/index", "not an index\n");
+    expect(git(repo.root, ["rev-parse", "--verify", "HEAD"]).stdout.trim()).toBe(given);
+    expect(git(repo.root, ["status", "--porcelain", "--untracked-files=all"]).status).not.toBe(0);
+    for (const cwd of [plain, unborn.root, repo.root]) {
+      const failed = check(cwd);
+      expect(failed.status).not.toBe(0);
+      expect(failed.stdout).toBe("");
+      expect(failed.stderr).not.toBe("");
+      expect(failed.stderr).not.toContain("checkout-unchanged");
+    }
   }
 }, NESTED_RUN_TIMEOUT_MS);
 
@@ -574,13 +639,16 @@ test("a failed part of macos does not stop a later part, a cancellation stops th
   }
   expect(failedAt(node26, "Verify (node 26)").at(-1)).toBe("Checkout unchanged (node 26)");
   expect(failedAt(node26, "Node version (node 26)").at(-1)).toBe("Node version (node 26)");
-  // The Swift part runs on the Node 24 part's install: it starts whatever `pnpm verify` and
-  // the check of the checkout did there, and it does not start when that install was never made.
-  expect(started(steps, { fail: "Verify (node 24)" })).toEqual(all);
-  expect(started(steps, { fail: "Checkout unchanged (node 24)" })).toEqual(all);
-  for (const name of node24.slice(0, 4)) {
+  // The Swift part runs on the Node 24 part's install. It starts once that install succeeded,
+  // whatever the version line, `pnpm verify` and the check of the checkout did after it, and it
+  // does not start when that install was never made.
+  expect(node24.slice(0, 3)).toEqual(["Setup Node 24", "Clean checkout (node 24)", "Install (node 24)"]);
+  for (const name of node24.slice(0, 3)) {
     expect(started(steps, { fail: name })).toEqual([...setup, ...node26, ...upTo(node24, name)]);
   }
+  expect(started(steps, { fail: "Node version (node 24)" })).toEqual([...setup, ...node26, ...upTo(node24, "Node version (node 24)"), ...swift]);
+  expect(started(steps, { fail: "Verify (node 24)" })).toEqual(all);
+  expect(started(steps, { fail: "Checkout unchanged (node 24)" })).toEqual(all);
   // Inside the Swift part a failure stops the Swift steps after it, as it did in the swift job.
   for (const name of swift) {
     expect(started(steps, { fail: name })).toEqual([...setup, ...node26, ...node24, ...upTo(swift, name)]);
