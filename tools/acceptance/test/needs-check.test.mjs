@@ -41,6 +41,25 @@ test("needs-check accepts only all-success and still checks later jobs", () => {
   expect(mixed.stderr).toContain("other");
 }, NESTED_RUN_TIMEOUT_MS);
 
+// What `verify` hands the checker: its two needed jobs, `cells` and `macos`, in the order of
+// its `needs` line. Every result but `success` is refused, for either job and in either order,
+// so a checker that reads only one of the two, or only some results, fails here. `abandoned` is
+// a result GitHub has given `macos` in this repository, when no runner took the job.
+const NEEDED_RESULTS = ["failure", "cancelled", "skipped", "abandoned", "", null];
+
+test("needs-check accepts cells and macos only when both succeeded, in either order", () => {
+  const ok = { result: "success" };
+  for (const order of [["cells", "macos"], ["macos", "cells"]]) {
+    const given = (bad, result) => Object.fromEntries(order.map((name) => [name, name === bad ? { result } : ok]));
+    expect(needs(given())).toEqual({ status: 0, stdout: "", stderr: "" });
+    for (const bad of order) {
+      for (const result of NEEDED_RESULTS) {
+        expect(needs(given(bad, result))).toEqual({ status: 1, stdout: "", stderr: `needs-check: ${bad} result is ${String(result)}\n` });
+      }
+    }
+  }
+}, NESTED_RUN_TIMEOUT_MS);
+
 test("needs-check rejects invalid input", () => {
   expect(run(process.execPath, ["tools/ci/needs-check.mjs", "not-json"]).status).not.toBe(0);
   expect(run(process.execPath, ["tools/ci/needs-check.mjs"], { env: { ...process.env, NEEDS: "" } }).status).not.toBe(0);
@@ -82,6 +101,9 @@ test("evidence accepts a green run and a run with a single red job", () => {
       }
     }
   }
+  // Nor is a run in which all three failed.
+  const allRed = jobs(Object.fromEntries(NEEDED_JOBS.map((name) => [name, "failure"])), "failure");
+  expect(assessFailure(allRed)).toEqual(["failed job count 3"]);
   // In a success run verify succeeded, and ran once.
   for (const conclusion of NOT_SUCCESS) {
     expect(assessSuccess(jobs({}, conclusion))).toEqual([`verify is ${conclusion}`]);
@@ -101,9 +123,34 @@ test("evidence rejects a run where a needed job is missing or has any result but
   }
 });
 
+// A needed job's name is in a run once. The second job of that name is put first and put last:
+// reading only the first match would pass whichever of the two it did not reach.
+test("evidence refuses a run that shows a needed job more than once", () => {
+  const also = { success: [], failure: ["failed job count 2"], skipped: ["another job was not success"] };
+  for (const name of NEEDED_JOBS) {
+    for (const conclusion of Object.keys(also)) {
+      const extra = { name, conclusion };
+      const green = jobs();
+      expect(assessSuccess([...green, extra])).toEqual([`${name} count 2`]);
+      expect(assessSuccess([extra, ...green])).toEqual([`${name} count 2`]);
+      expect(assessSuccess([extra, ...green, extra])).toEqual([`${name} count 3`]);
+      for (const failedName of NEEDED_JOBS) {
+        const red = jobs({ [failedName]: "failure" }, "failure");
+        expect(assessFailure([...red, extra])).toEqual([`${name} count 2`, ...also[conclusion]]);
+        expect(assessFailure([extra, ...red])).toEqual([`${name} count 2`, ...also[conclusion]]);
+      }
+    }
+  }
+});
+
 // Reads the one shape that verify.yml uses: jobs at two spaces, a job's own keys at four, its
 // steps at six. It is not a YAML parser. It throws on a line it does not know and on a repeated
 // key, so that a new shape fails the tests below instead of slipping past them.
+// A blank line holds nothing but spaces. JavaScript's `trim` also drops a tab, a no-break space
+// and 18 more characters that YAML reads as text, so a line of one of them after a command
+// would be folded into that command by YAML and passed over here.
+const isBlank = (line) => /^ *$/.test(line);
+
 function readWorkflow(text) {
   // YAML can also end a line at each of these four characters. This reader splits on "\n" alone,
   // so one of them inside a comment would hide the rest of that line from the tests below.
@@ -112,7 +159,7 @@ function readWorkflow(text) {
   const at = text.indexOf(marker);
   if (at === -1) throw new Error("workflow: no jobs");
   const pieces = text.slice(at + marker.length).split(/^ {2}([a-z][a-z0-9_-]*):\n/m);
-  if (pieces[0].trim() !== "") throw new Error("workflow: text before the first job");
+  if (!pieces[0].split("\n").every(isBlank)) throw new Error("workflow: text before the first job");
   const found = {};
   for (let index = 1; index < pieces.length; index += 2) {
     const id = pieces[index];
@@ -136,7 +183,7 @@ function readSteps(text) {
     open = null;
   };
   for (const line of text.split("\n")) {
-    const blank = line.trim() === "";
+    const blank = isBlank(line);
     if (open && !blank && line.startsWith(" ".repeat(10))) {
       if (open.lines) {
         open.lines.push(line.slice(10));
@@ -279,6 +326,76 @@ test("the workflow reader refuses a line break that it would not see", () => {
     expect(() => readWorkflow(hidden)).toThrow("workflow: a line break that is not a newline");
   }
   expect(() => readWorkflow(text.replaceAll("\n", "\r\n"))).toThrow("workflow: a line break that is not a newline");
+});
+
+// Every character but the space that JavaScript's `trim` drops and this reader does not already
+// refuse as a line break: tab, vertical tab, form feed, U+00A0, U+1680, U+2000 to U+200A,
+// U+202F, U+205F, U+3000 and U+FEFF.
+const TRIMMED = [
+  "\t",
+  "\v",
+  "\f",
+  "\u00a0",
+  "\u1680",
+  ...Array.from({ length: 11 }, (_, index) => String.fromCharCode(0x2000 + index)),
+  "\u202f",
+  "\u205f",
+  "\u3000",
+  "\ufeff",
+];
+
+test("the workflow reader takes a line as blank only when it holds nothing but spaces", () => {
+  const text = readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8");
+  const lines = text.split("\n");
+  const clean = readWorkflow(text);
+  expect(TRIMMED.length).toBe(20);
+  expect(TRIMMED.every((mark) => mark.length === 1 && mark.trim() === "")).toBe(true);
+  // A line of spaces changes nothing, wherever it is put.
+  const withLine = (index, line) => [...lines.slice(0, index + 1), line, ...lines.slice(index + 1)].join("\n");
+  expect(readWorkflow(withLine(lines.indexOf("jobs:"), "  "))).toEqual(clean);
+  expect(readWorkflow(withLine(lines.lastIndexOf("        run: git clean -ffdx"), " ".repeat(10)))).toEqual(clean);
+  // A line of ten spaces and one of the 20 is seen after every line of the file: the reader
+  // throws, or what it reads is no longer what it read before.
+  const seen = (changed) => {
+    try {
+      expect(readWorkflow(changed)).not.toEqual(clean);
+    } catch (error) {
+      if (!String(error.message).startsWith("workflow: ")) throw error;
+    }
+  };
+  for (const mark of TRIMMED) {
+    for (let index = 0; index < lines.length - 1; index += 1) seen(withLine(index, " ".repeat(10) + mark));
+  }
+  // After a command that is written on its `run:` line, YAML would fold such a line into the
+  // command: `git clean -ffdx` would gain an argument, and remove nothing.
+  const commands = lines.flatMap((line, index) => (/^ {8}run: [^|]/.test(line) ? [index] : []));
+  expect(commands.map((index) => lines[index].trim())).toEqual([
+    "run: git fetch origin main:refs/remotes/origin/main",
+    "run: pnpm install --frozen-lockfile",
+    "run: node --version",
+    "run: bash tools/ci/verify-netns.sh",
+    "run: git fetch origin main:refs/remotes/origin/main",
+    "run: git clean -ffdx",
+    "run: pnpm install --frozen-lockfile",
+    "run: node --version",
+    "run: pnpm verify",
+    "run: git clean -ffdx",
+    "run: pnpm install --frozen-lockfile",
+    "run: node --version",
+    "run: pnpm verify",
+    "run: swift test --package-path apps/ios/KeelCoreHost",
+    "run: pnpm exec vitest run --config tools/vitest.config.mjs tools/ios/test/binary-check" + ".test.mjs",
+    "run: node tools/ci/needs-check.mjs",
+  ]);
+  for (const mark of TRIMMED) {
+    for (const index of commands) {
+      for (const indent of [9, 10, 12]) {
+        expect(() => readWorkflow(withLine(index, " ".repeat(indent) + mark))).toThrow("workflow: unknown line");
+      }
+    }
+    // The same line between `jobs:` and the first job.
+    expect(() => readWorkflow(withLine(lines.indexOf("jobs:"), `  ${mark}`))).toThrow("workflow: text before the first job");
+  }
 });
 
 test("the workflow runs on every pull request and every push to main, read-only, as three jobs", () => {
