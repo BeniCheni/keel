@@ -1,0 +1,408 @@
+/**
+ * The validator's rules: what a seat-record comment must hold before it is posted, as a list of
+ * named conditions (docs/specs/s00.3-seat-records.md, Scope 3). `validate.mjs` is the command that
+ * seats run; the replay imports this module to run the same rules on its made-up comments and to
+ * drop each condition in turn.
+ *
+ * It reads a comment with the pinned elenchus package's own extractor and schema, reads
+ * `.elenchus.json`, and asks Git which commits a Pass 1.7 record owes. It makes no request.
+ */
+import { spawnSync } from "node:child_process";
+import {
+  extractRecord,
+  hasUnreadJsonFence,
+  readConfig,
+  repoRoot,
+  requiredFields,
+  validateSeatRecord,
+  vendorForRuntime,
+} from "./pinned.mjs";
+
+export const POSTED_BY = "BeniCheni";
+export const BRIEF_PASSES = ["0", "1.5"];
+export const REWORK_PASS = "1.7";
+export const BRIEF_VERDICT = "brief delivered";
+const RECOMMENDED_BY = ["AGENTS.md", "PM", null];
+const CONFIRMED_BY = ["Beni", null];
+const BRIEF_EXTRAS = ["posted_by", "reread"];
+const FINDING_ID = /^F[1-9][0-9]*$/;
+export const FULL_SHA = /^[0-9a-f]{40}$/i;
+
+function isObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function show(value) {
+  return value === undefined ? "absent" : JSON.stringify(value);
+}
+
+function sameSha(left, right) {
+  return typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();
+}
+
+function sameRange(left, right) {
+  return sameSha(left.input_sha, right.input_sha) && sameSha(left.output_sha, right.output_sha);
+}
+
+/** What a comment holds: its record, and what is wrong with its block or with the record's shape. */
+export function readComment(text) {
+  const raw = extractRecord(text);
+  if (raw === null) return { record: null, block: "holds no json block at its end", shape: null };
+  const block = hasUnreadJsonFence(text) ? "holds another json block besides the one that ends it" : null;
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch (error) {
+    return { record: null, block, shape: `block is not JSON: ${error.message}` };
+  }
+  if (!isObject(value)) return { record: null, block, shape: "block is not a JSON object" };
+  if (value.schema_version !== "1.2") {
+    return { record: value, block, shape: `schema_version is ${show(value.schema_version)}, not "1.2"` };
+  }
+  const result = validateSeatRecord(value);
+  return { record: value, block, shape: result.ok ? null : result.reason };
+}
+
+/** The Pass 1.7 records that stand, oldest first: of two with the same two SHAs the later counts. */
+function chainOf(ctx) {
+  if (ctx.chain) return ctx.chain;
+  const usable = (record) =>
+    isObject(record) && typeof record.input_sha === "string" && typeof record.output_sha === "string" && Array.isArray(record.commits);
+  const earlier = ctx.earlier.map((item, index) => ({
+    label: `earlier comment ${index + 1} (${item.name})`,
+    ...readComment(item.text),
+  }));
+  const all = earlier.filter(({ record }) => usable(record)).map(({ label, record }) => ({ label, record }));
+  if (usable(ctx.record)) all.push({ label: "this comment", record: ctx.record });
+  const standing = all
+    .filter((entry, index) => !all.slice(index + 1).some((later) => sameRange(later.record, entry.record)))
+    .map((entry) => ({ ...entry, replaced: all.filter((other) => other !== entry && sameRange(other.record, entry.record)) }));
+  ctx.chain = { earlier, standing, owed: new Map() };
+  return ctx.chain;
+}
+
+/** The commits `git log <input_sha>..<output_sha> --not origin/main` prints, with their authors. */
+function owedBy(ctx, record) {
+  const chain = chainOf(ctx);
+  const key = `${record.input_sha}..${record.output_sha}`.toLowerCase();
+  if (chain.owed.has(key)) return chain.owed.get(key);
+  let answer;
+  if (!FULL_SHA.test(record.input_sha) || !FULL_SHA.test(record.output_sha)) {
+    answer = { commits: [], error: `${key} is not two full SHAs` };
+  } else {
+    const result = ctx.git(["log", "--format=%H%x09%an <%ae>", key, "--not", "origin/main"]);
+    if (result.error || result.status !== 0) {
+      const detail = (result.error?.message ?? result.stderr ?? "").trim().split("\n")[0];
+      answer = { commits: [], error: `git log ${key} --not origin/main failed${detail ? `: ${detail}` : ""}` };
+    } else {
+      const commits = result.stdout.split("\n").filter(Boolean).map((line) => {
+        const tab = line.indexOf("\t");
+        return { sha: line.slice(0, tab), author: line.slice(tab + 1) };
+      });
+      answer = { commits, error: null };
+    }
+  }
+  chain.owed.set(key, answer);
+  return answer;
+}
+
+function hasChainArguments(ctx) {
+  return ctx.args.first !== undefined && ctx.args.vendor !== undefined && Object.hasOwn(ctx.config.vendors, ctx.args.vendor);
+}
+
+const always = () => true;
+const hasRecord = (ctx) => ctx.record !== null;
+const isBrief = (ctx) => hasRecord(ctx) && BRIEF_PASSES.includes(ctx.args.pass);
+const doesNotWrite = (ctx) => hasRecord(ctx) && (ctx.pass?.seat_kind === "read-only" || ctx.pass?.seat_kind === "none");
+const isRework = (ctx) => hasRecord(ctx) && ctx.args.pass === REWORK_PASS;
+const hasChain = (ctx) => isRework(ctx) && hasChainArguments(ctx);
+
+function listedValues(ctx, field) {
+  const tables = ctx.vendor ? [ctx.vendor.vendor[field]] : Object.values(ctx.config.vendors).map((vendor) => vendor[field]);
+  return {
+    requested: new Set(tables.flatMap((table) => Object.keys(table))),
+    observed: new Set(tables.flatMap((table) => Object.values(table).flat())),
+  };
+}
+
+function unlisted(ctx, field, table) {
+  const value = ctx.record[field];
+  if (!isObject(value)) return [`${field} is ${show(value)}`];
+  const listed = listedValues(ctx, table);
+  const whose = ctx.vendor ? `for ${ctx.record.runtime}` : "for any runtime";
+  const reasons = [];
+  if (!listed.requested.has(value.requested)) {
+    reasons.push(`${field}.requested ${show(value.requested)} is not one .elenchus.json lists ${whose}`);
+  }
+  if (value.observed !== null && !listed.observed.has(value.observed)) {
+    reasons.push(`${field}.observed ${show(value.observed)} is not one .elenchus.json lists ${whose}`);
+  }
+  return reasons;
+}
+
+function wrongSource(ctx, field) {
+  const value = ctx.record[field];
+  if (!isObject(value)) return [];
+  const expected = value.observed === null ? "not reported" : "session";
+  if (value.source === expected) return [];
+  return [`${field}.source is ${show(value.source)}; with ${field}.observed ${show(value.observed)} it is "${expected}"`];
+}
+
+/**
+ * Every condition of Scope 3, in its order. `listed` is what a standing Pass 1.7 record counts
+ * as listed: its own `commits`. The replay swaps it to plant a fault, and drops one condition at
+ * a time, to show that its cases notice.
+ */
+export function conditions({ listed = (entry) => entry.record.commits } = {}) {
+  return [
+    {
+      id: "one-block",
+      when: always,
+      check: (ctx) => (ctx.comment.block ? [`the comment ${ctx.comment.block}`] : []),
+    },
+    {
+      id: "schema",
+      when: always,
+      check: (ctx) => (ctx.comment.shape ? [`the record is not valid under schema v1.2: ${ctx.comment.shape}`] : []),
+    },
+    {
+      id: "pr",
+      when: hasRecord,
+      check: (ctx) => (ctx.record.pr === ctx.args.pr ? [] : [`pr is ${show(ctx.record.pr)}; the PR given is ${ctx.args.pr}`]),
+    },
+    {
+      id: "pass",
+      when: hasRecord,
+      check: (ctx) => (ctx.record.pass === ctx.args.pass ? [] : [`pass is ${show(ctx.record.pass)}; the pass given is "${ctx.args.pass}"`]),
+    },
+    {
+      id: "pass-configured",
+      when: hasRecord,
+      check: (ctx) => (ctx.pass ? [] : [`pass "${ctx.args.pass}" is not in .elenchus.json`]),
+    },
+    {
+      id: "output-sha",
+      when: hasRecord,
+      check: (ctx) =>
+        sameSha(ctx.record.output_sha, ctx.args.head) ? [] : [`output_sha is ${show(ctx.record.output_sha)}; the head given is ${ctx.args.head}`],
+    },
+    {
+      id: "posted-by",
+      when: hasRecord,
+      check: (ctx) => (ctx.record.posted_by === POSTED_BY ? [] : [`posted_by is ${show(ctx.record.posted_by)}, not "${POSTED_BY}"`]),
+    },
+    {
+      id: "recommended-by",
+      when: hasRecord,
+      check: (ctx) => {
+        const value = ctx.record.route?.recommended_by;
+        return RECOMMENDED_BY.includes(value) ? [] : [`route.recommended_by is ${show(value)}, not "AGENTS.md", "PM" or null`];
+      },
+    },
+    {
+      id: "confirmed-by",
+      when: hasRecord,
+      check: (ctx) => {
+        const value = ctx.record.route?.confirmed_by;
+        return CONFIRMED_BY.includes(value) ? [] : [`route.confirmed_by is ${show(value)}, not "Beni" or null`];
+      },
+    },
+    {
+      id: "runtime",
+      when: hasRecord,
+      check: (ctx) => (ctx.vendor ? [] : [`runtime ${show(ctx.record.runtime)} is not one .elenchus.json lists`]),
+    },
+    { id: "model", when: hasRecord, check: (ctx) => unlisted(ctx, "model", "models") },
+    { id: "effort", when: hasRecord, check: (ctx) => unlisted(ctx, "effort", "efforts") },
+    {
+      id: "source",
+      when: hasRecord,
+      check: (ctx) => [...wrongSource(ctx, "model"), ...wrongSource(ctx, "effort")],
+    },
+    {
+      id: "coverage",
+      when: (ctx) => hasRecord(ctx) && Boolean(ctx.pass?.coverage),
+      check: (ctx) => (isObject(ctx.record.coverage) ? [] : [`pass "${ctx.args.pass}" is marked for coverage and the record gives none`]),
+    },
+    {
+      id: "no-commits",
+      when: doesNotWrite,
+      check: (ctx) => {
+        const commits = ctx.record.commits;
+        if (Array.isArray(commits) && commits.length === 0) return [];
+        return [`pass "${ctx.args.pass}" does not write, and commits is ${show(commits)}`];
+      },
+    },
+    {
+      id: "same-sha",
+      when: doesNotWrite,
+      check: (ctx) =>
+        sameSha(ctx.record.input_sha, ctx.record.output_sha)
+          ? []
+          : [`pass "${ctx.args.pass}" does not write, and input_sha ${show(ctx.record.input_sha)} is not output_sha ${show(ctx.record.output_sha)}`],
+    },
+    {
+      id: "finding-ids",
+      when: hasRecord,
+      check: (ctx) => {
+        const findings = Array.isArray(ctx.record.findings) ? ctx.record.findings : [];
+        return findings
+          .filter((finding) => typeof finding?.id !== "string" || !FINDING_ID.test(finding.id))
+          .map((finding) => `finding id ${show(finding?.id)} is not F and a number`);
+      },
+    },
+    {
+      id: "brief-findings",
+      when: isBrief,
+      check: (ctx) => {
+        const findings = ctx.record.findings;
+        if (Array.isArray(findings) && findings.length === 0) return [];
+        return [`a Pass ${ctx.args.pass} record has no findings, and this one has ${Array.isArray(findings) ? findings.length : show(findings)}`];
+      },
+    },
+    {
+      id: "brief-verdict",
+      when: isBrief,
+      check: (ctx) =>
+        ctx.record.verdict === BRIEF_VERDICT ? [] : [`a Pass ${ctx.args.pass} record's verdict is "${BRIEF_VERDICT}", not ${show(ctx.record.verdict)}`],
+    },
+    {
+      id: "brief-fields",
+      when: isBrief,
+      check: (ctx) => {
+        const allowed = new Set([...requiredFields, ...BRIEF_EXTRAS]);
+        const extra = Object.keys(ctx.record).filter((key) => !allowed.has(key));
+        if (extra.length === 0) return [];
+        return [`a Pass ${ctx.args.pass} record holds only the schema's required fields, posted_by and reread; this one also has ${extra.join(", ")}`];
+      },
+    },
+    {
+      id: "chain-arguments",
+      when: isRework,
+      check: (ctx) => {
+        if (ctx.args.first === undefined || ctx.args.vendor === undefined) {
+          return ["a Pass 1.7 record is checked with <first>, the head the first Pass 1 read, and <vendor>, the builder's"];
+        }
+        if (Object.hasOwn(ctx.config.vendors, ctx.args.vendor)) return [];
+        return [`vendor "${ctx.args.vendor}" is not in .elenchus.json (${Object.keys(ctx.config.vendors).join(", ")})`];
+      },
+    },
+    {
+      id: "earlier-records",
+      when: hasChain,
+      check: (ctx) =>
+        chainOf(ctx).earlier.flatMap((entry) => {
+          const reasons = [];
+          if (entry.block) reasons.push(`${entry.label} ${entry.block}`);
+          if (entry.shape) reasons.push(`${entry.label} is not valid under schema v1.2: ${entry.shape}`);
+          if (entry.record && entry.record.pr !== ctx.args.pr) reasons.push(`${entry.label} is of PR ${show(entry.record.pr)}, not ${ctx.args.pr}`);
+          if (entry.record && entry.record.pass !== REWORK_PASS) reasons.push(`${entry.label} is a pass ${show(entry.record.pass)} record, not "${REWORK_PASS}"`);
+          return reasons;
+        }),
+    },
+    {
+      id: "chain-start",
+      when: hasChain,
+      check: (ctx) => {
+        const first = chainOf(ctx).standing[0];
+        if (!first || sameSha(first.record.input_sha, ctx.args.first)) return [];
+        return [`the first Pass 1.7 record, ${first.label}, starts at ${first.record.input_sha}, not at <first> ${ctx.args.first}`];
+      },
+    },
+    {
+      id: "chain-link",
+      when: hasChain,
+      check: (ctx) => {
+        const { standing } = chainOf(ctx);
+        return standing.slice(1).flatMap((entry, index) => {
+          const before = standing[index];
+          if (sameSha(entry.record.input_sha, before.record.output_sha)) return [];
+          return [`${entry.label} starts at ${entry.record.input_sha}, not where ${before.label} ended, ${before.record.output_sha}`];
+        });
+      },
+    },
+    {
+      id: "chain-end",
+      when: hasChain,
+      check: (ctx) => {
+        const last = chainOf(ctx).standing.at(-1);
+        if (!last || sameSha(last.record.output_sha, ctx.args.head)) return [];
+        return [`the last Pass 1.7 record, ${last.label}, ends at ${last.record.output_sha}, not at <head> ${ctx.args.head}`];
+      },
+    },
+    {
+      id: "chain-commits",
+      when: hasChain,
+      check: (ctx) =>
+        chainOf(ctx).standing.flatMap((entry) => {
+          const owed = owedBy(ctx, entry.record);
+          if (owed.error) return [`${entry.label}: ${owed.error}`];
+          const counted = listed(entry).map((sha) => String(sha).toLowerCase());
+          const expected = owed.commits.map(({ sha }) => sha.toLowerCase());
+          const missing = expected.filter((sha) => !counted.includes(sha));
+          const extra = [...new Set(counted.filter((sha) => !expected.includes(sha)))];
+          const twice = [...new Set(counted.filter((sha, index) => counted.indexOf(sha) !== index))];
+          const range = `git log ${entry.record.input_sha}..${entry.record.output_sha} --not origin/main`;
+          const reasons = [];
+          if (missing.length) reasons.push(`${entry.label} leaves out ${missing.join(", ")}, which ${range} prints`);
+          if (extra.length) reasons.push(`${entry.label} lists ${extra.join(", ")}, which ${range} does not print`);
+          if (twice.length) reasons.push(`${entry.label} lists ${twice.join(", ")} more than once`);
+          return reasons;
+        }),
+    },
+    {
+      id: "chain-authors",
+      when: hasChain,
+      check: (ctx) => {
+        const authors = ctx.config.vendors[ctx.args.vendor].authors;
+        return chainOf(ctx).standing.flatMap((entry) =>
+          owedBy(ctx, entry.record).commits
+            .filter(({ author }) => !authors.includes(author))
+            .map(({ sha, author }) => `${entry.label}: commit ${sha} is by "${author}", not an author .elenchus.json lists for ${ctx.args.vendor}`));
+      },
+    },
+    {
+      id: "chain-runtime",
+      when: hasChain,
+      check: (ctx) => {
+        const runtimes = ctx.config.vendors[ctx.args.vendor].runtimes;
+        return chainOf(ctx).standing
+          .filter(({ record }) => !runtimes.includes(record.runtime))
+          .map(({ label, record }) => `${label}: runtime ${show(record.runtime)} is not one of ${ctx.args.vendor}'s (${runtimes.join(", ")})`);
+      },
+    },
+  ];
+}
+
+export const CONDITIONS = conditions();
+
+/** The clone's own Git, in the repository this script sits in. */
+export function cloneGit(args) {
+  return spawnSync("git", ["-c", "log.showSignature=false", ...args], { cwd: repoRoot, encoding: "utf8" });
+}
+
+/**
+ * input: { text, pr, pass, head, first?, vendor?, earlier?: [{ name, text }] }.
+ * Returns { ok, reasons: [{ id, message }] }, every reason found.
+ */
+export function validate(input, options = {}) {
+  const config = options.config ?? readConfig();
+  const comment = readComment(input.text);
+  const record = comment.record;
+  const ctx = {
+    comment,
+    record,
+    args: { pr: input.pr, pass: input.pass, head: input.head, first: input.first, vendor: input.vendor },
+    earlier: input.earlier ?? [],
+    config,
+    git: options.git ?? cloneGit,
+    pass: config.passes.find(({ id }) => id === input.pass) ?? null,
+    vendor: record && typeof record.runtime === "string" ? vendorForRuntime(config, record.runtime) : null,
+  };
+  const reasons = [];
+  for (const condition of options.conditions ?? CONDITIONS) {
+    if (!condition.when(ctx)) continue;
+    for (const message of condition.check(ctx)) reasons.push({ id: condition.id, message });
+  }
+  return { ok: reasons.length === 0, reasons };
+}
