@@ -13,9 +13,14 @@
  * `validate.mjs` named through a symlinked folder has to do the same. A clone under a temporary
  * folder that is a symlink is named that way, and a script that takes itself for an imported
  * module there would check nothing and exit 0.
+ *
+ * `validate.mjs` in a copy of the repository whose `.elenchus.json` is missing or cannot be parsed
+ * has to exit 2 with one line, as for arguments it cannot use: exit 1 is for a refused record,
+ * and no record was checked. The same copy with keel's own configuration has to accept a good
+ * comment, so that the exit 2 is the configuration's doing and not the copy's.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO } from "./made-up-review.mjs";
 import { cliPath, repoRoot } from "./pinned.mjs";
@@ -136,6 +141,45 @@ export function crossCheckLinked(cases, repo) {
     if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
     else if (ran.status !== exit) wrong.push(`${what}: exits ${ran.status}, not ${exit}, and prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
     else if (!printed) wrong.push(`${what}: exits ${exit} but prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
+  }
+  return wrong;
+}
+
+/** Returns what `validate.mjs` gets wrong when `.elenchus.json` cannot be used, as text lines. */
+export function crossCheckConfig(cases, repo) {
+  const wrong = [];
+  const dir = join(repo.root, "comments");
+  mkdirSync(dir, { recursive: true });
+  const { input } = cases.find(({ expect }) => expect.length === 0);
+  const file = join(dir, "configuration.md");
+  writeFileSync(file, input.text);
+  const source = join(repoRoot, "tools", "elenchus");
+  const copies = [
+    ["keel's own .elenchus.json", readFileSync(join(repoRoot, ".elenchus.json"), "utf8"), 0],
+    ["no .elenchus.json", null, 2],
+    ["an .elenchus.json that is not JSON", "{ nope\n", 2],
+    ["an .elenchus.json without its passes", "{}\n", 2],
+  ];
+  for (const [index, [what, text, exit]] of copies.entries()) {
+    const root = join(repo.root, `copy-${index}`);
+    const folder = join(root, "tools", "elenchus");
+    mkdirSync(folder, { recursive: true });
+    for (const name of ["validate.mjs", "validator.mjs", "pinned.mjs"]) copyFileSync(join(source, name), join(folder, name));
+    symlinkSync(join(source, "node_modules"), join(folder, "node_modules"), "dir");
+    if (text !== null) writeFileSync(join(root, ".elenchus.json"), text);
+    const ran = spawnSync(process.execPath, [join(folder, "validate.mjs"), file, String(input.pr), input.pass, input.head], {
+      cwd: repo.root,
+      env: { ...repo.env, ...guard() },
+      encoding: "utf8",
+    });
+    const said = (ran.stderr ?? "").trim().split("\n");
+    if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
+    else if (ran.status !== exit) wrong.push(`${what}: exits ${ran.status}, not ${exit}: ${said[0]}`);
+    else if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) wrong.push(`${what}: prints something else:\n${ran.stdout}`);
+    else if (exit === 2 && ran.stdout !== "") wrong.push(`${what}: exits 2 but prints ${ran.stdout.trim()}`);
+    else if (exit === 2 && (said.length !== 1 || !said[0].startsWith("cannot use .elenchus.json, so nothing was checked: "))) {
+      wrong.push(`${what}: exits 2 with ${said.length} lines, the first of them: ${said[0]}`);
+    }
   }
   return wrong;
 }

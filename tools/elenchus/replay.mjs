@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { makeRepo } from "./made-up-repo.mjs";
 import { parseConfig, repoRoot } from "./pinned.mjs";
 import { buildCases } from "./replay-cases.mjs";
-import { crossCheck, crossCheckLinked, crossCheckValidator } from "./replay-command.mjs";
+import { crossCheck, crossCheckConfig, crossCheckLinked, crossCheckValidator } from "./replay-command.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PLANTED, judgeValidator, sequences, validatorCases } from "./replay-validator.mjs";
@@ -93,6 +93,7 @@ async function command() {
   }
   const refused = crossCheckValidator(comments, repo);
   const linked = crossCheckLinked(comments, repo);
+  const unusable = crossCheckConfig(comments, repo);
   return [{
     ok: wrong.length === 0,
     label: `command: the pinned command itself, with a stand-in gh, at the end of all ${cases.length} cases and parts`,
@@ -111,6 +112,12 @@ async function command() {
     expected: "exits 1 with the reason one-block, and exits 0 with its ok line",
     got: `${linked.length} differ`,
     output: linked.join("\n"),
+  }, {
+    ok: unusable.length === 0,
+    label: "command: validate.mjs in a copy of the repository, with keel's .elenchus.json and with one that is missing, is not JSON or lacks its passes",
+    expected: "exits 0 with its ok line, and exits 2 with one line and no record checked",
+    got: `${unusable.length} differ`,
+    output: unusable.join("\n"),
   }];
 }
 

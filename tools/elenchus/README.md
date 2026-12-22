@@ -16,6 +16,8 @@ pnpm --dir tools/elenchus --ignore-workspace install --frozen-lockfile
 
 pnpm records no integrity hash for a Git dependency, so the full commit in `package.json` and `pnpm-lock.yaml` is what pins elenchus.
 
+elenchus has no built code in Git, so pnpm builds it the first time a machine's pnpm store gets that commit: inside its copy of elenchus it runs `npm install`, which gets elenchus's own development dependencies (`typescript`, `vitest`, `@types/node` and theirs) from npm's registry or cache, and elenchus's `prepare` script, which runs `tsc`. None of those packages stays under `tools/elenchus/node_modules`.
+
 ## The two commands seats run
 
 ```sh
@@ -37,7 +39,9 @@ node tools/elenchus/validate.mjs <comment file> <PR> 1.7 <head> <first> <vendor>
 
 A seat runs it on its comment before posting, and Pass 2, Pass 2.5 and the PM run the second form on the PR's Pass 1.7 comments before anyone reads new commits. `<head>` is the full SHA of the head: the record's `output_sha`, or the head under review. For Pass 1.7, `<first>` is the head that the first Pass 1 read, `<vendor>` is the builder's (`claude` or `codex`), and one file follows for every earlier Pass 1.7 comment on the PR, oldest first.
 
-It reads the comment with the pinned package's own extractor and schema, reads `.elenchus.json`, and asks the clone's own Git which commits a Pass 1.7 record owes. It makes no request, which is why `git fetch origin` comes first. It prints `ok` and exits 0, or prints one `refused <condition>: <reason>` line for every reason it finds and exits 1. Exit 2 means the arguments could not be used and nothing was checked.
+It reads the comment with the pinned package's own extractor and schema, reads `.elenchus.json`, and asks the clone's own Git which commits a Pass 1.7 record owes. It makes no request, which is why `git fetch origin` comes first. It prints `ok` and exits 0, or prints one `refused <condition>: <reason>` line for every reason it finds and exits 1. Exit 2 means nothing was checked: the arguments, or `.elenchus.json`, could not be used.
+
+For a Pass 1.7 record it needs the clone's whole history. `origin/main` is always the remote-tracking branch that `git fetch origin` moves, never a local branch or tag of that name, and Git's replacement objects are ignored. A shallow clone is refused, because its Git cannot list every commit: run `git fetch --unshallow origin` first. So is a clone with a grafts file.
 
 ## `replay.mjs`: when `.elenchus.json` or the pin changes
 
@@ -56,9 +60,9 @@ It is run by hand and is not part of `pnpm verify`. Every review, SHA and commen
 | --- | --- |
 | `pinned.mjs` | The imports from the pinned package. No rule of elenchus is copied or written again here |
 | `validator.mjs` | The validator's rules, as named conditions. `validate.mjs` is the command over them, and it always checks, however it is named |
-| `made-up-review.mjs`, `made-up-repo.mjs` | The made-up reviews, the stand-in for GitHub's answers, and the temporary Git repository |
+| `made-up-review.mjs`, `made-up-repo.mjs` | The made-up reviews, the stand-in for GitHub's answers, and the temporary Git repository, with the stray branch, tag, replacement object, grafts file or shallow mark that a case leaves in it |
 | `replay-cases.mjs` | The replay cases, each with the result the spec expects |
-| `replay-run.mjs`, `replay-judge.mjs`, `replay-command.mjs` | The run through the package's code, the comparison, and the cross-checks against the pinned command and against `validate.mjs` run as a command, by its own path and through a symlinked folder |
+| `replay-run.mjs`, `replay-judge.mjs`, `replay-command.mjs` | The run through the package's code, the comparison, and the cross-checks against the pinned command and against `validate.mjs` run as a command: by its own path, through a symlinked folder, and in a copy of the repository whose `.elenchus.json` cannot be used |
 | `replay-validator.mjs` | The validator's good and bad comments, and every sequence of up to three Pass 1.7 records |
 | `replay-mutants.mjs` | The configuration mutants |
 

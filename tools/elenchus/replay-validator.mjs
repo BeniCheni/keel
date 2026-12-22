@@ -97,12 +97,14 @@ export function validatorCases(config, repo) {
     change: (record) => Object.assign(record.model, { requested: "claude-haiku-5-5", observed: "claude-haiku-5-5" }),
   });
   single("an observed model .elenchus.json does not list", posted["2.5"], ["model"], { change: set("model.observed", "claude-haiku-5-5") });
+  single("a requested model .elenchus.json does not list, observed as one it lists", posted["2.5"], ["model"], { change: set("model.requested", "claude-haiku-5-5") });
   single("the other vendor's model under this runtime", posted["2.5"], ["model"], {
     change: (record) => Object.assign(record.model, { requested: SOL, observed: SOL }),
   });
   single("an effort .elenchus.json does not list", two, ["effort"], {
     change: (record) => Object.assign(record.effort, { requested: "low", observed: "low" }),
   });
+  single("a requested effort .elenchus.json does not list, observed as one it lists", two, ["effort"], { change: set("effort.requested", "low") });
   single("an effort listed only for the other vendor", two, ["effort"], {
     change: (record) => Object.assign(record.effort, { requested: "medium", observed: "medium" }),
   });
@@ -115,13 +117,24 @@ export function validatorCases(config, repo) {
   single("Pass 2 listing a commit", two, ["no-commits"], { change: set("commits", [two.record.output_sha]) });
   single("Pass 3 listing a commit", posted["3"], ["no-commits"], { change: set("commits", [two.record.output_sha]) });
   single("Pass 2 with two different SHAs", two, ["same-sha"], { change: set("input_sha", posted["1"].record.output_sha) });
+  single("Pass 3 with two different SHAs", posted["3"], ["same-sha"], { change: set("input_sha", posted["1"].record.output_sha) });
   for (const id of ["H1", "F01", "f1", "F1a"]) {
     single(`the finding id ${id}`, two, ["finding-ids"], { change: (record) => Object.assign(record.findings[0], { id }) });
   }
   single("a Pass 0 record with a finding", posted["0"], ["brief-findings"], { change: set("findings", [{ id: "F1", severity: "note", status: "open" }]) });
+  single("a Pass 1.5 record with a finding", posted["1.5"], ["brief-findings"], { change: set("findings", [{ id: "F1", severity: "note", status: "open" }]) });
   single("a Pass 1.5 record with another verdict", posted["1.5"], ["brief-verdict"], { change: set("verdict", "mergeable") });
+  single("a Pass 0 record with another verdict", posted["0"], ["brief-verdict"], { change: set("verdict", "mergeable") });
   single("a Pass 0 record with a runtime_version", posted["0"], ["brief-fields"], { change: set("runtime_version", "made-up detail") });
   single("a Pass 1.5 record with coverage", posted["1.5"], ["brief-fields"], { change: set("coverage", { total: 0, reviewed: 0, skipped: [] }) });
+
+  // Good records that a condition, bent a little, would refuse.
+  single("a Pass 0 record marked reread", posted["0"], [], { change: set("reread", true) });
+  single("a Pass 1.5 record marked reread", posted["1.5"], [], { change: set("reread", true) });
+  single("route.recommended_by naming the PM", two, [], { change: set("route.recommended_by", "PM") });
+  single("route.recommended_by null", two, [], { change: set("route.recommended_by", null) });
+  single("route.confirmed_by naming Beni", two, [], { change: set("route.confirmed_by", "Beni") });
+  single("a head given in upper case", two, [], { head: two.after.head.toUpperCase() });
 
   for (const build of ["claude", "codex"]) {
     const g = rounds(config, build);
@@ -134,13 +147,14 @@ export function validatorCases(config, repo) {
         pr: graph.review.pr,
         pass: REWORK,
         head: options.head ?? graph.f3,
-        ...("first" in options ? {} : { first: graph.first }),
+        ...("first" in options ? (options.first ? { first: options.first } : {}) : { first: graph.first }),
         ...("vendor" in options ? (options.vendor ? { vendor: options.vendor } : {}) : { vendor: build }),
         earlier: comments.slice(0, -1).map((text, index) => ({ name: `comment ${index + 1}`, text })),
       };
       const prepare = () => {
         repo.add(graph.review);
         repo.setMain(main);
+        repo.setStray(options.stray ?? null);
       };
       cases.push({
         label: `${label}, on a ${build === "claude" ? "Claude" : "Codex"} build`,
@@ -167,6 +181,7 @@ export function validatorCases(config, repo) {
     chain("a commit left out of the last round", g, ["chain-commits"], { two: commits(g.f2) });
     chain("the merge commit left out of round one, which round two hides", g, ["chain-commits"], { one: commits(g.f1) });
     chain("a commit listed twice in place of another", g, ["chain-commits"], { two: commits(g.f2, g.f2) });
+    chain("every commit listed, and one of them twice", g, ["chain-commits"], { two: commits(g.f2, g.f3, g.f3) });
     chain("a commit of round one listed again in round two", g, ["chain-commits"], { two: commits(g.f2, g.f3, g.f1) });
     chain("a late start", g, ["chain-start"], { one: (record) => Object.assign(record, { input_sha: g.f1, commits: [g.merge] }) });
     chain("a round two that starts after a commit no record lists", g, ["chain-link"], { two: (record) => Object.assign(record, { input_sha: g.f2, commits: [g.f3] }) });
@@ -175,9 +190,28 @@ export function validatorCases(config, repo) {
     chain("a commit by the other vendor under the builder's record", rounds(config, build, { otherFix: true }), ["chain-authors"]);
     chain("a commit by the other vendor under its own runtime", rounds(config, build, { otherFix: true, otherSeat: true }), ["chain-authors", "chain-runtime"]);
     chain("the builder's commits under the other vendor's runtime", rounds(config, build, { otherSeat: true }), ["chain-runtime"]);
+    chain("an earlier Pass 1.7 record under the other vendor's runtime", g, ["chain-runtime"], { one: (record) => { record.runtime = seatOf(other).runtime; } });
+    chain("<first> given in upper case", g, [], { first: g.first.toUpperCase() });
     // `main` in these reviews is Claude's, so a Codex build that counts main's commit also meets an author that is not its own.
     chain("an origin/main that was not fetched since main was merged in", g, other === "claude" ? ["chain-authors", "chain-commits"] : ["chain-commits"], { main: g.stale });
     chain("no origin/main at all", g, ["chain-commits"], { main: null });
+    // What makes a clone's Git print fewer commits than the branch holds. Each record here lists
+    // exactly what that Git would print, so only a validator that sees past it refuses the record.
+    chain("a local branch named origin/main at the head, and records that list nothing", g, ["chain-commits"], {
+      one: commits(), two: commits(), stray: { kind: "branch", sha: g.f3 },
+    });
+    chain("a tag named origin/main at the head, and records that list nothing", g, ["chain-commits"], {
+      one: commits(), two: commits(), stray: { kind: "tag", sha: g.f3 },
+    });
+    chain("a replacement object that hides a commit, which the record leaves out", g, ["chain-commits"], {
+      two: commits(g.f3), stray: { kind: "replace", sha: g.f3, parent: g.merge },
+    });
+    chain("a grafts file that hides a commit, which the record leaves out", g, ["chain-commits"], {
+      two: commits(g.f3), stray: { kind: "grafts", sha: g.f3, parent: g.merge },
+    });
+    chain("a shallow clone that lacks a merged commit, which the record leaves out", g, ["chain-commits"], {
+      one: commits(g.merge), stray: { kind: "shallow", sha: g.merge },
+    });
   }
   return cases;
 }
@@ -229,6 +263,7 @@ export function sequences(config, repo, build, using = CONDITIONS) {
   const { review } = g;
   repo.add(review);
   repo.setMain(review.main);
+  repo.setStray(null);
   const reachable = review.ancestors(g.f3);
   const since = review.ancestors(g.first);
   const nodes = review.order.filter((sha) => sha === g.first || (reachable.has(sha) && !since.has(sha) && !review.ancestors(review.main).has(sha)));

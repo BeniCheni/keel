@@ -7,6 +7,11 @@
  * Commits are the made-up reviews' own commit objects (made-up-review.mjs), written as loose
  * objects. Each points at the empty tree, since the validator reads only which commits exist and
  * who wrote them.
+ *
+ * A case can also leave one stray thing in the repository, of the kinds that make a clone's Git
+ * print fewer commits than the branch holds: a local branch or a tag named `origin/main`, a
+ * replacement object or a grafts file that gives a commit another parent, or the mark of a
+ * shallow clone.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -52,6 +57,23 @@ export function makeRepo() {
   write("tree", Buffer.alloc(0));
 
   let main = null;
+  let stray = null;
+  const strays = {
+    branch: { put: ({ sha }) => must(["update-ref", "refs/heads/origin/main", sha]), drop: () => must(["update-ref", "-d", "refs/heads/origin/main"]) },
+    tag: { put: ({ sha }) => must(["update-ref", "refs/tags/origin/main", sha]), drop: () => must(["update-ref", "-d", "refs/tags/origin/main"]) },
+    // The commit is read as if `parent` were its only parent.
+    replace: { put: ({ sha, parent }) => must(["replace", "--graft", sha, parent]), drop: ({ sha }) => must(["replace", "-d", sha]) },
+    // As after `git clone --depth`: the commit's parents are cut off.
+    shallow: { put: ({ sha }) => writeFileSync(join(dir, "shallow"), `${sha}\n`), drop: () => rmSync(join(dir, "shallow")) },
+    // The older way to give a commit another parent, which Git still reads.
+    grafts: {
+      put: ({ sha, parent }) => {
+        mkdirSync(join(dir, "info"), { recursive: true });
+        writeFileSync(join(dir, "info", "grafts"), `${sha} ${parent}\n`);
+      },
+      drop: () => rmSync(join(dir, "info", "grafts")),
+    },
+  };
   const answers = new Map();
   return {
     root,
@@ -69,9 +91,17 @@ export function makeRepo() {
       must(sha === null ? ["update-ref", "-d", MAIN_REF] : ["update-ref", MAIN_REF, sha]);
       main = sha;
     },
-    /** The Git the validator asks, in place of the clone's own. Answers are kept per `origin/main`. */
+    /** Leave one stray thing in the repository, `{ kind, sha, parent? }`, or with `null` none. */
+    setStray(next) {
+      if (JSON.stringify(next) === JSON.stringify(stray)) return;
+      if (stray) strays[stray.kind].drop(stray);
+      stray = null;
+      if (next) strays[next.kind].put(next);
+      stray = next;
+    },
+    /** The Git the validator asks, in place of the clone's own. Answers are kept per state of the repository. */
     git(args) {
-      const key = `${main}\n${args.join("\n")}`;
+      const key = `${main}\n${JSON.stringify(stray)}\n${args.join("\n")}`;
       if (!answers.has(key)) answers.set(key, run(args));
       return answers.get(key);
     },

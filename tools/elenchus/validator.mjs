@@ -6,6 +6,8 @@
  *
  * It reads a comment with the pinned elenchus package's own extractor and schema, reads
  * `.elenchus.json`, and asks Git which commits a Pass 1.7 record owes. It makes no request.
+ * `origin/main` is always the remote-tracking branch, never a local branch or tag of that name,
+ * and a shallow clone or one with a grafts file is refused, since its Git cannot list every commit.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -81,6 +83,37 @@ function chainOf(ctx) {
   return ctx.chain;
 }
 
+/**
+ * `origin/main` by its full name. The short name is also what Git calls a local branch or a tag
+ * named `origin/main`, and it would pick either before the one that `git fetch origin` moves.
+ */
+const ORIGIN_MAIN = "refs/remotes/origin/main";
+
+/**
+ * Why the clone's Git cannot list what a record owes, or null. A shallow clone lacks the history
+ * behind its cut, so a commit that reaches the head only through a merged side branch is not
+ * printed there, and a record that leaves it out would look complete. A grafts file gives commits
+ * other parents, with the same result, and no option turns it off.
+ */
+function unreadable(ctx) {
+  const chain = chainOf(ctx);
+  if (chain.unreadable !== undefined) return chain.unreadable;
+  const result = ctx.git(["rev-parse", "--is-shallow-repository"]);
+  const answer = result.error || result.status !== 0 ? null : result.stdout.trim();
+  if (answer === "true") chain.unreadable = "this clone is shallow, so its Git cannot list every commit a record owes; run git fetch --unshallow origin";
+  else if (answer !== "false") chain.unreadable = "git rev-parse --is-shallow-repository did not say whether this clone holds its whole history";
+  else {
+    const path = ctx.git(["rev-parse", "--git-path", "info/grafts"]);
+    const file = path.error || path.status !== 0 ? "" : path.stdout.trim();
+    if (!file) chain.unreadable = "git rev-parse --git-path info/grafts did not say where this clone would keep a grafts file";
+    // `hash-object` writes nothing here; it exits 0 only if the file is there to read.
+    else if (ctx.git(["hash-object", "--no-filters", "--", file]).status === 0) {
+      chain.unreadable = `this clone has a grafts file, ${file}, which gives commits other parents, so its Git cannot list every commit a record owes; remove it`;
+    } else chain.unreadable = null;
+  }
+  return chain.unreadable;
+}
+
 /** The commits `git log <input_sha>..<output_sha> --not origin/main` prints, with their authors. */
 function owedBy(ctx, record) {
   const chain = chainOf(ctx);
@@ -89,8 +122,11 @@ function owedBy(ctx, record) {
   let answer;
   if (!FULL_SHA.test(record.input_sha) || !FULL_SHA.test(record.output_sha)) {
     answer = { commits: [], error: `${key} is not two full SHAs` };
+  } else if (unreadable(ctx)) {
+    answer = { commits: [], error: unreadable(ctx) };
   } else {
-    const result = ctx.git(["log", "--format=%H%x09%an <%ae>", key, "--not", "origin/main"]);
+    // Replacement objects are local and can hide a commit from the log, so Git is told to ignore them.
+    const result = ctx.git(["--no-replace-objects", "log", "--format=%H%x09%an <%ae>", key, "--not", ORIGIN_MAIN]);
     if (result.error || result.status !== 0) {
       const detail = (result.error?.message ?? result.stderr ?? "").trim().split("\n")[0];
       answer = { commits: [], error: `git log ${key} --not origin/main failed${detail ? `: ${detail}` : ""}` };
