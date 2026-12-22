@@ -11,7 +11,10 @@
  *
  * With --mutants it repeats the run under each configuration mutant of the spec's Mutation floor,
  * and the validator's cases with each condition dropped in turn. Each has to make a difference:
- * it prints "killed" for each and exits 1 if one survives.
+ * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
+ * the same run under keel's own configuration shows none, so two controls repeat that run, one
+ * after the validator's cases and one after every mutant: a line that differs there is state
+ * that one run left for the next, and the command exits 1.
  *
  * Run it by hand when `.elenchus.json` or the pin changes. It makes no request.
  */
@@ -51,6 +54,8 @@ function show(line) {
 }
 
 async function reviews(using) {
+  // Every review run starts from a repository with nothing stray in it.
+  repo.setStray(null);
   const context = { config: using, repo };
   const parts = { cases: [], readBack: [], stops: [] };
   for (const item of cases) parts.cases.push(...(await judgeCase(item, context)));
@@ -146,6 +151,22 @@ async function mutants() {
     console.log("the replay does not pass as it stands, so no mutant proves anything");
     return false;
   }
+  // The control: with no mutant at all, a run that follows other runs differs on no line.
+  let controls = 0;
+  const control = async (when, validatorToo) => {
+    const parts = await reviews(config);
+    const lines = [...parts.cases, ...parts.readBack, ...parts.stops, ...(validatorToo ? judgeValidator(comments) : [])];
+    const differences = differing(lines);
+    if (differences.length) {
+      for (const line of differences) show(line);
+      console.log(`CONTROL FAILED  keel's own configuration, ${when}: ${differences.length} of ${lines.length} lines differ, so a run leaves state for the next and no mutant proves anything`);
+      return false;
+    }
+    controls += 1;
+    console.log(`control   keel's own configuration, ${when}: 0 of ${lines.length} lines differ`);
+    return true;
+  };
+  if (!(await control("after the validator's cases", false))) return false;
   let survived = 0;
   const changed = new Set();
   const report = (name, lines) => {
@@ -188,8 +209,9 @@ async function mutants() {
       console.log(`killed    ${name}: ${planted.leftOut.length} of the ${planted.passed} sequences it passes leave a commit in no record that stands`);
     }
   }
+  if (!(await control("after every mutant, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, 1 planted fault; ${survived} survived`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
   return survived === 0;
 }
 

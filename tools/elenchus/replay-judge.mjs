@@ -20,8 +20,10 @@ export function validateRework(review, point, { config, repo, conditions }) {
   const posted = records(review).filter((event) => event.pass === REWORK && event.after.comments <= point.comments);
   if (posted.length === 0) return { ok: false, reasons: [{ id: "no-rework-comment", message: "the PR has no Pass 1.7 comment" }] };
   const first = records(review).find((event) => event.pass === "1").record.output_sha;
+  // A review's repository holds nothing stray, whatever the validator's cases last left in it.
   repo.add(review);
   repo.setMain(point.main);
+  repo.setStray(null);
   return validate(
     {
       text: posted.at(-1).comment.body,

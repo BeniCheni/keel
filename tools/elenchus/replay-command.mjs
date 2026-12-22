@@ -103,6 +103,8 @@ export function crossCheckValidator(cases, repo) {
     else if (refused.join(" ") !== named.join(" ")) wrong.push(`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`);
     else if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) wrong.push(`${label}: prints something else:\n${ran.stdout}`);
   }
+  // The last case leaves its stray thing behind. Nothing after this loop should meet it.
+  repo.setStray(null);
   const { input } = cases[0];
   const good = [save("usage", input.text), String(input.pr), input.pass, input.head];
   const misuse = [

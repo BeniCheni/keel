@@ -52,7 +52,7 @@ node tools/elenchus/replay.mjs --mutants
 
 The replay feeds made-up reviews through the pinned package's own `status` and `check` code with `.elenchus.json`, offline, and compares each result with the one the spec's Replay cases expect. It replays the read-back and preflight cases one record at a time, runs the validator on good and bad comments and on made-up commits in a temporary Git repository, and checks that the pinned command itself prints the same as its own run. It prints one line per case and part and exits 1 on any difference.
 
-With `--mutants` it repeats the run under each configuration mutant of the spec's Mutation floor, and the validator's cases with each condition dropped in turn. It prints `killed` for each and exits 1 if one survives.
+With `--mutants` it repeats the run under each configuration mutant of the spec's Mutation floor, and the validator's cases with each condition dropped in turn. It prints `killed` for each and exits 1 if one survives. It also prints two `control` lines: the same run under keel's own configuration, once after the validator's cases and once after every mutant, differs on no line. If it does, one run left state for the next, no `killed` line proves anything, and the command exits 1.
 
 It is run by hand and is not part of `pnpm verify`. Every review, SHA and comment in it is made up. Its files:
 
