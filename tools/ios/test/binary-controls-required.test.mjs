@@ -16,7 +16,7 @@ function controls(setting) {
   return { status: result.status, text: visible(`${result.stdout}\n${result.stderr}`) };
 }
 
-test("with no iOS SDK the binary controls are skipped, and they fail where the swift job requires them", () => {
+test("with no iOS SDK the binary controls are skipped, and they fail where the macos job requires them", () => {
   const optional = controls("");
   expect(optional.status).toBe(0);
   expect(optional.text).toMatch(/Test Files\s+1 skipped \(1\)/);

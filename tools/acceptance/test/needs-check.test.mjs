@@ -1,19 +1,23 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { assessFailure, assessSuccess } from "../../ci/evidence.mjs";
-import { cellName, expectedCells } from "../../ci/matrix.mjs";
+import { cellName, expectedCells, expectedJobs, macosJob } from "../../ci/matrix.mjs";
 import { NESTED_RUN_TIMEOUT_MS, repoRoot, run } from "./helpers.mjs";
 
 function needs(payload) {
   return run(process.execPath, ["tools/ci/needs-check.mjs", JSON.stringify(payload)]);
 }
 
-function jobs(conclusion, verifyConclusion = conclusion) {
+// The names GitHub reports for the jobs that `verify` needs. They are written out here, not
+// taken from matrix.mjs, so that a name dropped there fails these tests.
+const UBUNTU_24 = "cell (ubuntu-latest, node 24)";
+const UBUNTU_26 = "cell (ubuntu-latest, node 26)";
+const NEEDED_JOBS = [UBUNTU_24, UBUNTU_26, "macos"];
+
+// A run's jobs: every needed job succeeded unless `conclusions` says otherwise.
+function jobs(conclusions = {}, verifyConclusion = "success") {
   return [
-    ...expectedCells().map((name, index) => ({
-      name,
-      conclusion: index === 0 && conclusion === "failure" ? "failure" : conclusion === "failure" ? "success" : conclusion,
-    })),
+    ...NEEDED_JOBS.map((name) => ({ name, conclusion: conclusions[name] ?? "success" })),
     { name: "verify", conclusion: verifyConclusion },
   ];
 }
@@ -39,42 +43,344 @@ test("needs-check rejects invalid input", () => {
   expect(run(process.execPath, ["tools/ci/needs-check.mjs"], { env: { ...process.env, NEEDS: "" } }).status).not.toBe(0);
 }, NESTED_RUN_TIMEOUT_MS);
 
-test("evidence accepts a green matrix and a single red cell", () => {
-  expect(assessSuccess(jobs("success"))).toEqual([]);
-  expect(assessFailure(jobs("failure", "failure"))).toEqual([]);
-  expect(assessSuccess(jobs("failure", "failure")).length).toBeGreaterThan(0);
-  expect(assessFailure(jobs("success", "success")).length).toBeGreaterThan(0);
-  const twoFailures = jobs("failure", "failure").map((job) =>
-    job.name === cellName("macos-latest", "26") ? { ...job, conclusion: "failure" } : job,
-  );
-  expect(assessFailure(twoFailures).length).toBeGreaterThan(0);
-  const skipped = jobs("success").map((job) =>
-    job.name === cellName("ubuntu-latest", "24") ? { ...job, conclusion: "skipped" } : job,
-  );
-  expect(assessSuccess(skipped).length).toBeGreaterThan(0);
-  expect(assessSuccess(jobs("success", "failure"))).toEqual(["verify is failure"]);
-  expect(assessSuccess(jobs("success").filter((job) => job.name !== "verify"))).toEqual(["verify count 0"]);
+test("matrix.mjs names the two Ubuntu cells and the macos job", () => {
+  expect(cellName("ubuntu-latest", "24")).toBe(UBUNTU_24);
+  expect(expectedCells()).toEqual([UBUNTU_24, UBUNTU_26]);
+  expect(macosJob).toBe("macos");
+  expect(expectedJobs()).toEqual(NEEDED_JOBS);
 });
 
-test("the workflow names verify, checks needs, and confines Linux", () => {
-  const workflow = readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8");
+test("evidence accepts a green run and a run with a single red job", () => {
+  expect(assessSuccess(jobs())).toEqual([]);
+  expect(assessFailure(jobs()).length).toBeGreaterThan(0);
+  for (const name of NEEDED_JOBS) {
+    const red = jobs({ [name]: "failure" }, "failure");
+    expect(assessFailure(red)).toEqual([]);
+    expect(assessSuccess(red)).toEqual([`${name} is failure`, "verify is failure"]);
+    expect(assessFailure(jobs({ [name]: "failure" }, "success"))).toEqual(["verify did not fail"]);
+    for (const other of NEEDED_JOBS.filter((item) => item !== name)) {
+      expect(assessFailure(jobs({ [name]: "failure", [other]: "failure" }, "failure"))).toEqual(["failed job count 2"]);
+      expect(assessFailure(jobs({ [name]: "failure", [other]: "cancelled" }, "failure"))).toEqual(["another job was not success"]);
+    }
+  }
+  expect(assessSuccess(jobs({}, "failure"))).toEqual(["verify is failure"]);
+  expect(assessSuccess(jobs().filter((job) => job.name !== "verify"))).toEqual(["verify count 0"]);
+});
+
+test("evidence rejects a run where a needed job is missing, skipped or cancelled", () => {
+  for (const name of NEEDED_JOBS) {
+    for (const conclusion of ["skipped", "cancelled"]) {
+      expect(assessSuccess(jobs({ [name]: conclusion }))).toEqual([`${name} is ${conclusion}`]);
+    }
+    const without = (list) => list.filter((job) => job.name !== name);
+    expect(assessSuccess(without(jobs()))).toEqual([`missing ${name}`]);
+    const other = NEEDED_JOBS.find((item) => item !== name);
+    expect(assessFailure(without(jobs({ [other]: "failure" }, "failure")))).toEqual(["missing job"]);
+  }
+});
+
+// Reads the one shape that verify.yml uses: jobs at two spaces, a job's own keys at four, its
+// steps at six. It is not a YAML parser. It throws on a line it does not know and on a repeated
+// key, so that a new shape fails the tests below instead of slipping past them.
+function readWorkflow(text) {
+  const marker = "\njobs:\n";
+  const at = text.indexOf(marker);
+  if (at === -1) throw new Error("workflow: no jobs");
+  const pieces = text.slice(at + marker.length).split(/^ {2}([a-z][a-z0-9_-]*):\n/m);
+  if (pieces[0].trim() !== "") throw new Error("workflow: text before the first job");
+  const found = {};
+  for (let index = 1; index < pieces.length; index += 2) {
+    const id = pieces[index];
+    const parts = pieces[index + 1].split(/^ {4}steps:\n/m);
+    if (id in found || parts.length !== 2) throw new Error(`workflow: cannot read job ${id}`);
+    found[id] = { head: parts[0], steps: readSteps(parts[1]) };
+  }
+  return { top: text.slice(0, at + 1), jobs: found };
+}
+
+function readSteps(text) {
+  const steps = [];
+  let step = null;
+  let open = null;
+  const set = (target, key, value) => {
+    if (key in target) throw new Error(`workflow: repeated key ${key}`);
+    target[key] = value;
+  };
+  const close = () => {
+    if (open && open.lines) set(step, open.key, open.lines.join("\n"));
+    open = null;
+  };
+  for (const line of text.split("\n")) {
+    const blank = line.trim() === "";
+    if (open && !blank && line.startsWith(" ".repeat(10))) {
+      if (open.lines) {
+        open.lines.push(line.slice(10));
+        continue;
+      }
+      const entry = /^ {10}([A-Za-z_][\w-]*): (.+)$/.exec(line);
+      if (!entry) throw new Error(`workflow: unknown line: ${line}`);
+      set(open.map, entry[1], entry[2]);
+      continue;
+    }
+    close();
+    if (blank || /^ *#/.test(line)) continue;
+    const first = /^ {6}- ([A-Za-z_][\w-]*): (.+)$/.exec(line);
+    const more = /^ {8}([A-Za-z_][\w-]*):(?: (.+))?$/.exec(line);
+    if (first) {
+      step = {};
+      steps.push(step);
+      set(step, first[1], first[2]);
+    } else if (more && step) {
+      if (more[2] === undefined) {
+        open = { map: {} };
+        set(step, more[1], open.map);
+      } else if (more[2] === "|") {
+        open = { key: more[1], lines: [] };
+      } else {
+        set(step, more[1], more[2]);
+      }
+    } else {
+      throw new Error(`workflow: unknown line: ${line}`);
+    }
+  }
+  close();
+  return steps;
+}
+
+function workflow() {
+  return readWorkflow(readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8"));
+}
+
+const checkout = { name: "Checkout", uses: "actions/checkout@v4", with: { "fetch-depth": "0" } };
+const fetchMain = { name: "Fetch origin/main", run: "git fetch origin main:refs/remotes/origin/main" };
+
+// A step that starts unless the run was cancelled, once the step with this id has succeeded.
+const after = (id) => `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`;
+
+// One Node part of the macos job: its own Node, an emptied checkout, its own install, the
+// version line, then `pnpm verify` with the iOS controls required.
+const nodePart = (node) => [
+  {
+    name: `Setup Node ${node}`,
+    id: `node_${node}`,
+    if: after("pnpm"),
+    uses: "actions/setup-node@v4",
+    with: { "node-version": node, cache: "pnpm" },
+  },
+  { name: `Clean checkout (node ${node})`, id: `clean_${node}`, if: after(`node_${node}`), run: "git clean -ffdx" },
+  { name: `Install (node ${node})`, id: `install_${node}`, if: after(`clean_${node}`), run: "pnpm install --frozen-lockfile" },
+  { name: `Node version (node ${node})`, id: `version_${node}`, if: after(`install_${node}`), run: "node --version" },
+  { name: `Verify (node ${node})`, if: after(`version_${node}`), env: { KEEL_IOS_CONTROLS: "required" }, run: "pnpm verify" },
+];
+
+// The Swift part, on the Node 24 part's install. Each command is the one the swift job ran.
+const swiftPart = [
+  {
+    name: "iOS SDK",
+    id: "sdk",
+    if: after("version_24"),
+    run: [
+      'sdk="$(xcrun --sdk iphoneos --show-sdk-version)"',
+      'major="${sdk%%.*}"',
+      'if [ "$major" -lt 27 ]; then',
+      '  echo "ios-sdk: selected Xcode iOS SDK is older than 27.0" >&2',
+      "  exit 1",
+      "fi",
+      'echo "ios-sdk $sdk"',
+    ].join("\n"),
+  },
+  { name: "Swift tests", id: "swift", if: after("sdk"), run: "swift test --package-path apps/ios/KeelCoreHost" },
+  {
+    name: "Binary controls",
+    id: "controls",
+    if: after("swift"),
+    env: { KEEL_IOS_CONTROLS: "required" },
+    // In two pieces: test-contract.test.mjs refuses a string here that ends in a test file's name.
+    run: "pnpm exec vitest run --config tools/vitest.config.mjs tools/ios/test/binary-check" + ".test.mjs",
+  },
+  {
+    name: "Unsigned app",
+    if: after("controls"),
+    run: [
+      "set -euo pipefail",
+      'work="$(mktemp -d)"',
+      "trap 'rm -rf \"$work\"' EXIT",
+      "for configuration in Release Verification; do",
+      "  xcodebuild build \\",
+      "    -project apps/ios/Keel.xcodeproj \\",
+      "    -scheme Keel \\",
+      '    -configuration "$configuration" \\',
+      "    -destination 'generic/platform=iOS' \\",
+      '    -derivedDataPath "$work/derived" \\',
+      "    CODE_SIGNING_ALLOWED=NO",
+      '  app="$work/derived/Build/Products/$configuration-iphoneos/Keel.app"',
+      '  cmp -s "$app/core.js" apps/ios/Keel/Resources/core.js',
+      '  node tools/ios/binary-check.mjs "$app/Keel"',
+      "done",
+      "node tools/ios/allowlist-usage.mjs \\",
+      '  "$work/derived/Build/Products/Release-iphoneos/Keel.app/Keel" \\',
+      '  "$work/derived/Build/Products/Verification-iphoneos/Keel.app/Keel"',
+    ].join("\n"),
+  },
+];
+
+const macosSetup = [checkout, fetchMain, { name: "Setup pnpm", id: "pnpm", uses: "pnpm/action-setup@v4" }];
+const macosSteps = [...macosSetup, ...nodePart("26"), ...nodePart("24"), ...swiftPart];
+const names = (steps) => steps.map((step) => step.name);
+
+test("the workflow runs on every pull request and every push to main, read-only, as three jobs", () => {
+  const { top, jobs: found } = workflow();
+  expect(top).toBe(
+    ["name: verify", "", "on:", "  pull_request:", "  push:", "    branches:", "      - main", "", "permissions:", "  contents: read", "", ""].join("\n"),
+  );
+  expect(Object.keys(found)).toEqual(["cells", "macos", "verify"]);
+});
+
+test("cells runs on Ubuntu only, on both Nodes, and always verifies inside the network namespace", () => {
+  const { cells } = workflow().jobs;
   const netns = readFileSync(`${repoRoot}/tools/ci/verify-netns.sh`, "utf8");
-  expect(workflow).toContain("fetch-depth: 0");
-  expect(workflow).toContain("contents: read");
-  expect(workflow).toContain("if: always()");
-  expect(workflow).toMatch(/^    needs: \[cells, swift\]$/m);
-  expect(workflow).toContain("runs-on: xcode-27");
-  expect(workflow).toContain("ios-sdk: selected Xcode iOS SDK is older than 27.0");
-  expect(workflow).toContain("swift test --package-path apps/ios/KeelCoreHost");
-  expect(workflow).toMatch(/^      - name: Binary controls\n        env:\n          KEEL_IOS_CONTROLS: required\n        run: pnpm exec vitest run --config tools\/vitest\.config\.mjs tools\/ios\/test\/binary-check\.test\.mjs$/m);
-  expect(workflow).toContain("tools/ci/needs-check.mjs");
-  expect(workflow).toContain("name: verify");
-  expect(workflow).toContain("fail-fast: false");
-  expect(workflow).toContain("bash tools/ci/verify-netns.sh");
+  expect(cells.head).toBe(
+    [
+      "    name: cell (${{ matrix.os }}, node ${{ matrix.node }})",
+      "    runs-on: ${{ matrix.os }}",
+      "    timeout-minutes: 20",
+      "    strategy:",
+      "      fail-fast: false",
+      "      matrix:",
+      "        os: [ubuntu-latest]",
+      "        node: [24, 26]",
+      "",
+    ].join("\n"),
+  );
+  // No step has a condition: a cell that could not enter the namespace fails, it does not skip.
+  expect(cells.steps).toEqual([
+    checkout,
+    fetchMain,
+    { name: "Setup pnpm", uses: "pnpm/action-setup@v4" },
+    { name: "Setup Node", uses: "actions/setup-node@v4", with: { "node-version": "${{ matrix.node }}", cache: "pnpm" } },
+    { name: "Install", run: "pnpm install --frozen-lockfile" },
+    { name: "Node version", run: "node --version" },
+    { name: "Verify in a network namespace", run: "bash tools/ci/verify-netns.sh" },
+  ]);
   expect(netns).toContain("unshare");
   expect(netns).toContain("--net");
-  expect(workflow).toContain("ubuntu-latest");
-  expect(workflow).toContain("macos-latest");
-  for (const node of ["24", "26"]) expect(workflow).toContain(node);
-  expect(workflow).toContain("cell (${{ matrix.os }}, node ${{ matrix.node }})");
+  // The names matrix.mjs expects are the names this matrix gives its cells.
+  const list = (key) => new RegExp(`^        ${key}: \\[(.+)\\]$`, "m").exec(cells.head)[1].split(", ");
+  expect(list("os").flatMap((os) => list("node").map((node) => cellName(os, node)))).toEqual(expectedCells());
+});
+
+test("macos is one job on xcode-27 with three parts in order: Node 26, Node 24, then Swift", () => {
+  const text = readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8");
+  const { macos } = workflow().jobs;
+  expect(macos.head).toBe(["    name: macos", "    runs-on: xcode-27", "    timeout-minutes: 40", ""].join("\n"));
+  expect(macos.head).toContain(`name: ${macosJob}\n`);
+  expect(names(macos.steps)).toEqual([
+    "Checkout",
+    "Fetch origin/main",
+    "Setup pnpm",
+    "Setup Node 26",
+    "Clean checkout (node 26)",
+    "Install (node 26)",
+    "Node version (node 26)",
+    "Verify (node 26)",
+    "Setup Node 24",
+    "Clean checkout (node 24)",
+    "Install (node 24)",
+    "Node version (node 24)",
+    "Verify (node 24)",
+    "iOS SDK",
+    "Swift tests",
+    "Binary controls",
+    "Unsigned app",
+  ]);
+  expect(macos.steps.slice(0, 3)).toEqual(macosSetup);
+  // No other runner does macOS work, in this job or in any other.
+  expect(text).not.toContain("macos-latest");
+  expect(text.match(/runs-on: .*/g)).toEqual(["runs-on: ${{ matrix.os }}", "runs-on: xcode-27", "runs-on: ubuntu-latest"]);
+});
+
+test("each Node part of macos starts from an emptied checkout, installs for itself and requires the iOS controls", () => {
+  const { steps } = workflow().jobs.macos;
+  expect(steps.slice(3, 8)).toEqual(nodePart("26"));
+  expect(steps.slice(8, 13)).toEqual(nodePart("24"));
+});
+
+test("the Swift part of macos keeps the four Swift steps and their commands", () => {
+  expect(workflow().jobs.macos.steps.slice(13)).toEqual(swiftPart);
+});
+
+// Which steps of a job start, as GitHub decides it for the two conditions the macos job uses.
+// A step with no `if` starts when every step so far succeeded and the run is not cancelled.
+// The other condition starts a step unless the run is cancelled, once the named step succeeded.
+function started(steps, { fail, cancelAfter } = {}) {
+  const outcome = {};
+  const list = [];
+  let failed = false;
+  let cancelled = false;
+  for (const step of steps) {
+    if ("continue-on-error" in step) throw new Error(`workflow: ${step.name} hides its failure`);
+    let starts = !failed && !cancelled;
+    if (step.if !== undefined) {
+      const condition = /^\$\{\{ !cancelled\(\) && steps\.([a-z0-9_]+)\.outcome == 'success' \}\}$/.exec(step.if);
+      if (!condition || !(condition[1] in outcome)) throw new Error(`workflow: unknown condition on ${step.name}: ${step.if}`);
+      starts = !cancelled && outcome[condition[1]] === "success";
+    }
+    const result = !starts ? "skipped" : step.name === fail ? "failure" : "success";
+    if (starts) list.push(step.name);
+    if (result === "failure") failed = true;
+    if (step.id !== undefined) {
+      if (step.id in outcome) throw new Error(`workflow: repeated id ${step.id}`);
+      outcome[step.id] = result;
+    }
+    if (step.name === cancelAfter) cancelled = true;
+  }
+  return list;
+}
+
+test("a failed part of macos does not stop a later part, a cancellation stops them all, and no step hides a failure", () => {
+  const text = readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8");
+  const { steps } = workflow().jobs.macos;
+  const all = names(steps);
+  const [setup, node26, node24, swift] = [all.slice(0, 3), all.slice(3, 8), all.slice(8, 13), all.slice(13)];
+  const upTo = (part, name) => part.slice(0, part.indexOf(name) + 1);
+
+  expect(started(steps)).toEqual(all);
+  // A failure before the parts leaves nothing to run them on.
+  for (const name of setup) expect(started(steps, { fail: name })).toEqual(upTo(setup, name));
+  // A failure in the Node 26 part ends that part only.
+  for (const name of node26) {
+    expect(started(steps, { fail: name })).toEqual([...setup, ...upTo(node26, name), ...node24, ...swift]);
+  }
+  // The Swift part runs on the Node 24 part's install: it starts whatever `pnpm verify` did
+  // there, and it does not start when that install was never made.
+  expect(started(steps, { fail: "Verify (node 24)" })).toEqual(all);
+  for (const name of node24.slice(0, 4)) {
+    expect(started(steps, { fail: name })).toEqual([...setup, ...node26, ...upTo(node24, name)]);
+  }
+  // Inside the Swift part a failure stops the Swift steps after it, as it did in the swift job.
+  for (const name of swift) {
+    expect(started(steps, { fail: name })).toEqual([...setup, ...node26, ...node24, ...upTo(swift, name)]);
+  }
+  // After a cancellation no step starts, whether or not a step had failed before it.
+  const afterFailedInstall = [...setup, ...upTo(node26, "Install (node 26)"), ...node24, ...swift];
+  for (const name of all) {
+    expect(started(steps, { cancelAfter: name })).toEqual(upTo(all, name));
+    expect(started(steps, { fail: "Install (node 26)", cancelAfter: name })).toEqual(
+      afterFailedInstall.filter((item) => all.indexOf(item) <= all.indexOf(name)),
+    );
+  }
+  // A failed step fails its job unless something says otherwise, and nothing here does.
+  expect(text).not.toContain("continue-on-error");
+});
+
+test("verify needs cells and macos, runs whatever they did, and checks their results", () => {
+  const { verify } = workflow().jobs;
+  expect(verify.head).toBe(
+    ["    name: verify", "    if: always()", "    needs: [cells, macos]", "    runs-on: ubuntu-latest", "    timeout-minutes: 10", ""].join("\n"),
+  );
+  expect(verify.steps).toEqual([
+    checkout,
+    { name: "Setup Node", uses: "actions/setup-node@v4", with: { "node-version": "24" } },
+    { name: "Check needed jobs", env: { NEEDS: "${{ toJSON(needs) }}" }, run: "node tools/ci/needs-check.mjs" },
+  ]);
 });

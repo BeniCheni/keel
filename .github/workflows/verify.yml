@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         node: [24, 26]
     steps:
       - name: Checkout
@@ -43,16 +43,16 @@ jobs:
       - name: Node version
         run: node --version
 
-      - name: Verify
-        if: runner.os != 'Linux'
-        run: pnpm verify
-
       - name: Verify in a network namespace
-        if: runner.os == 'Linux'
         run: bash tools/ci/verify-netns.sh
 
-  swift:
-    name: swift
+  # All of CI's macOS work, in one job on one runner, in three parts: `pnpm verify` on
+  # Node 26, `pnpm verify` on Node 24, then the Swift checks on that Node 24 install.
+  # A failed part does not stop the parts after it. A part's first step starts unless
+  # the run was cancelled, and every other step starts only when the step before it in
+  # its own part succeeded. A failed step still fails the job.
+  macos:
+    name: macos
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -61,19 +61,74 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Fetch origin/main
+        run: git fetch origin main:refs/remotes/origin/main
+
       - name: Setup pnpm
+        id: pnpm
         uses: pnpm/action-setup@v4
 
-      - name: Setup Node
+      - name: Setup Node 26
+        id: node_26
+        if: ${{ !cancelled() && steps.pnpm.outcome == 'success' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Clean checkout (node 26)
+        id: clean_26
+        if: ${{ !cancelled() && steps.node_26.outcome == 'success' }}
+        run: git clean -ffdx
+
+      - name: Install (node 26)
+        id: install_26
+        if: ${{ !cancelled() && steps.clean_26.outcome == 'success' }}
+        run: pnpm install --frozen-lockfile
+
+      - name: Node version (node 26)
+        id: version_26
+        if: ${{ !cancelled() && steps.install_26.outcome == 'success' }}
+        run: node --version
+
+      - name: Verify (node 26)
+        if: ${{ !cancelled() && steps.version_26.outcome == 'success' }}
+        env:
+          KEEL_IOS_CONTROLS: required
+        run: pnpm verify
+
+      - name: Setup Node 24
+        id: node_24
+        if: ${{ !cancelled() && steps.pnpm.outcome == 'success' }}
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
 
-      - name: Install
+      - name: Clean checkout (node 24)
+        id: clean_24
+        if: ${{ !cancelled() && steps.node_24.outcome == 'success' }}
+        run: git clean -ffdx
+
+      - name: Install (node 24)
+        id: install_24
+        if: ${{ !cancelled() && steps.clean_24.outcome == 'success' }}
         run: pnpm install --frozen-lockfile
 
+      - name: Node version (node 24)
+        id: version_24
+        if: ${{ !cancelled() && steps.install_24.outcome == 'success' }}
+        run: node --version
+
+      - name: Verify (node 24)
+        if: ${{ !cancelled() && steps.version_24.outcome == 'success' }}
+        env:
+          KEEL_IOS_CONTROLS: required
+        run: pnpm verify
+
       - name: iOS SDK
+        id: sdk
+        if: ${{ !cancelled() && steps.version_24.outcome == 'success' }}
         run: |
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
           major="${sdk%%.*}"
@@ -84,14 +139,19 @@ jobs:
           echo "ios-sdk $sdk"
 
       - name: Swift tests
+        id: swift
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         run: swift test --package-path apps/ios/KeelCoreHost
 
       - name: Binary controls
+        id: controls
+        if: ${{ !cancelled() && steps.swift.outcome == 'success' }}
         env:
           KEEL_IOS_CONTROLS: required
         run: pnpm exec vitest run --config tools/vitest.config.mjs tools/ios/test/binary-check.test.mjs
 
       - name: Unsigned app
+        if: ${{ !cancelled() && steps.controls.outcome == 'success' }}
         run: |
           set -euo pipefail
           work="$(mktemp -d)"
@@ -115,7 +175,7 @@ jobs:
   verify:
     name: verify
     if: always()
-    needs: [cells, swift]
+    needs: [cells, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
