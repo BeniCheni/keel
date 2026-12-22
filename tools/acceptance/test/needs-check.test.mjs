@@ -14,10 +14,11 @@ const UBUNTU_24 = "cell (ubuntu-latest, node 24)";
 const UBUNTU_26 = "cell (ubuntu-latest, node 26)";
 const NEEDED_JOBS = [UBUNTU_24, UBUNTU_26, "macos"];
 
-// A run's jobs: every needed job succeeded unless `conclusions` says otherwise.
+// A run's jobs: every needed job succeeded unless `conclusions` says otherwise. A conclusion of
+// null is a job that has not finished.
 function jobs(conclusions = {}, verifyConclusion = "success") {
   return [
-    ...NEEDED_JOBS.map((name) => ({ name, conclusion: conclusions[name] ?? "success" })),
+    ...NEEDED_JOBS.map((name) => ({ name, conclusion: name in conclusions ? conclusions[name] : "success" })),
     { name: "verify", conclusion: verifyConclusion },
   ];
 }
@@ -50,32 +51,51 @@ test("matrix.mjs names the two Ubuntu cells and the macos job", () => {
   expect(expectedJobs()).toEqual(NEEDED_JOBS);
 });
 
+// Every result but the one a run must show: GitHub's other conclusions, and none yet.
+const NOT_SUCCESS = ["failure", "cancelled", "skipped", "timed_out", "neutral", "", null];
+const NOT_FAILURE = ["success", "cancelled", "skipped", "timed_out", "neutral", "", null];
+const without = (list, name) => list.filter((job) => job.name !== name);
+const twice = (list, name) => [...list, ...list.filter((job) => job.name === name)];
+
 test("evidence accepts a green run and a run with a single red job", () => {
   expect(assessSuccess(jobs())).toEqual([]);
-  expect(assessFailure(jobs()).length).toBeGreaterThan(0);
+  expect(assessFailure(jobs())).toEqual(["failed job count 0", "verify did not fail"]);
+  // A red verify alone is not a failure run: exactly one needed job failed, no fewer.
+  expect(assessFailure(jobs({}, "failure"))).toEqual(["failed job count 0"]);
   for (const name of NEEDED_JOBS) {
     const red = jobs({ [name]: "failure" }, "failure");
     expect(assessFailure(red)).toEqual([]);
     expect(assessSuccess(red)).toEqual([`${name} is failure`, "verify is failure"]);
-    expect(assessFailure(jobs({ [name]: "failure" }, "success"))).toEqual(["verify did not fail"]);
+    // verify itself failed, and ran once.
+    for (const conclusion of NOT_FAILURE) {
+      expect(assessFailure(jobs({ [name]: "failure" }, conclusion))).toEqual(["verify did not fail"]);
+    }
+    expect(assessFailure(without(red, "verify"))).toEqual(["verify did not fail"]);
+    expect(assessFailure(twice(red, "verify"))).toEqual(["verify did not fail"]);
+    // The other two needed jobs succeeded: not failed too, and not anything else.
     for (const other of NEEDED_JOBS.filter((item) => item !== name)) {
       expect(assessFailure(jobs({ [name]: "failure", [other]: "failure" }, "failure"))).toEqual(["failed job count 2"]);
-      expect(assessFailure(jobs({ [name]: "failure", [other]: "cancelled" }, "failure"))).toEqual(["another job was not success"]);
+      for (const conclusion of NOT_SUCCESS.filter((item) => item !== "failure")) {
+        expect(assessFailure(jobs({ [name]: "failure", [other]: conclusion }, "failure"))).toEqual(["another job was not success"]);
+      }
     }
   }
-  expect(assessSuccess(jobs({}, "failure"))).toEqual(["verify is failure"]);
-  expect(assessSuccess(jobs().filter((job) => job.name !== "verify"))).toEqual(["verify count 0"]);
+  // In a success run verify succeeded, and ran once.
+  for (const conclusion of NOT_SUCCESS) {
+    expect(assessSuccess(jobs({}, conclusion))).toEqual([`verify is ${conclusion}`]);
+  }
+  expect(assessSuccess(without(jobs(), "verify"))).toEqual(["verify count 0"]);
+  expect(assessSuccess(twice(jobs(), "verify"))).toEqual(["verify count 2"]);
 });
 
-test("evidence rejects a run where a needed job is missing, skipped or cancelled", () => {
+test("evidence rejects a run where a needed job is missing or has any result but success", () => {
   for (const name of NEEDED_JOBS) {
-    for (const conclusion of ["skipped", "cancelled"]) {
+    for (const conclusion of NOT_SUCCESS) {
       expect(assessSuccess(jobs({ [name]: conclusion }))).toEqual([`${name} is ${conclusion}`]);
     }
-    const without = (list) => list.filter((job) => job.name !== name);
-    expect(assessSuccess(without(jobs()))).toEqual([`missing ${name}`]);
+    expect(assessSuccess(without(jobs(), name))).toEqual([`missing ${name}`]);
     const other = NEEDED_JOBS.find((item) => item !== name);
-    expect(assessFailure(without(jobs({ [other]: "failure" }, "failure")))).toEqual(["missing job"]);
+    expect(assessFailure(without(jobs({ [other]: "failure" }, "failure"), name))).toEqual(["missing job"]);
   }
 });
 
@@ -83,6 +103,9 @@ test("evidence rejects a run where a needed job is missing, skipped or cancelled
 // steps at six. It is not a YAML parser. It throws on a line it does not know and on a repeated
 // key, so that a new shape fails the tests below instead of slipping past them.
 function readWorkflow(text) {
+  // YAML can also end a line at each of these four characters. This reader splits on "\n" alone,
+  // so one of them inside a comment would hide the rest of that line from the tests below.
+  if (/[\r\u0085\u2028\u2029]/.test(text)) throw new Error("workflow: a line break that is not a newline");
   const marker = "\njobs:\n";
   const at = text.indexOf(marker);
   if (at === -1) throw new Error("workflow: no jobs");
@@ -227,6 +250,19 @@ const swiftPart = [
 const macosSetup = [checkout, fetchMain, { name: "Setup pnpm", id: "pnpm", uses: "pnpm/action-setup@v4" }];
 const macosSteps = [...macosSetup, ...nodePart("26"), ...nodePart("24"), ...swiftPart];
 const names = (steps) => steps.map((step) => step.name);
+
+test("the workflow reader refuses a line break that it would not see", () => {
+  const text = readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8");
+  const step = "      - name: Verify in a network namespace\n";
+  expect(text.split(step).length).toBe(2);
+  expect(() => readWorkflow(text)).not.toThrow();
+  // Behind any of the four, a comment line can carry a condition that only YAML reads.
+  for (const mark of ["\r", "\u0085", "\u2028", "\u2029"]) {
+    const hidden = text.replace(step, `${step}        # note${mark}        if: false\n`);
+    expect(() => readWorkflow(hidden)).toThrow("workflow: a line break that is not a newline");
+  }
+  expect(() => readWorkflow(text.replaceAll("\n", "\r\n"))).toThrow("workflow: a line break that is not a newline");
+});
 
 test("the workflow runs on every pull request and every push to main, read-only, as three jobs", () => {
   const { top, jobs: found } = workflow();
