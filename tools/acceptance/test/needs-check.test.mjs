@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { assessFailure, assessSuccess } from "../../ci/evidence.mjs";
 import { cellName, expectedCells, expectedJobs, macosJob } from "../../ci/matrix.mjs";
-import { NESTED_RUN_TIMEOUT_MS, repoRoot, run } from "./helpers.mjs";
+import { NESTED_RUN_TIMEOUT_MS, commitAll, git, repoRoot, run, tempGit, write } from "./helpers.mjs";
 
 function needs(payload) {
   return run(process.execPath, ["tools/ci/needs-check.mjs", JSON.stringify(payload)]);
@@ -180,8 +182,22 @@ const fetchMain = { name: "Fetch origin/main", run: "git fetch origin main:refs/
 // A step that starts unless the run was cancelled, once the step with this id has succeeded.
 const after = (id) => `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`;
 
+// What ends a Node part: the checkout is as the commit has it, with no tracked file changed and
+// no untracked file added. A failed `git status` fails the step; it does not read as unchanged.
+// The script names what it found and puts nothing back.
+const unchanged = (node) =>
+  [
+    'changed="$(git status --porcelain --untracked-files=all)"',
+    'if [ -n "$changed" ]; then',
+    `  echo "checkout-unchanged: pnpm verify on Node ${node} left the checkout changed" >&2`,
+    "  printf '%s\\n' \"$changed\" >&2",
+    "  exit 1",
+    "fi",
+  ].join("\n");
+
 // One Node part of the macos job: its own Node, an emptied checkout, its own install, the
-// version line, then `pnpm verify` with the iOS controls required.
+// version line, `pnpm verify` with the iOS controls required, then the check of the checkout.
+// The check has the condition `pnpm verify` has, so it runs whether that passed or failed.
 const nodePart = (node) => [
   {
     name: `Setup Node ${node}`,
@@ -194,6 +210,7 @@ const nodePart = (node) => [
   { name: `Install (node ${node})`, id: `install_${node}`, if: after(`clean_${node}`), run: "pnpm install --frozen-lockfile" },
   { name: `Node version (node ${node})`, id: `version_${node}`, if: after(`install_${node}`), run: "node --version" },
   { name: `Verify (node ${node})`, if: after(`version_${node}`), env: { KEEL_IOS_CONTROLS: "required" }, run: "pnpm verify" },
+  { name: `Checkout unchanged (node ${node})`, if: after(`version_${node}`), run: unchanged(node) },
 ];
 
 // The Swift part, on the Node 24 part's install. Each command is the one the swift job ran.
@@ -319,11 +336,13 @@ test("macos is one job on xcode-27 with three parts in order: Node 26, Node 24, 
     "Install (node 26)",
     "Node version (node 26)",
     "Verify (node 26)",
+    "Checkout unchanged (node 26)",
     "Setup Node 24",
     "Clean checkout (node 24)",
     "Install (node 24)",
     "Node version (node 24)",
     "Verify (node 24)",
+    "Checkout unchanged (node 24)",
     "iOS SDK",
     "Swift tests",
     "Binary controls",
@@ -337,12 +356,58 @@ test("macos is one job on xcode-27 with three parts in order: Node 26, Node 24, 
 
 test("each Node part of macos starts from an emptied checkout, installs for itself and requires the iOS controls", () => {
   const { steps } = workflow().jobs.macos;
-  expect(steps.slice(3, 8)).toEqual(nodePart("26"));
-  expect(steps.slice(8, 13)).toEqual(nodePart("24"));
+  expect(steps.slice(3, 9)).toEqual(nodePart("26"));
+  expect(steps.slice(9, 15)).toEqual(nodePart("24"));
 });
 
+test("the checkout check of each Node part passes an unchanged checkout and fails a changed one", ({ onTestFinished }) => {
+  const { steps } = workflow().jobs.macos;
+  for (const node of ["26", "24"]) {
+    const step = steps.find((item) => item.name === `Checkout unchanged (node ${node})`);
+    // `bash -e` is the shell GitHub gives a `run` step that names none.
+    const check = (cwd) => run("bash", ["-e", "-c", step.run], { cwd });
+    const said = (lines) => ({
+      status: 1,
+      stdout: "",
+      stderr: [`checkout-unchanged: pnpm verify on Node ${node} left the checkout changed`, ...lines, ""].join("\n"),
+    });
+    const repo = tempGit();
+    onTestFinished(repo.cleanup);
+    write(repo.root, "tracked.txt", "one\n");
+    write(repo.root, ".gitignore", "ignored/\n");
+    commitAll(repo.root, "init");
+    // An ignored file is not a change: node_modules is one.
+    write(repo.root, "ignored/file.txt", "x\n");
+    expect(check(repo.root)).toEqual({ status: 0, stdout: "", stderr: "" });
+    // A tracked file changed, staged or not.
+    write(repo.root, "tracked.txt", "two\n");
+    expect(check(repo.root)).toEqual(said([" M tracked.txt"]));
+    // It puts nothing back: the change is still there, and a second run says the same.
+    expect(readFileSync(join(repo.root, "tracked.txt"), "utf8")).toBe("two\n");
+    expect(check(repo.root)).toEqual(said([" M tracked.txt"]));
+    expect(git(repo.root, ["add", "tracked.txt"]).status).toBe(0);
+    expect(check(repo.root)).toEqual(said(["M  tracked.txt"]));
+    expect(git(repo.root, ["reset", "--hard", "HEAD"]).status).toBe(0);
+    expect(check(repo.root)).toEqual({ status: 0, stdout: "", stderr: "" });
+    // An untracked file added, named by its own path.
+    write(repo.root, "added/file.txt", "x\n");
+    expect(check(repo.root)).toEqual(said(["?? added/file.txt"]));
+    expect(readFileSync(join(repo.root, "added/file.txt"), "utf8")).toBe("x\n");
+    // Both kinds at once, each path on its own line.
+    write(repo.root, "tracked.txt", "two\n");
+    expect(check(repo.root)).toEqual(said([" M tracked.txt", "?? added/file.txt"]));
+    // A `git status` that fails is a failure, not an unchanged checkout.
+    const plain = mkdtempSync(join(tmpdir(), "keel-nogit-"));
+    onTestFinished(() => rmSync(plain, { recursive: true, force: true }));
+    const failed = check(plain);
+    expect(failed.status).not.toBe(0);
+    expect(failed.stdout).toBe("");
+    expect(failed.stderr).not.toContain("checkout-unchanged");
+  }
+}, NESTED_RUN_TIMEOUT_MS);
+
 test("the Swift part of macos keeps the four Swift steps and their commands", () => {
-  expect(workflow().jobs.macos.steps.slice(13)).toEqual(swiftPart);
+  expect(workflow().jobs.macos.steps.slice(15)).toEqual(swiftPart);
 });
 
 // Which steps of a job start, as GitHub decides it for the two conditions the macos job uses.
@@ -377,19 +442,25 @@ test("a failed part of macos does not stop a later part, a cancellation stops th
   const text = readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8");
   const { steps } = workflow().jobs.macos;
   const all = names(steps);
-  const [setup, node26, node24, swift] = [all.slice(0, 3), all.slice(3, 8), all.slice(8, 13), all.slice(13)];
+  const [setup, node26, node24, swift] = [all.slice(0, 3), all.slice(3, 9), all.slice(9, 15), all.slice(15)];
   const upTo = (part, name) => part.slice(0, part.indexOf(name) + 1);
+  // What starts in a Node part when one of its steps fails: the steps up to that one, and the
+  // check of the checkout too when the step that failed is `pnpm verify`.
+  const failedAt = (part, name) => (name.startsWith("Verify (") ? part : upTo(part, name));
 
   expect(started(steps)).toEqual(all);
   // A failure before the parts leaves nothing to run them on.
   for (const name of setup) expect(started(steps, { fail: name })).toEqual(upTo(setup, name));
   // A failure in the Node 26 part ends that part only.
   for (const name of node26) {
-    expect(started(steps, { fail: name })).toEqual([...setup, ...upTo(node26, name), ...node24, ...swift]);
+    expect(started(steps, { fail: name })).toEqual([...setup, ...failedAt(node26, name), ...node24, ...swift]);
   }
-  // The Swift part runs on the Node 24 part's install: it starts whatever `pnpm verify` did
-  // there, and it does not start when that install was never made.
+  expect(failedAt(node26, "Verify (node 26)").at(-1)).toBe("Checkout unchanged (node 26)");
+  expect(failedAt(node26, "Node version (node 26)").at(-1)).toBe("Node version (node 26)");
+  // The Swift part runs on the Node 24 part's install: it starts whatever `pnpm verify` and
+  // the check of the checkout did there, and it does not start when that install was never made.
   expect(started(steps, { fail: "Verify (node 24)" })).toEqual(all);
+  expect(started(steps, { fail: "Checkout unchanged (node 24)" })).toEqual(all);
   for (const name of node24.slice(0, 4)) {
     expect(started(steps, { fail: name })).toEqual([...setup, ...node26, ...upTo(node24, name)]);
   }

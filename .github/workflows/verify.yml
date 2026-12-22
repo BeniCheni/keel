@@ -48,6 +48,9 @@ jobs:
 
   # All of CI's macOS work, in one job on one runner, in three parts: `pnpm verify` on
   # Node 26, `pnpm verify` on Node 24, then the Swift checks on that Node 24 install.
+  # The parts share one checkout, so each Node part ends by checking that `pnpm verify`,
+  # passed or failed, left it as the commit has it: no tracked file changed and no
+  # untracked file added. The check reports what it finds and puts nothing back.
   # A failed Node part does not stop the parts after it, but the Swift part needs the Node
   # 24 install. Each `if` starts its step unless the run was cancelled, once the step it
   # names succeeded. A failed step still fails the job, and one time limit covers all parts.
@@ -97,6 +100,16 @@ jobs:
           KEEL_IOS_CONTROLS: required
         run: pnpm verify
 
+      - name: Checkout unchanged (node 26)
+        if: ${{ !cancelled() && steps.version_26.outcome == 'success' }}
+        run: |
+          changed="$(git status --porcelain --untracked-files=all)"
+          if [ -n "$changed" ]; then
+            echo "checkout-unchanged: pnpm verify on Node 26 left the checkout changed" >&2
+            printf '%s\n' "$changed" >&2
+            exit 1
+          fi
+
       - name: Setup Node 24
         id: node_24
         if: ${{ !cancelled() && steps.pnpm.outcome == 'success' }}
@@ -125,6 +138,16 @@ jobs:
         env:
           KEEL_IOS_CONTROLS: required
         run: pnpm verify
+
+      - name: Checkout unchanged (node 24)
+        if: ${{ !cancelled() && steps.version_24.outcome == 'success' }}
+        run: |
+          changed="$(git status --porcelain --untracked-files=all)"
+          if [ -n "$changed" ]; then
+            echo "checkout-unchanged: pnpm verify on Node 24 left the checkout changed" >&2
+            printf '%s\n' "$changed" >&2
+            exit 1
+          fi
 
       - name: iOS SDK
         id: sdk
