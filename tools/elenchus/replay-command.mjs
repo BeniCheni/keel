@@ -1,0 +1,141 @@
+/**
+ * The cross-checks, each a command run as a seat runs it.
+ *
+ * The pinned command itself (`check` and `status` only) has to print what the in-process run
+ * printed. The command finds no real `gh`: its PATH holds one folder with a stand-in, a shell
+ * script of builtins that prints the answers the made-up GitHub gave and fails on anything else.
+ *
+ * `validate.mjs` itself, given each validator comment as a file, has to exit 0 or 1 and name the
+ * reasons the in-process run named. Its Git is the temporary repository's: it runs with that
+ * repository's environment, so it reads neither the clone's repository nor the machine's
+ * configuration.
+ *
+ * `validate.mjs` named through a symlinked folder has to do the same. A clone under a temporary
+ * folder that is a symlink is named that way, and a script that takes itself for an imported
+ * module there would check nothing and exit 0.
+ */
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { REPO } from "./made-up-review.mjs";
+import { cliPath, repoRoot } from "./pinned.mjs";
+import { runCheck, runStatus } from "./replay-run.mjs";
+import { CONDITIONS } from "./validator.mjs";
+
+const validatorPath = join(repoRoot, "tools", "elenchus", "validate.mjs");
+const guard = () => (process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {});
+const sorted = (values) => [...new Set(values)].sort();
+
+const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+
+function standIn(dir, seen) {
+  const answers = new Map();
+  for (const { path, paginate, value } of seen) {
+    // The command asks for pages with `--paginate --slurp`, six arguments in all, and for one answer with four.
+    answers.set(`${paginate ? 6 : 4}:${path}`, JSON.stringify(paginate ? [value] : value));
+  }
+  const script = [
+    "#!/bin/sh",
+    "for last do :; done",
+    'case "$#:$last" in',
+    ...[...answers].map(([key, answer]) => `${quote(key)}) printf '%s\\n' ${quote(answer)} ;;`),
+    "*) printf '%s\\n' \"the stand-in gh has no answer for $*\" >&2; exit 1 ;;",
+    "esac",
+    "",
+  ].join("\n");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "gh"), script);
+  chmodSync(join(dir, "gh"), 0o755);
+}
+
+/** Returns what differs between the command and the in-process run for one case, as text lines. */
+export async function crossCheck(item, { config, repo }, index) {
+  const point = item.review.at();
+  const wrong = [];
+  for (const [command, run] of [["check", runCheck], ["status", runStatus]]) {
+    const seen = [];
+    const inProcess = await run(config, point, seen);
+    const dir = join(repo.root, `gh-${index}-${command}`);
+    standIn(dir, seen);
+    const ran = spawnSync(process.execPath, [cliPath, command, `${REPO}#${item.review.pr}`, "--config", join(repoRoot, ".elenchus.json")], {
+      cwd: repo.root,
+      env: { PATH: dir, ...guard() },
+      encoding: "utf8",
+    });
+    if (ran.error) wrong.push(`${command}: ${ran.error.message}`);
+    else if (ran.status !== inProcess.exit) wrong.push(`${command} exits ${ran.status}, not ${inProcess.exit}: ${ran.stderr.trim()}`);
+    else if (ran.stdout !== inProcess.text) wrong.push(`${command} prints something else:\n${ran.stdout}`);
+  }
+  return wrong;
+}
+
+/** Returns what differs between `validate.mjs` run as a command and the in-process run, as text lines. */
+export function crossCheckValidator(cases, repo) {
+  const wrong = [];
+  const dir = join(repo.root, "comments");
+  mkdirSync(dir, { recursive: true });
+  const command = (argv) => spawnSync(process.execPath, [validatorPath, ...argv], { cwd: repo.root, env: { ...repo.env, ...guard() }, encoding: "utf8" });
+  const save = (name, text) => {
+    const path = join(dir, `${name}.md`);
+    writeFileSync(path, text);
+    return path;
+  };
+  for (const [index, { label, input, prepare, run }] of cases.entries()) {
+    const argv = [save(`${index}-comment`, input.text), String(input.pr), input.pass, input.head];
+    if ((input.first === undefined) !== (input.vendor === undefined)) {
+      wrong.push(`${label}: the command cannot be given <first> without <vendor>, or <vendor> without <first>`);
+      continue;
+    }
+    // Without <first> and <vendor> the command has no place for earlier comments, so it gets none.
+    if (input.first !== undefined) argv.push(input.first, input.vendor, ...(input.earlier ?? []).map(({ text }, at) => save(`${index}-earlier-${at + 1}`, text)));
+    const named = sorted(run(CONDITIONS).reasons.map(({ id }) => id));
+    prepare();
+    const ran = command(argv);
+    const refused = sorted(ran.stdout?.split("\n").filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))) ?? []);
+    const exit = named.length ? 1 : 0;
+    if (ran.error) wrong.push(`${label}: ${ran.error.message}`);
+    else if (ran.status !== exit) wrong.push(`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`);
+    else if (refused.join(" ") !== named.join(" ")) wrong.push(`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`);
+    else if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) wrong.push(`${label}: prints something else:\n${ran.stdout}`);
+  }
+  const { input } = cases[0];
+  const good = [save("usage", input.text), String(input.pr), input.pass, input.head];
+  const misuse = [
+    ["no argument", []],
+    ["three arguments", good.slice(0, 3)],
+    ["a PR that is not a number", [good[0], "one", good[2], good[3]]],
+    ["a shortened head", [...good.slice(0, 3), input.head.slice(0, 7)]],
+    ["<first> and <vendor> on a pass that is not 1.7", [...good, input.head, "claude"]],
+  ];
+  for (const [what, argv] of misuse) {
+    const ran = command(argv);
+    if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
+    else if (ran.status !== 2 || !ran.stderr.includes("usage: ")) wrong.push(`${what}: exits ${ran.status}, not 2 with the usage line`);
+  }
+  return wrong;
+}
+
+/** Returns what `validate.mjs` gets wrong when it is named through a symlinked folder, as text lines. */
+export function crossCheckLinked(cases, repo) {
+  const wrong = [];
+  const dir = join(repo.root, "comments");
+  mkdirSync(dir, { recursive: true });
+  const linked = join(repo.root, "linked");
+  symlinkSync(join(repoRoot, "tools", "elenchus"), linked, "dir");
+  const bad = cases.find(({ expect }) => expect.length === 1 && expect[0] === "one-block");
+  const good = cases.find(({ expect }) => expect.length === 0);
+  for (const [what, { input }, exit] of [["a bad comment", bad, 1], ["a good comment", good, 0]]) {
+    const file = join(dir, `linked-${exit}.md`);
+    writeFileSync(file, input.text);
+    const ran = spawnSync(process.execPath, [join(linked, "validate.mjs"), file, String(input.pr), input.pass, input.head], {
+      cwd: repo.root,
+      env: { ...repo.env, ...guard() },
+      encoding: "utf8",
+    });
+    const printed = exit === 1 ? ran.stdout?.startsWith("refused one-block: ") : ran.stdout === `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`;
+    if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
+    else if (ran.status !== exit) wrong.push(`${what}: exits ${ran.status}, not ${exit}, and prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
+    else if (!printed) wrong.push(`${what}: exits ${exit} but prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
+  }
+  return wrong;
+}

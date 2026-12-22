@@ -1,0 +1,74 @@
+# elenchus, pinned for keel's review seats
+
+keel's review seats end each pass's PR comment with a seat record, and [elenchus](https://github.com/BeniCheni/elenchus) checks those records against [`.elenchus.json`](../../.elenchus.json). This folder pins the one commit of elenchus that seats run:
+
+`d492bccc7c986a357252ed7908bb981432585d9b`
+
+It is not a workspace package. The root install, `pnpm verify` and CI never install it, and nothing in the app imports it. The rules for records are in [`AGENTS.md`](../../AGENTS.md) and the review skill, [`.claude/skills/keel-pr-review/SKILL.md`](../../.claude/skills/keel-pr-review/SKILL.md). The reasons are in [`docs/specs/s00.3-seat-records.md`](../../docs/specs/s00.3-seat-records.md).
+
+## Install
+
+From the repo root, with pnpm 10.28.2:
+
+```sh
+pnpm --dir tools/elenchus --ignore-workspace install --frozen-lockfile
+```
+
+pnpm records no integrity hash for a Git dependency, so the full commit in `package.json` and `pnpm-lock.yaml` is what pins elenchus.
+
+## The two commands seats run
+
+```sh
+tools/elenchus/node_modules/.bin/elenchus status 'BeniCheni/keel#<N>' --config .elenchus.json
+tools/elenchus/node_modules/.bin/elenchus check 'BeniCheni/keel#<N>' --config .elenchus.json
+```
+
+`status` prints each pass with its record, then the pass that is owed next. `check` prints `ok`, or one `FAIL`, `NOTICE` or `UNVERIFIED` line for each thing it finds, and exits 1 if any line is a `FAIL`. Exit 2 means the command did not run. Both read the PR through `gh`, with `GET` requests only.
+
+Seats run no other elenchus command. `prep`, `authorize` and `handoff` are Beni's.
+
+## `validate.mjs`: before a comment is posted
+
+```sh
+git fetch origin
+node tools/elenchus/validate.mjs <comment file> <PR> <pass> <head>
+node tools/elenchus/validate.mjs <comment file> <PR> 1.7 <head> <first> <vendor> [<earlier comment file>...]
+```
+
+A seat runs it on its comment before posting, and Pass 2, Pass 2.5 and the PM run the second form on the PR's Pass 1.7 comments before anyone reads new commits. `<head>` is the full SHA of the head: the record's `output_sha`, or the head under review. For Pass 1.7, `<first>` is the head that the first Pass 1 read, `<vendor>` is the builder's (`claude` or `codex`), and one file follows for every earlier Pass 1.7 comment on the PR, oldest first.
+
+It reads the comment with the pinned package's own extractor and schema, reads `.elenchus.json`, and asks the clone's own Git which commits a Pass 1.7 record owes. It makes no request, which is why `git fetch origin` comes first. It prints `ok` and exits 0, or prints one `refused <condition>: <reason>` line for every reason it finds and exits 1. Exit 2 means the arguments could not be used and nothing was checked.
+
+## `replay.mjs`: when `.elenchus.json` or the pin changes
+
+```sh
+node tools/elenchus/replay.mjs
+node tools/elenchus/replay.mjs --mutants
+```
+
+The replay feeds made-up reviews through the pinned package's own `status` and `check` code with `.elenchus.json`, offline, and compares each result with the one the spec's Replay cases expect. It replays the read-back and preflight cases one record at a time, runs the validator on good and bad comments and on made-up commits in a temporary Git repository, and checks that the pinned command itself prints the same as its own run. It prints one line per case and part and exits 1 on any difference.
+
+With `--mutants` it repeats the run under each configuration mutant of the spec's Mutation floor, and the validator's cases with each condition dropped in turn. It prints `killed` for each and exits 1 if one survives.
+
+It is run by hand and is not part of `pnpm verify`. Every review, SHA and comment in it is made up. Its files:
+
+| File | Holds |
+| --- | --- |
+| `pinned.mjs` | The imports from the pinned package. No rule of elenchus is copied or written again here |
+| `validator.mjs` | The validator's rules, as named conditions. `validate.mjs` is the command over them, and it always checks, however it is named |
+| `made-up-review.mjs`, `made-up-repo.mjs` | The made-up reviews, the stand-in for GitHub's answers, and the temporary Git repository |
+| `replay-cases.mjs` | The replay cases, each with the result the spec expects |
+| `replay-run.mjs`, `replay-judge.mjs`, `replay-command.mjs` | The run through the package's code, the comparison, and the cross-checks against the pinned command and against `validate.mjs` run as a command, by its own path and through a symlinked folder |
+| `replay-validator.mjs` | The validator's good and bad comments, and every sequence of up to three Pass 1.7 records |
+| `replay-mutants.mjs` | The configuration mutants |
+
+## Bumping the pin
+
+A bump is a sensitive-path change (`AGENTS.md`, Sensitive paths), so Beni merges it.
+
+1. Put the new commit, all 40 digits, in `package.json`.
+2. Make the lockfile again in a clean folder: copy `package.json` into an empty temporary folder, run `pnpm --ignore-workspace install` there with pnpm 10.28.2, and copy its `pnpm-lock.yaml` back. Read it before committing: it names the full commit and a plain `https` address. The tripwire reads an SSH address as an email address.
+3. Put the same commit in this README, in the link at the end of [`GLOSSARY.md`](../../GLOSSARY.md) and in the schema link in the review skill. `pnpm test:tooling -- elenchus-pin` fails until all five name one commit.
+4. Check that every elenchus term `GLOSSARY.md` cites is still defined in elenchus's glossary at the new commit.
+5. Install, then run the replay with and without `--mutants`. Both exit 0. A difference means the new elenchus prints something else for a review that keel's rules rest on: it goes to the PM, and the expected result is not changed to match.
+6. Give each new dependency's license and version in the PR body, read from the installed tree.
