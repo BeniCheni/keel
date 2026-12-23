@@ -230,9 +230,10 @@ read ends with a **seat record**. Elenchus has no equivalent term.
 The fenced JSON block that ends a pass's PR comment, valid under elenchus's schema v1.2 at the
 pinned commit and accepted by `tools/elenchus/validate.mjs` before it is posted. A PR that runs all
 six passes has one for each of Passes 0, 1, 1.5, 1.7, 2, 2.5 and 3; the PM posts those of Passes 0,
-1.5 and 3, and the **builder** that of **Pass 1.7**. A cold read of a records or fast-track PR, and
-a fast-track re-read, record as pass `"1"` (`.claude/skills/keel-pr-review/SKILL.md`, section 7,
-Records). Elenchus: [**Seat record**][elenchus].
+1.5 and 3, and the **builder** that of **Pass 1.7**. A cold read of a records PR, of a fast-track
+PR, or of a spec PR that Beni gives a shorter review, and a fast-track re-read, record as pass `"1"`
+(`.claude/skills/keel-pr-review/SKILL.md`, section 7, Records). Elenchus:
+[**Seat record**][elenchus].
 
 **Verdict**:
 A review seat's conclusion on a PR: "mergeable", "mergeable after fixes" or "not mergeable".
