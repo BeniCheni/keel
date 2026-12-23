@@ -8,6 +8,12 @@
  * a good one in one field, pass or value, a good comment for each value the part has to accept,
  * and the command's arguments, each misuse and each form it takes. `replay-parts.mjs` changes the
  * validator one part at a time, and these cases have to notice each change.
+ *
+ * Two things hold for every rule, and each has its own cases. A rule that reads a list finds the
+ * bad item wherever it stands: first, in the middle and last, among four records, or among three
+ * or more commits, findings or fields of one record. And a rule about one field does not depend
+ * on the value of another: every comment that needs no Git is judged again with one other field
+ * moved to another good value (GOOD_VALUES), and has to be judged as it was.
  */
 import { join } from "node:path";
 import { MadeUpReview, MODELS, OTHER_LOGIN, POSTED_BY, commentBody } from "./made-up-review.mjs";
@@ -27,6 +33,51 @@ const seen = (value) => ({ requested: value, observed: value, source: "session" 
 /** A route for the next pass, as a record may propose it: good as it stands, and bent in one field by `change`. */
 const nextRoute = (change = {}) => ({ runtime: "Claude Code", model: FABLE, effort: "high", recommended_by: "AGENTS.md", confirmed_by: null, ...change });
 
+/**
+ * The good values: each moves one field of a record to another value that the validator accepts
+ * there. `paths` are the fields it writes. A comment is not judged again with a value that writes
+ * a field its own case changed, since that would undo or redo what the case is about, nor where
+ * `leftOut` gives a reason.
+ */
+const notReported = (...fields) => (record) => {
+  for (const field of fields) Object.assign(record[field], { observed: null, source: "not reported" });
+};
+const BRIEFS = ["0", "1.5"];
+export const GOOD_VALUES = [
+  { name: "the model not reported", paths: ["model.observed", "model.source"], move: notReported("model") },
+  { name: "the effort not reported", paths: ["effort.observed", "effort.source"], move: notReported("effort") },
+  { name: "the model and the effort not reported", paths: ["model.observed", "model.source", "effort.observed", "effort.source"], move: notReported("model", "effort") },
+  // Each value the route's two fields may take. A made-up record starts from "AGENTS.md" and null, so those two move nothing.
+  ...["PM", null].map((value) => ({
+    name: `route.recommended_by ${value === null ? "null" : value}`, paths: ["route.recommended_by"], move: (record) => { record.route.recommended_by = value; },
+  })),
+  { name: "route.confirmed_by Beni", paths: ["route.confirmed_by"], move: (record) => { record.route.confirmed_by = "Beni"; } },
+  {
+    name: "no findings",
+    paths: ["findings"],
+    move: (record) => { record.findings = []; },
+    // Where a case is refused for its findings as they stand, taking them away takes the reason away.
+    leftOut: ({ expect }) => (expect.includes("brief-findings") || expect.includes("finding-ids") ? "the case is about the findings themselves" : null),
+  },
+  { name: "reread the other way", paths: ["reread"], move: (record) => { record.reread = !record.reread; } },
+  {
+    name: "a next_route that .elenchus.json lists",
+    paths: ["next_route"],
+    move: (record) => { record.next_route = nextRoute(); },
+    // A brief holds no next_route, so there it is not a good value.
+    leftOut: ({ pass }) => (BRIEFS.includes(pass) ? "a brief may not hold a next_route" : null),
+  },
+  { name: "Cowork in place of Claude Code", paths: ["runtime"], move: (record) => { if (record.runtime === "Claude Code") record.runtime = "Cowork"; } },
+];
+
+/** The fields in which two records differ, each as a path, down to the first value that is not an object. */
+function differing(left, right, path = "") {
+  const plain = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!plain(left) || !plain(right)) return JSON.stringify(left) === JSON.stringify(right) ? [] : [path];
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].flatMap((key) => differing(left[key], right[key], path ? `${path}.${key}` : key));
+}
+const within = (one, other) => one === other || one.startsWith(`${other}.`) || other.startsWith(`${one}.`);
+
 /** A comment like the one posted, with its record changed in one way. */
 function bent(event, change = () => {}) {
   const record = structuredClone(event.record);
@@ -39,8 +90,8 @@ function bent(event, change = () => {}) {
  * first Pass 1 at `first`; then f1, the merge of `main`, and round one's record; then f2, f3 and
  * round two's record; then one more commit that no record has.
  */
-function rounds(build, { otherFix = false, otherFirstFix = false, otherSeat = false, fixBy, committedBy } = {}) {
-  const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherFirstFix ? ", a first fix by the other vendor" : ""}${
+function rounds(build, { otherFix = false, otherFirstFix = false, otherMiddleFix = false, otherSeat = false, fixBy, committedBy } = {}) {
+  const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherFirstFix ? ", a first fix by the other vendor" : ""}${otherMiddleFix ? ", a middle fix by the other vendor" : ""}${
     otherSeat ? ", a record by the other vendor" : ""}${fixBy ? `, a fix by ${fixBy}` : ""}${committedBy ? `, a fix committed by ${committedBy}` : ""}`;
   const review = new MadeUpReview({ name, build });
   review.commit();
@@ -53,7 +104,7 @@ function rounds(build, { otherFix = false, otherFirstFix = false, otherSeat = fa
   const merge = review.mergeMain();
   const one = review.post(REWORK, { set: fixed("F1") });
   review.post("2", { open: { F2: "should-fix" } });
-  const f2 = review.commit();
+  const f2 = review.commit(otherMiddleFix ? review.other : build);
   const f3 = review.commit(otherFix ? review.other : build, { ...(fixBy ? { author: fixBy } : {}), ...(committedBy ? { committer: committedBy } : {}) });
   const two = review.post(REWORK, { set: fixed("F2"), ...(otherSeat ? { seat: seatOf(review.other) } : {}) });
   const later = review.commit();
@@ -76,9 +127,30 @@ export function validatorCases(config, repo) {
 
   // Each case keeps its `input` and what it needs of the repository (`prepare`), so that the
   // validator's command line can be given the same comment (replay-command.mjs).
-  const single = (label, event, expect, { change, body, pass = event.pass, pr = event.record.pr, head = event.after.head } = {}) => {
-    const input = { text: body ?? bent(event, change), pr, pass, head };
-    cases.push({ label, expect, input, prepare: () => {}, run: (using, validator = shipped) => validator.validate(input, { config, conditions: using }) });
+  // `wrap` puts text around the comment, and `body` is a comment that holds no record of the event's at all.
+  const single = (label, event, expect, { change = () => {}, wrap = (text) => text, body, pass = event.pass, pr = event.record.pr, head = event.after.head } = {}) => {
+    const input = { text: body ?? wrap(bent(event, change)), pr, pass, head };
+    const runOn = (given) => (using, validator = shipped) => validator.validate(given, { config, conditions: using });
+    // The same comment with one other field moved to another good value, to be judged as this one is.
+    let crossed = null;
+    const cross = () => {
+      if (crossed) return crossed;
+      crossed = [];
+      if (body !== undefined) return crossed;
+      const record = structuredClone(event.record);
+      change(record);
+      const touched = differing(event.record, record);
+      for (const value of GOOD_VALUES) {
+        if (value.leftOut?.({ expect, pass }) || value.paths.some((path) => touched.some((other) => within(path, other)))) continue;
+        const moved = structuredClone(record);
+        value.move(moved);
+        if (JSON.stringify(moved) === JSON.stringify(record)) continue;
+        const given = { text: wrap(commentBody(event.pass, moved)), pr, pass, head };
+        crossed.push({ label: `${label}, with ${value.name}`, value: value.name, expect, input: given, run: runOn(given) });
+      }
+      return crossed;
+    };
+    cases.push({ label, expect, input, prepare: () => {}, run: runOn(input), cross });
   };
   const set = (path, value) => (record) => {
     const keys = path.split(".");
@@ -93,8 +165,8 @@ export function validatorCases(config, repo) {
   single("a good cold read of a records PR", coldRead, []);
 
   const two = posted["2"];
-  single("a comment that goes on after its json block", two, ["one-block"], { body: `${two.comment.body}\nA line after the block.\n` });
-  single("a comment with two json blocks", two, ["one-block"], { body: `\`\`\`json\n{}\n\`\`\`\n\n${two.comment.body}` });
+  single("a comment that goes on after its json block", two, ["one-block"], { wrap: (text) => `${text}\nA line after the block.\n` });
+  single("a comment with two json blocks", two, ["one-block"], { wrap: (text) => `\`\`\`json\n{}\n\`\`\`\n\n${text}` });
   single("a block that is not JSON", two, ["schema"], { body: "Made-up comment.\n\n```json\n{ not json\n```\n" });
   single("a record without a verdict", two, ["schema"], { change: drop("verdict") });
   single("a schema 1.1 record", two, ["schema"], { change: set("schema_version", "1.1") });
@@ -293,6 +365,8 @@ export function validatorCases(config, repo) {
   // a rule left out for one pass moves a case. Pass 1.7 has the same among the chains below.
   const given = { "0": "1.5", "1.5": "0", "1": "2.5", "2.5": "1", "2": "3", "3": "2" };
   const everyPass = [
+    ["a second json block before the record's", ["one-block"], () => ({ wrap: (text) => `\`\`\`json\n{}\n\`\`\`\n\n${text}` })],
+    ["a schema 1.1 record", ["schema"], () => ({ change: set("schema_version", "1.1") })],
     ["another PR's number", ["pr"], (event) => ({ change: set("pr", event.record.pr + 1) })],
     ["given as another pass's", ["pass"], (event) => ({ pass: given[event.pass] })],
     ["a head that is not the record's", ["output-sha"], (event) => ({ head: event.after.head === two.after.head ? read.after.head : two.after.head })],
@@ -312,6 +386,44 @@ export function validatorCases(config, repo) {
       change: set("next_route", nextRoute({ model: "claude-haiku-5-5" })),
     });
     if (isBrief) single(`Pass ${pass}: a finding whose id is H1`, posted[pass], ["brief-findings", "finding-ids"], { change: set("findings", [another("H1")]) });
+  }
+  // Pass 1.7 among them without Git: checked with no <first> and <vendor>, the comment is refused for
+  // that and for its own fault, and the chains below have the same faults with those two given.
+  for (const [what, expect, options] of everyPass) {
+    if (expect[0] === "pass") continue;
+    single(`Pass ${REWORK}, checked with no more arguments: ${what}`, posted[REWORK], ["chain-arguments", ...expect], options(posted[REWORK]));
+  }
+  single(`Pass ${REWORK}, checked with no more arguments: a next_route with a model .elenchus.json does not list`, posted[REWORK], ["chain-arguments", "next-route"], {
+    change: set("next_route", nextRoute({ model: "claude-haiku-5-5" })),
+  });
+  single(`Pass ${REWORK}, checked with no more arguments: the finding id H1`, posted[REWORK], ["chain-arguments", "finding-ids"], { change: firstId("H1") });
+  // A brief that breaks two of its rules at once: neither rule waits for the other.
+  for (const [name, event] of [["Pass 0", zero], ["Pass 1.5", brief]]) {
+    single(`a ${name} record with a finding and a next_route`, event, ["brief-fields", "brief-findings"], {
+      change: (record) => Object.assign(record, { findings: [another("F1")], next_route: nextRoute() }),
+    });
+    single(`a ${name} record with another verdict and a next_route`, event, ["brief-fields", "brief-verdict"], {
+      change: (record) => Object.assign(record, { verdict: "mergeable", next_route: nextRoute() }),
+    });
+  }
+
+  // Any place: a rule that reads a list finds the bad item first, in the middle and last.
+  const withIds = (...ids) => (record) => { record.findings = ids.map(another); };
+  single("three findings with good ids", two, [], { change: withIds("F1", "F2", "F3") });
+  for (const [place, ids] of [["first", ["H1", "F2", "F3"]], ["in the middle", ["F1", "H2", "F3"]], ["last", ["F1", "F2", "H3"]]]) {
+    single(`three findings, the bad id ${place}`, two, ["finding-ids"], { change: withIds(...ids) });
+  }
+  // A field that a brief may not hold, as the record's first field, in the middle of its fields, and as its last.
+  const placed = (field, value, where) => (record) => {
+    const fields = Object.entries(record);
+    for (const [name] of fields) delete record[name];
+    fields.splice(where(fields.length), 0, [field, value]);
+    for (const [name, held] of fields) record[name] = held;
+  };
+  for (const [name, event] of [["Pass 0", zero], ["Pass 1.5", brief]]) {
+    for (const [place, where] of [["first", () => 0], ["in the middle", (count) => Math.floor(count / 2)], ["last", (count) => count]]) {
+      single(`a ${name} record with a field a brief may not hold, ${place} of its fields`, event, ["brief-fields"], { change: placed("retries", 0, where) });
+    }
   }
 
   // What the schema refuses too. The record is refused either way, and the rule still says so
@@ -499,6 +611,8 @@ export function validatorCases(config, repo) {
     chain("the Pass 1.7 record under check with another PR's number", g, ["pr"], { two: (record) => { record.pr += 1; } });
     chain("the Pass 1.7 record under check with a runtime .elenchus.json does not list", g, ["chain-runtime", "runtime"], { two: set("runtime", "Claude Desktop") });
     chain("the Pass 1.7 record under check with the builder's runtime in lower case", g, ["chain-runtime", "runtime"], { two: (record) => { record.runtime = record.runtime.toLowerCase(); } });
+    chain("the Pass 1.7 comment under check with a second json block before its record's", g, ["one-block"], { comments: [bent(g.one), `\`\`\`json\n{}\n\`\`\`\n\n${bent(g.two)}`] });
+    chain("the Pass 1.7 record under check written as a schema 1.1 record", g, ["schema"], { two: (record) => { record.schema_version = "1.1"; } });
 
     // One case for each part of the Pass 1.7 conditions.
     const span = (event, input, output, ...shas) => bent(event, (record) => Object.assign(record, { input_sha: input, output_sha: output, commits: shas }));
@@ -569,6 +683,77 @@ export function validatorCases(config, repo) {
     });
     chain("a record with posted_by another login, and a later one that starts where it starts and ends elsewhere", g, ["chain-link", "earlier-records"], {
       comments: [bent(g.one, otherLogin), span(g.one, g.first, g.f1, g.f1), bent(g.two)],
+    });
+    // Any place. Four records, one for each commit, and one record of all four commits: a rule
+    // that reads the records, the links between them, the earlier comments, or the commits of one
+    // record finds the bad one wherever it stands. Each case below has one bad item and no other.
+    const places = ["first", "second", "third", "last"];
+    const quarters = (graph) => [
+      span(graph.one, graph.first, graph.f1, graph.f1),
+      span(graph.one, graph.f1, graph.merge, graph.merge),
+      span(graph.two, graph.merge, graph.f2, graph.f2),
+      span(graph.two, graph.f2, graph.f3, graph.f3),
+    ];
+    const whole = (graph, ...shas) => [span(graph.two, graph.first, graph.f3, ...shas)];
+    const four = quarters(g);
+    const put = (list, index, item) => list.map((one, at) => (at === index ? item : one));
+    const otherSeat = (record) => Object.assign(record, { runtime: seatOf(other).runtime, model: seen(seatOf(other).model), effort: seen(seatOf(other).effort) });
+    chain("good Pass 1.7 comments in four records", g, [], { comments: four });
+    chain("good Pass 1.7 comments in one record of four commits", g, [], { comments: whole(g, g.f1, g.merge, g.f2, g.f3) });
+    for (const [index, place] of places.entries()) {
+      // chain-runtime and chain-commits, on each of the four records alone.
+      chain(`four records, the ${place} under the other vendor's runtime, model and effort`, g, ["chain-runtime"], { comments: put(four, index, also(four[index], otherSeat)) });
+      chain(`four records, the ${place} without its commit`, g, ["chain-commits"], { comments: put(four, index, also(four[index], commits())) });
+      chain(`four records, the ${place} listing main's own commit beside its own`, g, ["chain-commits"], {
+        comments: put(four, index, also(four[index], (record) => { record.commits.push(g.review.main); })),
+      });
+    }
+    // chain-authors, on a commit of each record alone, and on each place among one record's commits.
+    // Git prints a range newest first, so the last fix is the first commit a rule reads there.
+    for (const [place, option, read] of [["first", "otherFirstFix", "last"], ["third", "otherMiddleFix", "in the middle"], ["last", "otherFix", "first"]]) {
+      const graph = rounds(build, { [option]: true });
+      chain(`four records, a commit by the other vendor under the ${place}`, graph, ["chain-authors"], { comments: quarters(graph) });
+      chain(`one record of four commits, a commit by the other vendor ${read} of those Git prints`, graph, ["chain-authors"], {
+        comments: whole(graph, graph.f1, graph.merge, graph.f2, graph.f3),
+      });
+    }
+    // chain-commits within one record: each owed commit left out alone, and a commit that is not owed listed first, in the middle and last.
+    const owed = [["f3", "first"], ["f2", "second"], ["merge", "third"], ["f1", "last"]];
+    for (const [name, place] of owed) {
+      chain(`one record of four commits that leaves out the ${place} of those Git prints`, g, ["chain-commits"], {
+        comments: whole(g, ...[g.f1, g.merge, g.f2, g.f3].filter((sha) => sha !== g[name])),
+      });
+    }
+    for (const [place, index] of [["first", 0], ["in the middle", 2], ["last", 4]]) {
+      const listed = [g.f1, g.merge, g.f2, g.f3];
+      listed.splice(index, 0, g.review.main);
+      chain(`one record of four commits that also lists main's own commit, ${place}`, g, ["chain-commits"], { comments: whole(g, ...listed) });
+    }
+    // chain-link: of the three links between four records, each broken alone. The record after the break starts one commit early.
+    const linked = [
+      ["first", [span(g.one, g.first, g.merge, g.f1, g.merge), span(g.one, g.f1, g.f2, g.merge, g.f2), span(g.two, g.f2, g.f3, g.f3), span(g.two, g.f3, g.later, g.later)]],
+      ["second", [span(g.one, g.first, g.f1, g.f1), span(g.one, g.f1, g.f2, g.merge, g.f2), span(g.two, g.merge, g.f3, g.f2, g.f3), span(g.two, g.f3, g.later, g.later)]],
+      ["last", [span(g.one, g.first, g.f1, g.f1), span(g.one, g.f1, g.merge, g.merge), span(g.two, g.merge, g.f3, g.f2, g.f3), span(g.two, g.f2, g.later, g.f3, g.later)]],
+    ];
+    chain("good Pass 1.7 comments in four records that end one commit later", g, [], {
+      comments: [four[0], four[1], span(g.two, g.merge, g.f3, g.f2, g.f3), span(g.two, g.f3, g.later, g.later)], head: g.later,
+    });
+    for (const [place, comments] of linked) chain(`four records, the ${place} link broken alone`, g, ["chain-link"], { comments, head: g.later });
+    // earlier-records: of three earlier comments, each alone of another PR, and each alone with posted_by another login.
+    for (const [index, place] of places.slice(0, 3).entries()) {
+      const name = index === 2 ? "last" : place;
+      chain(`the ${name} of three earlier comments of another PR`, g, ["earlier-records"], { comments: put(four, index, also(four[index], nextPr)) });
+      chain(`the ${name} of three earlier records with posted_by another login`, g, ["earlier-records"], { comments: put(four, index, also(four[index], otherLogin)) });
+    }
+    // A record is replaced by any later comment with its two SHAs, not only by the next one or by the last.
+    chain("a record that leaves out its commit, corrected two comments later by the comment under check", g, [], {
+      comments: [span(g.one, g.f1, g.merge), four[0], four[1]], head: g.merge,
+    });
+    chain("a record that leaves out its commit, corrected three comments later by the comment under check", g, [], {
+      comments: [also(four[3], commits()), four[0], four[1], four[2], four[3]],
+    });
+    chain("a record that leaves out its commit, corrected two comments later by a comment that is not the last", g, [], {
+      comments: [also(four[1], commits()), four[0], four[1], four[2], four[3]],
     });
     // Only Claude has a second runtime.
     if (build === "claude") chain("Pass 1.7 records in Cowork, the vendor's other runtime", g, [], { one: set("runtime", "Cowork"), two: set("runtime", "Cowork") });
@@ -735,12 +920,75 @@ export function argumentCases(cases) {
   ];
 }
 
+/**
+ * One value that another field of a record, or the pass it is checked as, can have: `holds` says
+ * whether a check's record has it. A rule about one field has to hold whichever of these is so.
+ */
+const observed = (field, reported) => (ctx) => (reported ? typeof ctx.record?.[field]?.observed === "string" : ctx.record?.[field]?.observed === null);
+export function otherValues(config) {
+  return [
+    ["the model is not reported", observed("model", false)],
+    ["the model is reported", observed("model", true)],
+    ["the effort is not reported", observed("effort", false)],
+    ["the effort is reported", observed("effort", true)],
+    ...[null, "AGENTS.md", "PM"].map((value) => [`route.recommended_by is ${value ?? "null"}`, (ctx) => ctx.record?.route?.recommended_by === value]),
+    ...[null, "Beni"].map((value) => [`route.confirmed_by is ${value ?? "null"}`, (ctx) => ctx.record?.route?.confirmed_by === value]),
+    ["the record has no findings", (ctx) => ctx.record?.findings?.length === 0],
+    ["the record has findings", (ctx) => ctx.record?.findings?.length > 0],
+    ["the record has a next_route", (ctx) => Boolean(ctx.record) && ctx.record.next_route !== undefined],
+    ["the record has no next_route", (ctx) => Boolean(ctx.record) && ctx.record.next_route === undefined],
+    ["the record has a coverage", (ctx) => Boolean(ctx.record) && ctx.record.coverage !== undefined],
+    ["the record has no coverage", (ctx) => Boolean(ctx.record) && ctx.record.coverage === undefined],
+    ["the record is marked reread", (ctx) => ctx.record?.reread === true],
+    ["the record is not marked reread", (ctx) => Boolean(ctx.record) && ctx.record.reread !== true],
+    ...Object.values(config.vendors).flatMap(({ runtimes }) => runtimes).map((runtime) => [`the runtime is ${runtime}`, (ctx) => ctx.record?.runtime === runtime]),
+    ...config.passes.map(({ id }) => [`the pass given is ${id}`, (ctx) => ctx.args.pass === id]),
+  ];
+}
+
+/**
+ * Why a condition cannot be broken where one of those values holds, or null. Such a pair proves
+ * nothing either way, so the mutants run does not count it as killed; it does check that no case
+ * moves under it, which would show the reason here to be wrong.
+ */
+function cannotApply(config, id, value) {
+  const passes = (keep) => config.passes.filter(keep).map((pass) => `the pass given is ${pass.id}`);
+  const runtimes = Object.values(config.vendors).flatMap((vendor) => vendor.runtimes).map((runtime) => `the runtime is ${runtime}`);
+  const rules = [
+    [["brief-findings", "brief-verdict", "brief-fields"], passes((pass) => !BRIEFS.includes(pass.id)), "a brief's rule is asked on Pass 0 and Pass 1.5 only"],
+    [["coverage"], passes((pass) => !pass.coverage), "coverage is asked only on a pass that .elenchus.json marks for it"],
+    [["no-commits", "same-sha"], passes((pass) => pass.seat_kind !== "read-only" && pass.seat_kind !== "none"), "the rule is asked only on a pass that does not write"],
+    [["pass-configured"], passes(() => true), "the rule is broken only by a pass that .elenchus.json does not have"],
+    [["brief-findings", "finding-ids"], ["the record has no findings"], "a record with no findings breaks neither rule"],
+    [["next-route"], ["the record has no next_route"], "a record with no next_route does not break the rule"],
+    [["runtime"], runtimes, "the rule is broken only by a runtime that .elenchus.json does not list"],
+    [["recommended-by"], [null, "AGENTS.md", "PM"].map((name) => `route.recommended_by is ${name ?? "null"}`), "the rule is broken only by another value than these three"],
+    [["confirmed-by"], [null, "Beni"].map((name) => `route.confirmed_by is ${name ?? "null"}`), "the rule is broken only by another value than these two"],
+  ];
+  return rules.find(([conditions, values]) => conditions.includes(id) && values.includes(value))?.[2] ?? null;
+}
+
+/**
+ * Every pair of a condition that needs no Git with one value of another field: the validator's
+ * conditions with that one skipped wherever the value holds. Each is { condition, value, name,
+ * using, cannot }, and a case has to move under each whose `cannot` is null.
+ */
+export function pairs(config, all = CONDITIONS) {
+  const noGit = all.filter(({ id }) => !id.startsWith("chain-") && id !== "earlier-records");
+  return noGit.flatMap((condition) => otherValues(config).map(([value, holds]) => ({
+    condition: condition.id,
+    value,
+    name: `${condition.id} skipped where ${value}`,
+    using: all.map((one) => (one === condition ? { ...one, when: (ctx) => one.when(ctx) && !holds(ctx) } : one)),
+    cannot: cannotApply(config, condition.id, value),
+  })));
+}
+
 /** Run the validator's cases under a list of conditions, and compare each with the reasons it has to name. */
-export function judgeValidator(cases, using, validator = shipped, only = () => true) {
+export function judgeValidator(cases, using, validator = shipped, only = () => true, { untilFirst = false } = {}) {
   // Another validator's conditions are its own: the shipped ones would run the shipped code.
   using ??= validator.CONDITIONS;
-  // `only` picks the cases to run. The lines after them are about all the cases, whichever run.
-  const lines = cases.filter(only).map(({ label, expect, run, after }) => {
+  const judge = ({ label, expect, run, after }) => {
     const wanted = unique(expect);
     const expected = wanted.length ? `refused for ${wanted.join(", ")}` : "accepted";
     try {
@@ -757,7 +1005,38 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
     } catch (error) {
       return { ok: false, label: `validator: ${label}`, expected, got: `error: ${error.message}`, output: "" };
     }
-  });
+  };
+  // `only` picks the cases to run. The lines after them are about all the cases, whichever run.
+  // With `untilFirst` the run stops at the first case that differs, which is all a mutant needs:
+  // the plain replay never asks for it.
+  const lines = [];
+  for (const item of cases.filter(only)) {
+    lines.push(judge(item));
+    if (untilFirst && !lines.at(-1).ok) return lines;
+  }
+  // Each comment that needs no Git, judged again with one other field moved to another good value.
+  const crossed = cases.filter(only).flatMap((item) => item.cross?.() ?? []);
+  for (const { name } of cases.filter(only).some((item) => item.cross) ? GOOD_VALUES : []) {
+    const moved = crossed.filter(({ value }) => value === name);
+    const wrong = [];
+    for (const { label, expect, run } of moved) {
+      const wanted = unique(expect);
+      let got;
+      try {
+        got = unique(run(using, validator).reasons.map(({ id }) => id));
+      } catch (error) {
+        got = [`error: ${error.message}`];
+      }
+      if (!same(got, wanted)) wrong.push(`${label}: ${got.length ? `refused for ${got.join(", ")}` : "accepted"}, not ${wanted.length ? `refused for ${wanted.join(", ")}` : "accepted"}`);
+    }
+    lines.push({
+      ok: moved.length > 0 && wrong.length === 0,
+      label: `validator: the comments that need no Git, each judged again with ${name}, where that moves a field its own case leaves alone`,
+      expected: `${moved.length} comments, each accepted or refused for the same reasons as before`,
+      got: moved.length ? `${wrong.length} differ` : "no comment takes this value",
+      output: wrong.join("\n"),
+    });
+  }
   for (const { what, argv, taken } of argumentCases(cases)) {
     const label = `validator: the command given ${what}`;
     const expected = taken ? "takes the arguments as they are" : "refuses the arguments";

@@ -14,7 +14,8 @@
  * It prints one line per case and part and exits 1 on any difference.
  *
  * With --mutants it repeats the run under each configuration mutant of the spec's Mutation floor,
- * and the validator's cases with each condition dropped in turn, and then with each part of the
+ * and the validator's cases with each condition dropped in turn, then with each condition that
+ * needs no Git skipped wherever another field has one value, and then with each part of the
  * validator changed in turn (replay-parts.mjs), and the cases with one thing taken out or made
  * weaker in turn, set against the spec's list. Each has to make a difference:
  * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
@@ -42,7 +43,7 @@ import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
 import { caseEdits, differences as againstSpec, judgedLine, requiredLine } from "./replay-required.mjs";
-import { PLANTED, judgeValidator, sequences, validatorCases } from "./replay-validator.mjs";
+import { PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS, GIT_LOCAL_NAMES } from "./validator.mjs";
 
 const args = process.argv.slice(2);
@@ -213,7 +214,7 @@ async function replay() {
   console.log(
     `${parts.cases.length} cases and parts of ${parts.ids} cases; `
       + `${parts.readBack.length} replayed one record at a time; ${parts.stops.length} preflight stops; `
-      + `${own.length} validator comments; ${differences} differences`,
+      + `${own.length} validator comments, and ${own.flatMap((one) => one.cross?.() ?? []).length} more with one other field moved to another good value; ${differences} differences`,
   );
   return differences === 0;
 }
@@ -269,16 +270,51 @@ async function mutants() {
   }
   const unmoved = judgedOf(before).filter(({ label }) => !changed.has(label));
   for (const { label } of unmoved) console.log(`no configuration mutant changes: ${label}`);
+  // One case that moves is enough to kill a mutant of the validator. The comments that need no Git
+  // are judged first, all of them, and the ones on made-up commits, which are slower, only where
+  // none of those moves, and then up to the first that moves.
+  const noGit = (one) => !one.git;
+  const moved = (own, using, validator) => {
+    const quick = judgeValidator(own, using, validator, noGit);
+    return differing(quick).length ? quick : judgeValidator(own, using, validator, undefined, { untilFirst: true });
+  };
   for (const { id } of CONDITIONS) {
-    report(`validator, drop the condition ${id}`, judgeValidator(comments(), CONDITIONS.filter((condition) => condition.id !== id)));
+    report(`validator, drop the condition ${id}`, moved(comments(), CONDITIONS.filter((condition) => condition.id !== id)));
   }
-  // One case that moves is enough to kill a part. The comments that need no Git are judged first,
-  // and the ones on made-up commits, which are slower, only where none of those moves.
+  // Any good value: each condition that needs no Git, skipped wherever another field has one
+  // value. A pair that cannot apply is not a kill: no record can break that condition there, so
+  // it is run only to show that no case moves under it, which would prove its reason wrong.
+  const paired = pairs(config);
+  const tally = new Map();
+  let cannot = 0;
+  for (const pair of paired) {
+    const own = comments();
+    const [killed, tried] = tally.get(pair.condition) ?? [0, 0];
+    if (pair.cannot) {
+      cannot += 1;
+      if (differing(judgeValidator(own, pair.using, undefined, noGit)).length === 0) continue;
+      survived += 1;
+      console.log(`SURVIVED  validator, ${pair.name}: a case moves, though the pair is listed as one that cannot apply (${pair.cannot})`);
+      continue;
+    }
+    const kills = differing(moved(own, pair.using)).length > 0;
+    tally.set(pair.condition, [killed + (kills ? 1 : 0), tried + 1]);
+    if (kills) continue;
+    survived += 1;
+    console.log(`SURVIVED  validator, ${pair.name}`);
+  }
+  for (const [condition, [killed, tried]] of tally) {
+    const left = paired.filter((pair) => pair.condition === condition && pair.cannot);
+    if (killed) console.log(`killed    validator, the condition ${condition} skipped where another field has one value: ${killed} of ${tried} such pairs move a case${left.length ? `; ${left.length} more cannot apply` : ""}`);
+  }
+  for (const reason of new Set(paired.filter((pair) => pair.cannot).map((pair) => pair.cannot))) {
+    const these = paired.filter((pair) => pair.cannot === reason);
+    console.log(`left out  validator, ${these.length} pairs that cannot apply, since ${reason}: ${[...new Set(these.map((pair) => pair.condition))].join(", ")}, each skipped where ${[...new Set(these.map((pair) => pair.value))].join(", or where ")}; no case moves under any`);
+  }
   for (const [index, item] of PARTS.entries()) {
     const validator = await changedValidator(join(repo.root, "parts"), index, item);
     const own = comments();
-    const quick = judgeValidator(own, undefined, validator, (one) => !one.git);
-    let lines = differing(quick).length ? quick : judgeValidator(own, undefined, validator);
+    let lines = moved(own, undefined, validator);
     if (differing(lines).length === 0) {
       // No case in process notices it. Some parts decide only what the command does, so the cases on made-up commits run through it too.
       const onCommits = own.filter((one) => one.git);
@@ -324,7 +360,7 @@ async function mutants() {
   for (const item of built.comments) item.expect = ["spoiled"];
   if (!(await control("after every mutant and with the last run's own cases spoiled, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
   return survived === 0;
 }
 

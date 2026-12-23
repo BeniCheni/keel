@@ -2,7 +2,8 @@
  * The validator with one part changed. Each entry is one exact edit of `validator.mjs` as it
  * ships: a value it accepts taken away or one it refuses let in, a field or a pass left out, a
  * comparison loosened, or one of two facts read in place of the other where most made-up records
- * and commits hold the two as one value (the twin facts, near the end). The replay loads the
+ * and commits hold the two as one value (the twin facts, near the end), or a list read at its
+ * ends alone where a rule has to read all of it (any place, near the end). The replay loads the
  * edited text as a module and runs the validator's own cases on it (replay-validator.mjs); a part
  * that no case holds prints `SURVIVED`.
  *
@@ -57,6 +58,18 @@ const SAME_SHA = "sameSha(ctx.record.input_sha, ctx.record.output_sha)\n";
 const ALONE_EACH = "return Object.values(ALONE).flatMap((check) => check(theirs))";
 const AUTHOR = "!authors.includes(author)";
 const NEXT_FIELDS = 'for (const [field, table] of [["model", "models"], ["effort", "efforts"]]) {';
+// A list read at its two ends only: what a rule that reads a list must not be.
+const ENDS = ".filter((item, index, all) => index === 0 || index === all.length - 1)";
+const EACH_EARLIER = "const each = earlier.flatMap((entry) => {";
+const EACH_STANDING = "const standingAlone = standing.filter(({ own }) => !own).flatMap(";
+const AUTHORS_OF = "return chainOf(ctx).standing.flatMap((entry) =>\n          owedBy";
+const COMMITS_OF = "owedBy(ctx, entry.record).commits\n            .filter(";
+const RUNTIME_OF = ".filter(({ record }) => !runtimes";
+const MISSING = "const missing = expected.filter(";
+const LISTED_EXTRA = "counted.filter((sha) => !expected.includes(sha))";
+const REPLACED_BY = "!all.slice(index + 1).some";
+const FINDINGS = ".filter((finding) => typeof finding?.id";
+const FIELDS = "const extra = Object.keys(ctx.record).filter(";
 const GIT_ENV = 'const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_FETCH: "1" };';
 // The names whose loss from the list a case notices. The others are among the changes left out (the header).
 const NAMES_HELD = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
@@ -377,6 +390,34 @@ export const PARTS = [
   // Whether a clone is shallow, and another fact about it that Git answers with the same two words.
   part("git", "the clone is asked whether it has a work tree, not whether it is shallow", '["rev-parse", "--is-shallow-repository"]', '["rev-parse", "--is-inside-work-tree"]'),
   part("arguments", "only the first earlier comment file is taken", "const [file, pr, pass, head, first, vendor, ...earlier] = argv;", "const [file, pr, pass, head, first, vendor, ...rest] = argv;\n  const earlier = rest.slice(0, 1);"),
+
+  // Any place. A rule that reads a list reads all of it: each edit here reads the two ends alone,
+  // or one end, or leaves one end out, and a case with the bad item in the middle, first or last
+  // has to move. The lists are the records that stand, the links between them, the earlier
+  // comments, one record's commits as Git prints them and as the record lists them, a record's
+  // findings, and a brief's fields.
+  part("chain-authors", "only the first and the last record", AUTHORS_OF, AUTHORS_OF.replace(".standing.flatMap", `.standing${ENDS}.flatMap`)),
+  part("chain-runtime", "only the first and the last record", RUNTIME_OF, `${ENDS}${RUNTIME_OF}`),
+  part("chain-authors", "only the first and the last commit of a record", COMMITS_OF, COMMITS_OF.replace(".commits\n", `.commits${ENDS}\n`)),
+  part("chain-authors", "only the first commit of a record", COMMITS_OF, COMMITS_OF.replace(".commits\n", ".commits.slice(0, 1)\n")),
+  part("chain-authors", "only the last commit of a record", COMMITS_OF, COMMITS_OF.replace(".commits\n", ".commits.slice(-1)\n")),
+  part("chain-commits", "a commit left out is found only at the two ends of what Git prints", MISSING, `const missing = expected${ENDS}.filter(`),
+  part("chain-commits", "a commit left out is not found where it is the first Git prints", MISSING, "const missing = expected.slice(1).filter("),
+  part("chain-commits", "a commit left out is not found where it is the last Git prints", MISSING, "const missing = expected.slice(0, -1).filter("),
+  part("chain-commits", "a commit that is not owed is found only at the two ends of the list", LISTED_EXTRA, `counted${ENDS}.filter((sha) => !expected.includes(sha))`),
+  part("chain-commits", "a commit that is not owed is not found where it is listed first", LISTED_EXTRA, "counted.slice(1).filter((sha) => !expected.includes(sha))"),
+  part("chain-commits", "a commit that is not owed is not found where it is listed last", LISTED_EXTRA, "counted.slice(0, -1).filter((sha) => !expected.includes(sha))"),
+  part("chain-link", "only the first and the last link", "const before = standing[index];", "const before = standing[index];\n          if (index !== 0 && index !== standing.length - 2) return [];"),
+  part("chain-link", "every link but the first", "return standing.slice(1).flatMap((entry, index) => {\n          const before = standing[index];", "return standing.slice(2).flatMap((entry, index) => {\n          const before = standing[index + 1];"),
+  part("earlier-records", "only the first and the last earlier comment are checked", EACH_EARLIER, `const each = earlier${ENDS}.flatMap((entry) => {`),
+  part("earlier-records", "only the first and the last standing record are held to the rules a record can break by itself", EACH_STANDING, `const standingAlone = standing.filter(({ own }) => !own)${ENDS}.flatMap(`),
+  part("standing", "only the very next comment replaces a record", REPLACED_BY, "!all.slice(index + 1, index + 2).some"),
+  part("standing", "only the last comment replaces a record", REPLACED_BY, "!all.slice(Math.max(index + 1, all.length - 1)).some"),
+  part("finding-ids", "only the first and the last finding are checked", FINDINGS, `${ENDS}${FINDINGS}`),
+  part("finding-ids", "every finding but the first is checked", FINDINGS, `.slice(1)${FINDINGS}`),
+  part("brief-fields", "only the record's first and last field are checked", FIELDS, `const extra = Object.keys(ctx.record)${ENDS}.filter(`),
+  part("brief-fields", "only the record's last field is checked", FIELDS, "const extra = Object.keys(ctx.record).slice(-1).filter("),
+  part("brief-fields", "every field of the record but its last is checked", FIELDS, "const extra = Object.keys(ctx.record).slice(0, -1).filter("),
 
   // A Git call that fails, and SHAs that are not full.
   part("git", "two SHAs that are not full are handed to Git as they are", "if (!FULL_SHA.test(record.input_sha) || !FULL_SHA.test(record.output_sha)) {", "if (false) {"),
