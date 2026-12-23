@@ -4,14 +4,19 @@
  *
  * Feeds made-up reviews through the pinned elenchus package's own `status` and `check` code with
  * keel's `.elenchus.json`, offline, and compares each result with the one the spec expects
- * (docs/specs/s00.3-seat-records.md, Replay cases). It replays the read-back and preflight cases
+ * (docs/specs/s00.3-seat-records.md, Replay cases). Before it runs a case it sets the cases as
+ * they are built against a list of what the spec requires, written apart from them
+ * (replay-required.mjs), and afterwards it sets the lines it judged against the same list: a case,
+ * a read-back mark, a preflight stop, a record or a part of a result that is missing, extra or
+ * weaker is a difference. It replays the read-back and preflight cases
  * one record at a time, runs the validator's cases (AC6), and checks that the pinned command
  * itself prints the same and that validate.mjs, run as a command, refuses what its cases refuse.
  * It prints one line per case and part and exits 1 on any difference.
  *
  * With --mutants it repeats the run under each configuration mutant of the spec's Mutation floor,
  * and the validator's cases with each condition dropped in turn, and then with each part of the
- * validator changed in turn (replay-parts.mjs). Each has to make a difference:
+ * validator changed in turn (replay-parts.mjs), and the cases with one thing taken out or made
+ * weaker in turn, set against the spec's list. Each has to make a difference:
  * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
  * its cases anew, so none reads a case that another has touched; the temporary repository is
@@ -36,6 +41,7 @@ import { crossCheck, crossCheckConfig, crossCheckLinked, crossCheckValidator } f
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
+import { caseEdits, differences as againstSpec, judgedLine, requiredLine } from "./replay-required.mjs";
 import { PLANTED, judgeValidator, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS, GIT_LOCAL_NAMES } from "./validator.mjs";
 
@@ -98,13 +104,17 @@ async function reviews(using) {
   repo.setStray(null);
   const cases = (built.cases = buildCases());
   const context = { config: using, repo };
-  const parts = { cases: [], readBack: [], stops: [], held: held(using), ids: new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size };
+  // What the spec requires is compared first, with the cases as they are built and before any is run.
+  const parts = { spec: [requiredLine(cases)], cases: [], readBack: [], stops: [], held: held(using), ids: new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size };
   for (const item of cases) parts.cases.push(...(await judgeCase(item, context)));
   for (const item of cases.filter(({ readBack }) => readBack)) parts.readBack.push(...(await judgeReadBack(item, context)));
   for (const item of cases) parts.stops.push(...(await judgeStops(item, context)));
+  parts.spec.push(judgedLine(parts));
   return parts;
 }
-const linesOf = (parts) => [...parts.cases, ...parts.readBack, ...parts.stops, ...parts.held];
+/** The lines that a configuration can move: every case, read-back and stop, and the two that hold it to the replay's logins and authors. */
+const judgedOf = (parts) => [...parts.cases, ...parts.readBack, ...parts.stops, ...parts.held];
+const linesOf = (parts) => [...parts.spec, ...judgedOf(parts)];
 
 /** The exhaustive run of AC6 for both builds, as lines, with and without the planted fault. */
 function exhaustive() {
@@ -257,7 +267,7 @@ async function mutants() {
     for (const line of differing(lines)) changed.add(line.label);
     report(`configuration, ${name}`, lines);
   }
-  const unmoved = linesOf(before).filter(({ label }) => !changed.has(label));
+  const unmoved = judgedOf(before).filter(({ label }) => !changed.has(label));
   for (const { label } of unmoved) console.log(`no configuration mutant changes: ${label}`);
   for (const { id } of CONDITIONS) {
     report(`validator, drop the condition ${id}`, judgeValidator(comments(), CONDITIONS.filter((condition) => condition.id !== id)));
@@ -283,6 +293,21 @@ async function mutants() {
     }
     report(`validator, one part changed, ${item.name}`, lines);
   }
+  // The cases with one thing taken out or made weaker, set against the spec's list. Nothing is run:
+  // the comparison that the plain replay makes first has to name each.
+  const edits = caseEdits(buildCases());
+  const kinds = new Map();
+  for (const edit of edits) {
+    const named = againstSpec(edit.cases).length > 0;
+    const [killed, tried] = kinds.get(edit.kind) ?? [0, 0];
+    kinds.set(edit.kind, [killed + (named ? 1 : 0), tried + 1]);
+    if (named) continue;
+    survived += 1;
+    console.log(`SURVIVED  cases, ${edit.kind}: ${edit.name}`);
+  }
+  for (const [kind, [killed, tried]] of kinds) {
+    if (killed) console.log(`killed    cases, ${kind}: ${killed} of ${tried} such edits are differences against the spec's list`);
+  }
   for (const build of ["claude", "codex"]) {
     const planted = sequences(config, repo, build, PLANTED);
     const name = `validator, also count a replaced record's commits, on a ${build === "claude" ? "Claude" : "Codex"} build`;
@@ -299,7 +324,7 @@ async function mutants() {
   for (const item of built.comments) item.expect = ["spoiled"];
   if (!(await control("after every mutant and with the last run's own cases spoiled, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${PARTS.length} validator parts changed, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
   return survived === 0;
 }
 

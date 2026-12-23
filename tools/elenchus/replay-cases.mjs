@@ -14,6 +14,10 @@
  *   refused     the validator refuses the review's Pass 1.7 comments, for these reasons
  * `readBack` marks a review the spec replays one record at a time. `stops` lists the records
  * before which the two preflight checks have to stop the review, and the FAIL rule that does it.
+ *
+ * What the spec requires is written a second time in replay-required.mjs, and the replay sets
+ * these cases against that list before it runs them. A case, a mark, a stop, a record or a part
+ * of a result that changes here has to change there too.
  */
 import { MadeUpReview, MODELS, OTHER_LOGIN } from "./made-up-review.mjs";
 
