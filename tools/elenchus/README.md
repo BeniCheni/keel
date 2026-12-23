@@ -77,7 +77,7 @@ A bump is a sensitive-path change (`AGENTS.md`, Sensitive paths), so Beni merges
 
 1. Put the new commit, all 40 digits, in `package.json`.
 2. Make the lockfile again in a clean folder: copy `package.json` into an empty temporary folder, run `pnpm --ignore-workspace install` there with pnpm 10.28.2, and copy its `pnpm-lock.yaml` back. Read it before committing: it names the full commit and a plain `https` address. The tripwire reads an SSH address as an email address.
-3. Put the same commit in this README, in the link at the end of [`GLOSSARY.md`](../../GLOSSARY.md) and in the schema link in the review skill. `pnpm test:tooling -- elenchus-pin` fails until all five name one commit.
+3. Put the same commit in this README, in the link at the end of [`GLOSSARY.md`](../../GLOSSARY.md) and in the schema link in the review skill. `pnpm test:tooling -- elenchus-pin` fails until all five name one commit. The same test reads each field of `package.json` and `pnpm-lock.yaml` that decides what an install puts in place: elenchus is the one dependency, the lockfile's importer, `packages` and `snapshots` all take it from that commit's tarball, every other package is a registry entry held by its integrity, and neither file has a field or a section, such as an override, a patch or a script, that the test does not read.
 4. Check that every elenchus term `GLOSSARY.md` cites is still defined in elenchus's glossary at the new commit.
 5. Install, then run the replay with and without `--mutants`. Both exit 0. A difference means the new elenchus prints something else for a review that keel's rules rest on: it goes to the PM, and the expected result is not changed to match.
 6. Give each new dependency's license and version in the PR body, read from the installed tree.

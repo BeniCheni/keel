@@ -1,10 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
-// One commit of elenchus is pinned in five places (docs/specs/s00.3-seat-records.md, Scope 8).
-// This test reads files only, so `pnpm verify` runs it without the pin installed.
+// One commit of elenchus is pinned in five places (docs/specs/s00.3-seat-records.md, Scope 8), and the
+// manifest and the lockfile install that commit and nothing in its place: each field of the two that
+// decides what an install puts in place is read here. This test reads files only, so `pnpm verify`
+// runs it without the pin installed.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -14,20 +16,53 @@ const FILES = {
   skill: ".claude/skills/keel-pr-review/SKILL.md",
 };
 const FULL_SHA = /^[0-9a-f]{40}$/;
-// A ref of the elenchus repository: after `#` in a dependency, or in a tarball, blob, tree or commit address.
+// An address of the elenchus repository, with whatever follows the repository's name up to the address's end.
 // GitHub reads the owner's and the repository's names in any case, so this does too.
-const REF = /BeniCheni\/elenchus(?:#|\/tar\.gz\/|\/blob\/|\/tree\/|\/commit\/)([0-9A-Za-z._-]+)/gi;
-// A commit written out by itself, in full or shortened: seven or more hex digits, one of them a number.
-const BARE_COMMIT = /\b(?=[0-9a-f]*[0-9])[0-9a-f]{7,}\b/g;
-// What follows the word "commit" as a value: hex digits of any length, one of them a number.
-const AFTER_COMMIT = /\bcommits?\b[\s:=#`'"(-]{1,4}((?=[0-9a-f]*[0-9])[0-9a-f]+)\b/gi;
+const ADDRESS = /BeniCheni\/elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// The forms in which the five files name a ref: after `#` in a dependency, or in a tarball, blob, tree or commit address.
+const REF_FORM = /^(?:#|\/tar\.gz\/|\/blob\/|\/tree\/|\/commit\/)([0-9A-Za-z._-]+)(?:\/.*)?$/;
+// An address of an issue or a pull request by its number, which names no ref.
+const NO_REF_FORM = /^\/(?:issues|pull)\/[0-9]+$/;
+// A commit written out by itself, in full or shortened: seven or more hex digits, in either case, with a numeral or without.
+const BARE_COMMIT = /\b[0-9a-f]{7,}\b/gi;
+// A commit written shorter than that: four to six hex digits, among them a letter and a numeral.
+const SHORT_COMMIT = /\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{4,6}\b/gi;
+// What follows the word "commit" as a value: hex digits of any length with a numeral, or six or more letters of them.
+const AFTER_COMMIT = /\bcommits?\b[\s:=#`'"(-]{1,4}((?=[0-9a-f]*[0-9])[0-9a-f]+|[a-f]{6,})\b/gi;
+// The same with one word between, as in "the commit is" or "commit SHA": four or more hex digits.
+const AFTER_COMMIT_WORD = /\bcommits?\s+(?:is|sha|hash|id)\b[\s:=#`'"(-]{1,4}([0-9a-f]{4,})\b/gi;
 // Any run of hex digits, to find the start of the pinned commit written short.
-const HEX = /\b[0-9a-f]{4,}\b/g;
-// The address pnpm downloads elenchus from: the one form the lockfile's `resolution` may take.
+const HEX = /\b[0-9a-f]{4,}\b/gi;
+// The address pnpm downloads elenchus from: the one form the lockfile's `resolution` and the importer's `version` may take.
 const tarballOf = (commit) => `https://codeload.github.com/BeniCheni/elenchus/tar.gz/${commit}`;
+const specOf = (commit) => `github:BeniCheni/elenchus#${commit}`;
+// Every other package comes from the registry, held to its content by its integrity alone.
+const REGISTRY_ENTRY = /^\{integrity: sha512-[0-9A-Za-z+/]+={0,2}\}$/;
+// What the manifest and the lockfile hold today. Anything else in them is a problem until this check reads it:
+// a field such as `overrides`, `patchedDependencies` or `scripts` changes what an install puts in place or runs.
+const MANIFEST_FIELDS = ["name", "private", "description", "packageManager", "dependencies", "pnpm"];
+const LOCKFILE_SECTIONS = ["lockfileVersion", "settings", "importers", "packages", "snapshots"];
+// Files beside the manifest that change what pnpm installs from it.
+const INSTALL_FILES = [".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpm-workspace.yaml", "patches", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock"];
 
 function refs(text, pattern) {
   return [...text.matchAll(pattern)].map((match) => match[1] ?? match[0]);
+}
+
+/**
+ * What each address of the elenchus repository in a text names. An address that stops at the
+ * repository's name names nothing. One of the known forms names its ref. Any other address has
+ * to hold the full pinned commit as one of its parts: if it does not, all that follows the
+ * repository's name is what it names.
+ */
+function addressed(text, commit) {
+  return refs(text, ADDRESS).flatMap((found) => {
+    const rest = found.replace(/[.:;]+$/, "");
+    if (rest === "" || NO_REF_FORM.test(rest)) return [];
+    const known = rest.match(REF_FORM);
+    if (known) return [known[1]];
+    return rest.split(/[/#@.?&=:]/).includes(commit) ? [commit] : [rest];
+  });
 }
 
 /**
@@ -47,18 +82,139 @@ function resolutions(lockfile) {
   return found;
 }
 
-/** Every commit the README states: seven or more hex digits, a value after the word "commit", or the pinned commit's start. */
+/**
+ * The lockfile as nested maps, read line by line as pnpm writes it: two spaces a level, `key:`
+ * with lines under it or `key: value` on one line, a key in single quotes or bare. `unread`
+ * lists each line that is not of that shape, sits where no line belongs, or repeats a key. YAML
+ * has more ways to say a thing than these, and a lockfile that uses one of them is not read as
+ * pnpm would read it, so each such line is a problem.
+ */
+function readLock(text) {
+  const top = new Map();
+  const unread = [];
+  const open = [{ indent: -2, map: top }];
+  for (const [index, line] of text.split("\n").entries()) {
+    if (line.trim() === "") continue;
+    const shape = line.match(/^((?: {2})*)(\S.*)$/);
+    const [indent, body] = shape ? [shape[1].length, shape[2]] : [-1, ""];
+    const at = body.indexOf(": ");
+    const [written, value] = at >= 0 ? [body.slice(0, at), body.slice(at + 2).trim()] : body.endsWith(":") ? [body.slice(0, -1), null] : [null, null];
+    while (open.length > 1 && open.at(-1).indent >= indent) open.pop();
+    const parent = open.at(-1);
+    const key = written?.replace(/^'(.*)'$/, "$1");
+    if (written === null || indent !== parent.indent + 2 || parent.map === null || parent.map.has(key)) {
+      unread.push(index + 1);
+      continue;
+    }
+    const under = value === null || value === "{}" ? new Map() : null;
+    parent.map.set(key, under ?? value);
+    open.push({ indent, map: value === null ? under : null });
+  }
+  return { top, unread };
+}
+
+const keysOf = (value) => (value instanceof Map ? [...value.keys()] : null);
+const listed = (keys) => (keys === null ? "no map" : keys.length ? keys.join(", ") : "nothing");
+const only = (keys, wanted) => keys !== null && keys.length === wanted.length && wanted.every((key) => keys.includes(key));
+
+/**
+ * What the lockfile installs, field by field. The one importer has one dependency, elenchus, with
+ * the manifest's `specifier` and the pinned tarball as its `version`. `packages` and `snapshots`
+ * hold the same packages, elenchus once and under that address. Every other package is a registry
+ * entry. Each dependency of a snapshot is another snapshot under its own name, so no name stands
+ * for another package or for a folder. And the file has no section but the five pnpm wrote.
+ */
+function lockProblems(text, commit) {
+  const problems = [];
+  const say = (problem) => problems.push(`lockfile: ${problem}`);
+  const { top, unread } = readLock(text);
+  for (const line of unread) say(`line ${line} is not one this check reads`);
+  for (const section of keysOf(top).filter((name) => !LOCKFILE_SECTIONS.includes(name))) say(`has a section ${section}, which this check does not read`);
+  const [spec, tarball] = [specOf(commit), tarballOf(commit)];
+  const entry = `elenchus@${tarball}`;
+
+  const importers = top.get("importers");
+  const importer = importers instanceof Map ? importers.get(".") : undefined;
+  const dependencies = importer instanceof Map ? importer.get("dependencies") : undefined;
+  const elenchus = dependencies instanceof Map ? dependencies.get("elenchus") : undefined;
+  if (!only(keysOf(importers), ["."])) say(`importers holds ${listed(keysOf(importers))}, not the one importer .`);
+  if (importer !== undefined && !only(keysOf(importer), ["dependencies"])) say(`the importer holds ${listed(keysOf(importer))}, not dependencies alone`);
+  if (dependencies !== undefined && !only(keysOf(dependencies), ["elenchus"])) say(`the importer depends on ${listed(keysOf(dependencies))}, not on elenchus alone`);
+  if (elenchus !== undefined) {
+    if (!only(keysOf(elenchus), ["specifier", "version"])) say(`the importer's elenchus holds ${listed(keysOf(elenchus))}, not a specifier and a version`);
+    if (elenchus instanceof Map && elenchus.has("specifier") && elenchus.get("specifier") !== spec) say(`the importer's elenchus specifier is ${elenchus.get("specifier")}, not ${spec}`);
+    if (elenchus instanceof Map && elenchus.has("version") && elenchus.get("version") !== tarball) say(`the importer's elenchus version is ${elenchus.get("version")}, not ${tarball}`);
+  }
+
+  const [packages, snapshots] = [top.get("packages"), top.get("snapshots")];
+  for (const [name, section] of [["packages", packages], ["snapshots", snapshots]]) {
+    const ours = (keysOf(section) ?? []).filter((key) => /elenchus/i.test(key));
+    if (!only(ours, [entry])) say(`${name} holds ${listed(keysOf(section) === null ? null : ours)} for elenchus, not ${entry} alone`);
+  }
+  for (const [name, fields] of packages instanceof Map ? packages : []) {
+    if (/elenchus/i.test(name)) continue;
+    const resolution = fields instanceof Map ? fields.get("resolution") : undefined;
+    if (typeof resolution !== "string" || !REGISTRY_ENTRY.test(resolution)) say(`${name} resolves to ${resolution instanceof Map ? "a map" : resolution}, not to a registry entry with its integrity alone`);
+  }
+  if (packages instanceof Map && snapshots instanceof Map) {
+    const [installed, described] = [keysOf(snapshots), keysOf(packages)];
+    for (const name of installed.filter((key) => !described.includes(key))) say(`snapshots holds ${name}, which packages does not`);
+    for (const name of described.filter((key) => !installed.includes(key))) say(`packages holds ${name}, which snapshots does not`);
+  }
+  for (const [name, fields] of snapshots instanceof Map ? snapshots : []) {
+    if (!(fields instanceof Map)) {
+      say(`the snapshot ${name} is ${fields}, not a map`);
+      continue;
+    }
+    for (const field of keysOf(fields).filter((key) => key !== "dependencies")) say(`the snapshot ${name} holds ${field}, which this check does not read`);
+    const needs = fields.get("dependencies");
+    if (fields.has("dependencies") && !(needs instanceof Map)) say(`the snapshot ${name} has ${needs} for its dependencies, not a map`);
+    for (const [dependency, version] of needs instanceof Map ? needs : []) {
+      if (typeof version !== "string" || !snapshots.has(`${dependency}@${version}`)) say(`the snapshot ${name} takes ${version instanceof Map ? "a map" : version} for ${dependency}, which is no snapshot of ${dependency}`);
+    }
+  }
+  return problems;
+}
+
+/** What the manifest installs: elenchus is its one dependency, and no other field of it says otherwise. */
+function manifestProblems(manifest) {
+  const problems = [];
+  const say = (problem) => problems.push(`manifest: ${problem}`);
+  for (const field of Object.keys(manifest).filter((name) => !MANIFEST_FIELDS.includes(name))) say(`has a field ${field}, which this check does not read`);
+  const dependencies = Object.keys(manifest.dependencies ?? {});
+  if (!only(dependencies, ["elenchus"])) say(`depends on ${listed(dependencies)}, not on elenchus alone`);
+  const settings = manifest.pnpm;
+  if (settings === null || typeof settings !== "object" || Array.isArray(settings)) say("has no pnpm field that lets elenchus build");
+  else {
+    for (const field of Object.keys(settings).filter((name) => name !== "onlyBuiltDependencies")) say(`has a field pnpm.${field}, which this check does not read`);
+    if (JSON.stringify(settings.onlyBuiltDependencies) !== JSON.stringify(["elenchus"])) say(`lets ${JSON.stringify(settings.onlyBuiltDependencies)} build, not elenchus alone`);
+  }
+  return problems;
+}
+
+/** The names in the pin's folder that change what pnpm installs there. */
+function installFiles(names) {
+  return names.filter((name) => INSTALL_FILES.includes(name)).map((name) => `tools/elenchus holds ${name}, which changes what pnpm installs`);
+}
+
+/**
+ * Every commit the README states: seven or more hex digits in either case, four to six with a
+ * letter and a numeral, a value after the word "commit" or one word later, what an address of
+ * elenchus names, or the pinned commit's start.
+ */
 function stated(readme, commit) {
-  const short = refs(readme, HEX).filter((digits) => digits.length < commit.length && commit.startsWith(digits));
-  return [...refs(readme, BARE_COMMIT), ...refs(readme, AFTER_COMMIT), ...refs(readme, REF), ...short];
+  const short = refs(readme, HEX).filter((digits) => digits.length < commit.length && commit.startsWith(digits.toLowerCase()));
+  return [...refs(readme, BARE_COMMIT), ...refs(readme, SHORT_COMMIT), ...refs(readme, AFTER_COMMIT), ...refs(readme, AFTER_COMMIT_WORD), ...addressed(readme, commit), ...short];
 }
 
 /** Everything wrong with the pin, given the text of the five files. An empty list means one commit is pinned everywhere. */
 function pinProblems(texts) {
   const problems = [];
   let commit = null;
+  let manifest = null;
   try {
-    const spec = JSON.parse(texts.manifest).dependencies?.elenchus;
+    manifest = JSON.parse(texts.manifest);
+    const spec = manifest.dependencies?.elenchus;
     const match = typeof spec === "string" ? spec.match(/^github:BeniCheni\/elenchus#(.+)$/) : null;
     if (!match) problems.push("manifest: dependencies.elenchus is not github:BeniCheni/elenchus#<commit>");
     else if (!FULL_SHA.test(match[1])) problems.push(`manifest: ${match[1]} is not a full 40-digit SHA`);
@@ -67,12 +223,13 @@ function pinProblems(texts) {
     problems.push(`manifest: not JSON (${error.message})`);
   }
   if (commit === null) return problems;
-  for (const other of new Set(refs(texts.manifest, REF).filter((ref) => ref !== commit))) problems.push(`manifest: names ${other}, not ${commit}`);
+  for (const other of new Set(addressed(texts.manifest, commit).filter((ref) => ref !== commit))) problems.push(`manifest: names ${other}, not ${commit}`);
+  problems.push(...manifestProblems(manifest));
   const named = {
-    lockfile: refs(texts.lockfile, REF),
+    lockfile: addressed(texts.lockfile, commit),
     readme: stated(texts.readme, commit),
-    glossary: refs(texts.glossary, REF),
-    skill: refs(texts.skill, REF),
+    glossary: addressed(texts.glossary, commit),
+    skill: addressed(texts.skill, commit),
   };
   for (const [file, found] of Object.entries(named)) {
     if (found.length === 0) problems.push(`${file}: names no elenchus commit`);
@@ -84,6 +241,7 @@ function pinProblems(texts) {
   const wanted = `{tarball: ${tarballOf(commit)}}`;
   if (downloads.length !== 1) problems.push(`lockfile: ${downloads.length} resolutions for elenchus, not one`);
   for (const other of downloads.filter((resolution) => resolution !== wanted)) problems.push(`lockfile: elenchus resolves to ${other}, not ${wanted}`);
+  problems.push(...lockProblems(texts.lockfile, commit));
   return problems;
 }
 
@@ -93,6 +251,8 @@ function read() {
 
 const pinned = () => JSON.parse(read().manifest).dependencies.elenchus.split("#")[1];
 const OTHER = "0123456789abcdef0123456789abcdef01234567";
+// Another commit, whose 40 digits are all letters.
+const LETTERS = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
 const changed = (name, to) => {
   const texts = read();
   return { ...texts, [name]: texts[name].replaceAll(pinned(), to) };
@@ -182,6 +342,172 @@ describe("the check fails when the lockfile's tarball address alone changes", ()
   });
 });
 
+// What the lockfile installs is more than its `resolution` line. Each test below changes one line of it alone, and
+// has to find the problem that names that line's field.
+describe("the check fails when one field of the lockfile that decides what is installed changes alone", () => {
+  const lines = (...parts) => parts.join("\n");
+  const withLine = (from, to) => {
+    const texts = read();
+    expect(texts.lockfile.split(from).length - 1, `the lockfile holds this once: ${from}`).toBe(1);
+    return { ...texts, lockfile: texts.lockfile.replace(from, () => to) };
+  };
+  const tarball = () => tarballOf(pinned());
+  const version = () => `        version: ${tarball()}`;
+  const specifier = () => `        specifier: ${specOf(pinned())}`;
+  const packagesKey = () => `packages:\n\n  ajv@8.20.0:`;
+  const entryAfter = (section) => new RegExp(`(${section}:\\n[^]*?\\n  )elenchus@${tarball().replaceAll(".", "\\.")}:`);
+  const withEntry = (section, to) => {
+    const texts = read();
+    expect(entryAfter(section).test(texts.lockfile), `${section} holds the elenchus entry`).toBe(true);
+    return { ...texts, lockfile: texts.lockfile.replace(entryAfter(section), (_, before) => `${before}${to}:`) };
+  };
+  const found = (texts, fragment) => {
+    const problems = pinProblems(texts);
+    expect(filesNamed(problems)).toEqual(["lockfile"]);
+    expect(problems.filter((problem) => problem.includes(fragment)), `one of: ${problems.join(" | ")}`).not.toEqual([]);
+  };
+  test("each line these tests change is in the lockfile as pnpm wrote it", () => {
+    for (const line of [version(), specifier(), "      elenchus:", "  .:", "    dependencies:\n      elenchus:", "      ajv: 8.20.0", "snapshots:", "lockfileVersion: '9.0'"]) {
+      expect(read().lockfile.split(line).length - 1, line).toBe(1);
+    }
+  });
+  test.each([
+    ["a folder beside the pin", "link:../another"],
+    ["another package under elenchus's name", "fast-deep-equal@3.1.3"],
+    ["a version number", "0.0.0"],
+    ["another commit's tarball", tarballOf(OTHER)],
+    ["the pinned commit's tarball from another owner", `https://codeload.github.com/another/elenchus/tar.gz/${"PIN"}`],
+    ["the pinned commit by Git", `git+https://github.com/BeniCheni/elenchus.git#${"PIN"}`],
+    ["a made-up address", "https://example.invalid/elenchus.tgz"],
+  ])("the importer's version, to %s", (_, to) => {
+    found(withLine(version(), `        version: ${to.replace("PIN", pinned())}`), "the importer's elenchus version is ");
+  });
+  test.each([
+    ["another owner's repository", `github:another/elenchus#${"PIN"}`],
+    ["a version range", "^1.0.0"],
+    ["a folder beside the pin", "link:../another"],
+    ["a branch", "github:BeniCheni/elenchus#main"],
+  ])("the importer's specifier, to %s", (_, to) => {
+    found(withLine(specifier(), `        specifier: ${to.replace("PIN", pinned())}`), "the importer's elenchus specifier is ");
+  });
+  test("the importer's dependency under another name", () => {
+    found(withLine("      elenchus:\n        specifier:", "      another:\n        specifier:"), "the importer depends on another, not on elenchus alone");
+  });
+  test("a second dependency of the importer", () => {
+    found(withLine(version(), lines(version(), "      fast-uri:", "        specifier: 3.1.9", "        version: 3.1.9")), "the importer depends on elenchus, fast-uri, not on elenchus alone");
+  });
+  test("a second kind of dependency of the importer", () => {
+    found(withLine(version(), lines(version(), "    devDependencies:", "      fast-uri:", "        specifier: 3.1.9", "        version: 3.1.9")), "the importer holds dependencies, devDependencies, not dependencies alone");
+  });
+  test("a third field beside the importer's specifier and version", () => {
+    found(withLine(version(), lines(version(), "        resolution: {directory: ../another}")), "the importer's elenchus holds specifier, version, resolution");
+  });
+  test("a second importer", () => {
+    found(withLine("\npackages:", lines("", "  ../another:", "    dependencies:", "      fast-uri:", "        specifier: 3.1.9", "        version: 3.1.9", "", "packages:")), "importers holds ., ../another, not the one importer .");
+  });
+  test.each(["packages", "snapshots"])("the key of elenchus in %s, to another owner's tarball", (section) => {
+    found(withEntry(section, `elenchus@https://codeload.github.com/another/elenchus/tar.gz/${pinned()}`), `${section} holds elenchus@https://codeload.github.com/another/elenchus/`);
+  });
+  test.each(["packages", "snapshots"])("the key of elenchus in %s, to a made-up address", (section) => {
+    found(withEntry(section, "elenchus@https://example.invalid/elenchus.tgz"), `${section} holds elenchus@https://example.invalid/elenchus.tgz for elenchus`);
+  });
+  test.each(["packages", "snapshots"])("the key of elenchus in %s, to another package's name", (section) => {
+    found(withEntry(section, "another@1.0.0"), `${section} holds nothing for elenchus`);
+  });
+  test("a second elenchus entry in packages", () => {
+    found(withLine(packagesKey(), lines("packages:", "", "  elenchus@1.0.0:", "    resolution: {integrity: sha512-made+up/0==}", "", "  ajv@8.20.0:")), "packages holds elenchus@1.0.0, elenchus@https://");
+  });
+  test("no snapshots at all", () => {
+    const texts = read();
+    found({ ...texts, lockfile: texts.lockfile.slice(0, texts.lockfile.indexOf("\nsnapshots:")) }, "snapshots holds no map for elenchus");
+  });
+  test.each([
+    ["a tarball", "{tarball: https://example.invalid/ajv.tgz}"],
+    ["a tarball beside its integrity", "{integrity: sha512-made+up/0==, tarball: https://example.invalid/ajv.tgz}"],
+    ["a folder", "{directory: ../another}"],
+    ["an integrity of another kind", "{integrity: sha1-made+up/0=}"],
+  ])("the resolution of another package, to %s", (_, to) => {
+    const texts = read();
+    const line = texts.lockfile.split("\n").find((one) => one.startsWith("    resolution: {integrity: "));
+    found(withLine(`  ajv@8.20.0:\n${line}`, `  ajv@8.20.0:\n    resolution: ${to}`), `ajv@8.20.0 resolves to ${to}, not to a registry entry`);
+  });
+  test("the resolution of elenchus written over two lines", () => {
+    found(withLine(`    resolution: {tarball: ${tarball()}}`, lines("    resolution:", `      tarball: ${tarball()}`)), "lockfile: elenchus resolves to , not {tarball: ");
+  });
+  test.each([
+    ["another package under the dependency's name", "      ajv: fast-deep-equal@3.1.3", "the snapshot elenchus@"],
+    ["a folder", "      ajv: link:../another", "the snapshot elenchus@"],
+    ["a version that is not in the lockfile", "      ajv: 8.20.1", "takes 8.20.1 for ajv, which is no snapshot of ajv"],
+  ])("a dependency of elenchus's snapshot, to %s", (_, to, fragment) => {
+    found(withLine("      ajv: 8.20.0", to), fragment);
+  });
+  test("a second kind of dependency in a snapshot", () => {
+    found(withLine("      ajv: 8.20.0", lines("      ajv: 8.20.0", "    optionalDependencies:", "      fast-uri: 3.1.9")), "holds optionalDependencies, which this check does not read");
+  });
+  test("a package in packages that snapshots does not hold, and the other way round", () => {
+    found(withLine(packagesKey(), lines("packages:", "", "  another@1.0.0:", "    resolution: {integrity: sha512-made+up/0==}", "", "  ajv@8.20.0:")), "packages holds another@1.0.0, which snapshots does not");
+    const texts = read();
+    found({ ...texts, lockfile: `${texts.lockfile}\n  another@1.0.0: {}\n` }, "snapshots holds another@1.0.0, which packages does not");
+  });
+  test.each([
+    ["overrides", lines("overrides:", "  elenchus: link:../another", "")],
+    ["patchedDependencies", lines("patchedDependencies:", "  elenchus:", "    hash: made-up", "    path: patches/elenchus.patch", "")],
+    ["pnpmfileChecksum", lines("pnpmfileChecksum: sha256-made+up/0=", "")],
+    ["packageExtensionsChecksum", lines("packageExtensionsChecksum: sha256-made+up/0=", "")],
+  ])("a section named %s", (name, section) => {
+    found(withLine("\nimporters:", `\n${section}\nimporters:`), `has a section ${name}, which this check does not read`);
+  });
+  test.each([
+    ["a key written twice", (text) => text.replace("    hasBin: true", "    hasBin: true\n    hasBin: true")],
+    ["a line indented by a tab", (text) => text.replace("    hasBin: true", "\thasBin: true")],
+    ["a line indented by three spaces", (text) => text.replace("    hasBin: true", "   hasBin: true")],
+    ["a second document", (text) => `${text}---\nimporters: {}\n`],
+    ["a comment", (text) => text.replace("importers:", "# importers\nimporters:")],
+    ["lines under a value", (text) => text.replace(`${version()}\n`, `${version()}\n          more: of it\n`)],
+    ["the importers written on one line", (text) => text.replace("importers:\n", "importers: {.: {dependencies: {elenchus: {specifier: a, version: link:../another}}}}\nwas:\n")],
+  ])("a line that is not written as pnpm writes it: %s", (_, change) => {
+    const texts = read();
+    const lockfile = change(texts.lockfile);
+    expect(lockfile).not.toBe(texts.lockfile);
+    const problems = pinProblems({ ...texts, lockfile });
+    expect(filesNamed(problems)).toEqual(["lockfile"]);
+    expect(problems.some((problem) => / is not one this check reads$|importers holds no map|has a section was/.test(problem)), problems.join(" | ")).toBe(true);
+  });
+});
+
+describe("the check fails when the manifest installs something beside elenchus", () => {
+  const withManifest = (change) => {
+    const texts = read();
+    const manifest = JSON.parse(texts.manifest);
+    change(manifest);
+    return { ...texts, manifest: JSON.stringify(manifest, null, 2) };
+  };
+  test.each([
+    ["a second dependency", (manifest) => { manifest.dependencies.another = "1.0.0"; }, "manifest: depends on elenchus, another, not on elenchus alone"],
+    ["a development dependency", (manifest) => { manifest.devDependencies = { another: "1.0.0" }; }, "manifest: has a field devDependencies, which this check does not read"],
+    ["an optional dependency", (manifest) => { manifest.optionalDependencies = { another: "1.0.0" }; }, "manifest: has a field optionalDependencies, which this check does not read"],
+    ["an override under pnpm", (manifest) => { manifest.pnpm.overrides = { elenchus: "link:../another" }; }, "manifest: has a field pnpm.overrides, which this check does not read"],
+    ["a patch under pnpm", (manifest) => { manifest.pnpm.patchedDependencies = { elenchus: "patches/elenchus.patch" }; }, "manifest: has a field pnpm.patchedDependencies, which this check does not read"],
+    ["an override as npm writes it", (manifest) => { manifest.overrides = { elenchus: "npm:another@1.0.0" }; }, "manifest: has a field overrides, which this check does not read"],
+    ["an override as Yarn writes it", (manifest) => { manifest.resolutions = { elenchus: "npm:another@1.0.0" }; }, "manifest: has a field resolutions, which this check does not read"],
+    ["a script that an install runs", (manifest) => { manifest.scripts = { postinstall: "node another.mjs" }; }, "manifest: has a field scripts, which this check does not read"],
+    ["a second package that may run its build", (manifest) => { manifest.pnpm.onlyBuiltDependencies.push("another"); }, 'manifest: lets ["elenchus","another"] build, not elenchus alone'],
+    ["no pnpm field", (manifest) => { delete manifest.pnpm; }, "manifest: has no pnpm field that lets elenchus build"],
+  ])("%s", (_, change, problem) => {
+    expect(pinProblems(withManifest(change))).toEqual([problem]);
+  });
+  test("the manifest written out again and changed in nothing passes", () => {
+    expect(pinProblems(withManifest(() => {}))).toEqual([]);
+  });
+});
+
+test("the pin's folder holds no file that changes what pnpm installs from the manifest", () => {
+  expect(installFiles(readdirSync(join(root, "tools/elenchus")))).toEqual([]);
+  expect(installFiles(["package.json", "pnpm-lock.yaml", "README.md", "node_modules"])).toEqual([]);
+  const names = [".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpm-workspace.yaml", "patches", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock"];
+  for (const name of names) expect(installFiles(["package.json", name])).toEqual([`tools/elenchus holds ${name}, which changes what pnpm installs`]);
+});
+
 describe("the check fails when the README states a commit that is not the full pinned one", () => {
   const added = (line) => {
     const texts = read();
@@ -201,8 +527,42 @@ describe("the check fails when the README states a commit that is not the full p
     ["seven digits of another commit with no word before them", "Pinned at fcf7e74.", "fcf7e74"],
     ["41 digits", `Pinned at ${OTHER}0.`, `${OTHER}0`],
     ["a link to another commit under the owner's name in lower case", "See https://github.com/benicheni/elenchus/commit/v1 for it.", "v1"],
+    // A commit can be of letters alone, and Git reads one in either case.
+    ["another commit of letters only", `Pinned at ${LETTERS}.`, LETTERS],
+    ["another commit of letters only, in upper case", `Pinned at ${LETTERS.toUpperCase()}.`, LETTERS.toUpperCase()],
+    ["another commit of letters only, after the word commit", `Pinned elenchus commit: ${LETTERS}`, LETTERS],
+    ["seven letters of another commit", "Pinned at abcdefa.", "abcdefa"],
+    ["seven letters of another commit, in upper case", "Pinned at ABCDEFA.", "ABCDEFA"],
+    ["six letters of another commit after the word commit", "Pinned elenchus commit: abcdef", "abcdef"],
+    ["another commit with numerals, in upper case", `Pinned at ${OTHER.toUpperCase()}.`, OTHER.toUpperCase()],
+    ["seven digits of another commit, in upper case", "Pinned at FCF7E74.", "FCF7E74"],
+    ["six digits of another commit with no word before them", "The pin is fcf7e7.", "fcf7e7"],
+    ["four digits of another commit with no word before them, in upper case", "The pin is 0A1B.", "0A1B"],
+    ["six digits of another commit, two words after the word commit", "The commit SHA is fcf7e7.", "fcf7e7"],
+    ["six numerals of another commit, one word after the word commit", "The commit is 012345.", "012345"],
+    ["six numerals of another commit after the words commit SHA", "commit SHA 012345", "012345"],
+    ["four numerals of another commit after the words commit hash", "Its commit hash: 0123", "0123"],
   ])("%s", (_, line, named) => {
     expect(pinProblems(added(line))).toEqual([`readme: names ${named}, not ${pinned()}`]);
+  });
+  test("the pinned commit in upper case, and its start in upper case at every length from four digits to 39", () => {
+    const upper = pinned().toUpperCase();
+    expect(upper).not.toBe(pinned());
+    expect(pinProblems(added(`Pinned at ${upper}.`))).toEqual([`readme: names ${upper}, not ${pinned()}`]);
+    for (let length = 4; length < 40; length += 1) {
+      expect(pinProblems(added(`Pinned at ${upper.slice(0, length)}.`)), `${length} digits`).toEqual([`readme: names ${upper.slice(0, length)}, not ${pinned()}`]);
+    }
+  });
+  test("the start of a pinned commit that begins with letters is found in either case", () => {
+    // The pin as it is begins with a letter and a numeral, which another rule finds, so this one is tried on another pin.
+    const texts = Object.fromEntries(Object.keys(FILES).map((name) => [name, changed(name, LETTERS)[name]]));
+    expect(pinProblems(texts)).toEqual([]);
+    for (const short of ["abcd", "ABCD", "Abcdef"]) {
+      expect(pinProblems({ ...texts, readme: `${texts.readme}\nPinned at ${short}.\n` }), short).toEqual([`readme: names ${short}, not ${LETTERS}`]);
+    }
+  });
+  test("numbers and words that are no commit pass: a version, a count, a year, a word of hex letters", () => {
+    expect(pinProblems(added("Made with pnpm 10.28.2 in 2026, on 123456 lines; a decade of 40 digits, added and faced. A commit is 40 digits; the commit added 12 lines."))).toEqual([]);
   });
   test("the full pinned commit, stated again, passes", () => {
     expect(pinProblems(added(`Pinned elenchus commit: ${pinned()}`))).toEqual([]);
@@ -223,6 +583,47 @@ describe("the check fails when the commit is one digit short or one digit long",
   });
   test("the commit in upper case in the manifest is refused", () => {
     expect(pinProblems(changed("manifest", pinned().toUpperCase()))).toEqual([`manifest: ${pinned().toUpperCase()} is not a full 40-digit SHA`]);
+  });
+});
+
+// An address of the elenchus repository names a ref in more forms than the five files use. Each is the full pinned
+// commit or a problem, in every one of the five files.
+describe("the check fails when an address of elenchus names another ref, whatever its form", () => {
+  const withAddress = (name, address) => {
+    const texts = read();
+    // The manifest stays JSON, and the lockfile stays as pnpm writes one: the address goes in a field that neither rule reads.
+    if (name === "manifest") return { ...texts, manifest: JSON.stringify({ ...JSON.parse(texts.manifest), description: address }) };
+    if (name === "lockfile") return { ...texts, lockfile: texts.lockfile.replace("    hasBin: true\n", () => `    hasBin: true\n    homepage: ${address}\n`) };
+    return { ...texts, [name]: `${texts[name]}\n${address}\n` };
+  };
+  const FORMS = [
+    ["a raw view", (ref) => `https://github.com/BeniCheni/elenchus/raw/${ref}/GLOSSARY.md`],
+    ["a raw file from the other host", (ref) => `https://raw.githubusercontent.com/BeniCheni/elenchus/${ref}/GLOSSARY.md`],
+    ["an archive", (ref) => `https://github.com/BeniCheni/elenchus/archive/${ref}.tar.gz`],
+    ["a blame view", (ref) => `https://github.com/BeniCheni/elenchus/blame/${ref}/GLOSSARY.md`],
+    ["a history", (ref) => `https://github.com/BeniCheni/elenchus/commits/${ref}`],
+    ["a tarball from the API", (ref) => `https://api.github.com/repos/BeniCheni/elenchus/tarball/${ref}`],
+    ["a Git address with .git", (ref) => `git+https://github.com/BeniCheni/elenchus.git#${ref}`],
+    ["an at sign", (ref) => `BeniCheni/elenchus@${ref}`],
+    ["a commit of a pull request", (ref) => `https://github.com/BeniCheni/elenchus/pull/18/commits/${ref}`],
+  ];
+  test.each(FORMS.flatMap(([what, form]) => Object.keys(FILES).map((name) => [what, name, form])))("%s, in the %s", (_, name, form) => {
+    for (const ref of [OTHER, LETTERS, pinned().toUpperCase(), pinned().slice(0, 12), "main"]) {
+      const problems = pinProblems(withAddress(name, form(ref)));
+      expect(filesNamed(problems), ref).toEqual([name]);
+      expect(problems.every((problem) => problem.startsWith(`${name}: names `) && problem.includes(ref) && problem.endsWith(`, not ${pinned()}`)), problems.join(" | ")).toBe(true);
+    }
+    expect(pinProblems(withAddress(name, form(pinned()))), "the pinned commit in that form").toEqual([]);
+  });
+  test.each(Object.keys(FILES))("an address that names no ref passes, in the %s", (name) => {
+    for (const address of ["https://github.com/BeniCheni/elenchus", "https://github.com/BeniCheni/elenchus.", "ssh://github.com/BeniCheni/elenchus.git", "https://github.com/BeniCheni/elenchus/issues/20", "https://github.com/BeniCheni/elenchus/pull/18"]) {
+      expect(pinProblems(withAddress(name, address)), address).toEqual([]);
+    }
+  });
+  test.each(Object.keys(FILES))("an address that goes on without the pinned commit is a problem, in the %s", (name) => {
+    for (const rest of ["/releases/latest", "/issues/20/files", "-fork/blob/main/GLOSSARY.md"]) {
+      expect(pinProblems(withAddress(name, `https://github.com/BeniCheni/elenchus${rest}`)), rest).toEqual([`${name}: names ${rest}, not ${pinned()}`]);
+    }
   });
 });
 
