@@ -22,10 +22,11 @@ const PASSES = { passes: true };
 const fixed = (...ids) => Object.fromEntries(ids.map((id) => [id, { status: "fixed" }]));
 const codexSeat = { vendor: "codex", runtime: "Codex", model: SOL, effort: "high" };
 
-export function buildCases(config) {
+/** The cases, built anew at each call, so that no run reads a review that another run has touched. */
+export function buildCases() {
   const cases = [];
   const add = (id, title, review, expect, more = {}) => cases.push({ id, title, review, expect, ...more });
-  const review = (name, options = {}) => new MadeUpReview({ name: `case ${name}`, config, ...options });
+  const review = (name, options = {}) => new MadeUpReview({ name: `case ${name}`, ...options });
 
   /** A build, then Passes 0, 1 and 1.5. Pass 1 opens the findings given. */
   const opened = (name, { findings = { F1: "should-fix" }, ...options } = {}) => {

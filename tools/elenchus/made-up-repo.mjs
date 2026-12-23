@@ -44,6 +44,8 @@ export function makeRepo() {
   };
   must(["init", "--bare", "--quiet", "--template=", "--object-format=sha1", dir], quiet);
 
+  // Git's answers to the validator, kept per state of the repository and per call (see `spawn` below).
+  const answers = new Map();
   const written = new Set();
   const write = (type, body) => {
     const store = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
@@ -52,6 +54,8 @@ export function makeRepo() {
       mkdirSync(join(dir, "objects", sha.slice(0, 2)), { recursive: true });
       writeFileSync(join(dir, "objects", sha.slice(0, 2), sha.slice(2)), deflateSync(store));
       written.add(sha);
+      // What Git said about a commit it lacked no longer holds once the commit is here.
+      answers.clear();
     }
     return sha;
   };
@@ -108,7 +112,6 @@ export function makeRepo() {
     },
   };
   const environment = () => ({ ...env, ...(stray ? strays[stray.kind].env?.(stray) : {}) });
-  const answers = new Map();
   /** What starts Git for the validator: Git itself, with each answer kept per state of the repository and per call. */
   const spawn = (file, args, options) => {
     if (options.env.GIT_TRACE2_EVENT) return spawnSync(file, args, options);

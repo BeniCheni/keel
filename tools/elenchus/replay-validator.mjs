@@ -38,10 +38,10 @@ function bent(event, change = () => {}) {
  * first Pass 1 at `first`; then f1, the merge of `main`, and round one's record; then f2, f3 and
  * round two's record; then one more commit that no record has.
  */
-function rounds(config, build, { otherFix = false, otherFirstFix = false, otherSeat = false, fixBy } = {}) {
+function rounds(build, { otherFix = false, otherFirstFix = false, otherSeat = false, fixBy } = {}) {
   const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherFirstFix ? ", a first fix by the other vendor" : ""}${
     otherSeat ? ", a record by the other vendor" : ""}${fixBy ? `, a fix by ${fixBy}` : ""}`;
-  const review = new MadeUpReview({ name, config, build });
+  const review = new MadeUpReview({ name, build });
   review.commit();
   review.post("0");
   const read = review.post("1", { open: { F1: "should-fix" } });
@@ -62,14 +62,14 @@ function rounds(config, build, { otherFix = false, otherFirstFix = false, otherS
 export function validatorCases(config, repo) {
   const cases = [];
 
-  const review = new MadeUpReview({ name: "validator, one round", config });
+  const review = new MadeUpReview({ name: "validator, one round" });
   review.commit();
   const posted = {};
   for (const pass of ["0", "1", "1.5"]) posted[pass] = review.post(pass, pass === "1" ? { open: { F1: "should-fix" } } : {});
   review.commit();
   posted[REWORK] = review.post(REWORK, { set: fixed("F1") });
   for (const pass of ["2", "2.5", "3"]) posted[pass] = review.post(pass);
-  const records = new MadeUpReview({ name: "validator, a records PR", config, pr: 8 });
+  const records = new MadeUpReview({ name: "validator, a records PR", pr: 8 });
   records.commit(undefined, { files: ["docs/reviews/made-up-record.md"] });
   const coldRead = records.post("1");
 
@@ -272,7 +272,7 @@ export function validatorCases(config, repo) {
   for (const [what, change] of badRoutes) single(`a next_route ${what}`, two, ["next-route"], { change: set("next_route", nextRoute(change)) });
 
   for (const build of ["claude", "codex"]) {
-    const g = rounds(config, build);
+    const g = rounds(build);
     const other = g.review.other;
     const chain = (label, graph, expect, options = {}) => {
       const comments = options.comments ?? [bent(graph.one, options.one), bent(graph.two, options.two)];
@@ -326,9 +326,9 @@ export function validatorCases(config, repo) {
     chain("a round two that starts after a commit no record lists", g, ["chain-link"], { two: (record) => Object.assign(record, { input_sha: g.f2, commits: [g.f3] }) });
     chain("a redesign whose commits no record has", g, ["chain-start"], { comments: [bent(g.two)] });
     chain("a commit after the last record", g, ["chain-end", "output-sha"], { head: g.later });
-    chain("a commit by the other vendor under the builder's record", rounds(config, build, { otherFix: true }), ["chain-authors"]);
-    chain("a commit by the other vendor under its own runtime", rounds(config, build, { otherFix: true, otherSeat: true }), ["chain-authors", "chain-runtime"]);
-    chain("the builder's commits under the other vendor's runtime", rounds(config, build, { otherSeat: true }), ["chain-runtime"]);
+    chain("a commit by the other vendor under the builder's record", rounds(build, { otherFix: true }), ["chain-authors"]);
+    chain("a commit by the other vendor under its own runtime", rounds(build, { otherFix: true, otherSeat: true }), ["chain-authors", "chain-runtime"]);
+    chain("the builder's commits under the other vendor's runtime", rounds(build, { otherSeat: true }), ["chain-runtime"]);
     // The builder's model is not one `.elenchus.json` lists for the other vendor's runtime, so this record breaks that rule too.
     chain("an earlier Pass 1.7 record under the other vendor's runtime", g, ["chain-runtime", "earlier-records"], { one: (record) => { record.runtime = seatOf(other).runtime; } });
     chain("an earlier Pass 1.7 record under the other vendor's runtime, model and effort", g, ["chain-runtime"], {
@@ -401,9 +401,9 @@ export function validatorCases(config, repo) {
     });
     // An author is the whole identity, name and address, and every round's commits are held to it.
     const [authorName, authorAddress] = g.review.identities[build].split(" <");
-    chain("a commit under the builder's name with another address", rounds(config, build, { fixBy: `${authorName} <${authorAddress.replace("noreply", "someone")}` }), ["chain-authors"]);
-    chain("a commit under the builder's address with another name", rounds(config, build, { fixBy: `Someone <${authorAddress}` }), ["chain-authors"]);
-    chain("a commit by the other vendor in round one, under the builder's record", rounds(config, build, { otherFirstFix: true }), ["chain-authors"]);
+    chain("a commit under the builder's name with another address", rounds(build, { fixBy: `${authorName} <${authorAddress.replace("noreply", "someone")}` }), ["chain-authors"]);
+    chain("a commit under the builder's address with another name", rounds(build, { fixBy: `Someone <${authorAddress}` }), ["chain-authors"]);
+    chain("a commit by the other vendor in round one, under the builder's record", rounds(build, { otherFirstFix: true }), ["chain-authors"]);
     // Only Claude has a second runtime.
     if (build === "claude") chain("Pass 1.7 records in Cowork, the vendor's other runtime", g, [], { one: set("runtime", "Cowork"), two: set("runtime", "Cowork") });
     // `main` in these reviews is Claude's, so a Codex build that counts main's commit also meets an author that is not its own.
@@ -575,7 +575,7 @@ export const PLANTED = conditions({ listed: (entry) => [...entry.record.commits,
  * tried, how many passed, and the passing ones that leave a commit in no record that stands.
  */
 export function sequences(config, repo, build, using = CONDITIONS) {
-  const g = rounds(config, build);
+  const g = rounds(build);
   const { review } = g;
   repo.add(review);
   repo.setStray(null);

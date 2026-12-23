@@ -82,4 +82,18 @@ export const CONFIG_MUTANTS = [
   mutant("accept a second record author", (config) => {
     config.record_authors.push("another-login");
   }),
+  // No made-up review is posted by this login or written by these authors, so no case moves with
+  // them: the replay's own two lines on who posts and who writes have to (replay.mjs, `held`).
+  mutant("accept a second record author whom no case names", (config) => {
+    config.record_authors.push("second-login");
+  }),
+  mutant("accept a second record author on Pass 2 alone", (config) => {
+    pass(config, "2").record_authors = [...config.record_authors, "second-login"];
+  }),
+  mutant("accept a second commit author for Claude", (config) => {
+    config.vendors.claude.authors.push("Second Author <noreply@anthropic.com>");
+  }),
+  mutant("accept a second commit author for Codex", (config) => {
+    config.vendors.codex.authors.push("Second Author <noreply@openai.com>");
+  }),
 ];

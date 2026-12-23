@@ -12,8 +12,12 @@ import { createHash } from "node:crypto";
 
 export const REPO = "made-up/review";
 export const BASE_REF = "main";
+// Who posts every record, and who writes each vendor's commits (AGENTS.md, Hard rule 10). They are
+// written here and never read from `.elenchus.json`: the replay holds the configuration to them,
+// so a configuration that names someone else cannot bring the made-up reviews along with it.
 export const POSTED_BY = "BeniCheni";
 export const OTHER_LOGIN = "another-login";
+export const IDENTITIES = Object.freeze({ claude: "Claude <noreply@anthropic.com>", codex: "Codex <noreply@openai.com>" });
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EPOCH = 1767225600;
 
@@ -44,13 +48,12 @@ const SEAT_OF_PASS = { "0": "pm", "1": "pass1", "1.5": "pm", "1.7": "builder", "
 const READ_ONLY_VERDICT = { "0": "brief delivered", "1.5": "brief delivered", "3": "merge" };
 
 export class MadeUpReview {
-  /** `config` is keel's own configuration: commit identities come from it, never from this file. */
-  constructor({ name, config, build = "claude", sensitive = false, pr = 7 }) {
+  constructor({ name, build = "claude", sensitive = false, pr = 7 }) {
     this.name = name;
     this.pr = pr;
     this.build = build;
     this.other = build === "claude" ? "codex" : "claude";
-    this.identities = Object.fromEntries(Object.entries(config.vendors).map(([vendor, entry]) => [vendor, entry.authors[0]]));
+    this.identities = IDENTITIES;
     this.seats = seatsFor(build, { sensitive });
     this.commits = new Map();
     this.order = [];

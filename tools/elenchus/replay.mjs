@@ -13,14 +13,21 @@
  * and the validator's cases with each condition dropped in turn, and then with each part of the
  * validator changed in turn (replay-parts.mjs). Each has to make a difference:
  * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
- * the same run under keel's own configuration shows none, so two controls repeat that run, one
- * after the validator's cases and one after every mutant: a line that differs there is state
- * that one run left for the next, and the command exits 1.
+ * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
+ * its cases anew, so none reads a case that another has touched; the temporary repository is
+ * shared, so two controls repeat the plain run, one after the validator's cases and one after
+ * every mutant: a line that differs there is state that one run left for the next, and the
+ * command exits 1.
+ *
+ * The made-up commits' authors and the one login that posts records are written in the replay
+ * (made-up-review.mjs), not read from `.elenchus.json`, and two lines hold the configuration under
+ * test to them.
  *
  * Run it by hand when `.elenchus.json` or the pin changes. It makes no request.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { IDENTITIES, POSTED_BY } from "./made-up-review.mjs";
 import { makeRepo } from "./made-up-repo.mjs";
 import { parseConfig, repoRoot } from "./pinned.mjs";
 import { buildCases } from "./replay-cases.mjs";
@@ -40,9 +47,12 @@ if (args.some((arg) => arg !== "--mutants")) {
 const raw = JSON.parse(readFileSync(join(repoRoot, ".elenchus.json"), "utf8"));
 const config = parseConfig(structuredClone(raw));
 const repo = makeRepo();
-// The made-up reviews are what seats post under keel's own configuration, whichever one is under test.
-const cases = buildCases(config);
-const comments = validatorCases(config, repo);
+// The made-up reviews and comments are what seats post under keel's rules, whichever configuration
+// is under test: nothing in them is read from it. Each run builds its own, so that no run reads a
+// case that an earlier run, or an earlier mutant, has touched.
+// What the last run built, kept only so that the mutants run can spoil it and show that no later run reads it.
+const built = { cases: [], comments: [] };
+const comments = () => (built.comments = validatorCases(config, repo));
 
 function show(line) {
   if (line.ok) {
@@ -55,16 +65,45 @@ function show(line) {
   for (const text of line.output.split("\n").filter(Boolean)) console.log(`      | ${text}`);
 }
 
+/**
+ * What the replay itself holds to be keel's, compared with the configuration under test: who may
+ * post a record, on every pass, and who writes each vendor's commits. The made-up reviews use
+ * these and no others, so a login or an author that a configuration adds would otherwise meet no case.
+ */
+function held(using) {
+  const posters = using.passes
+    .map((pass) => [pass.id, pass.record_authors ?? using.record_authors])
+    .filter(([, logins]) => logins.length !== 1 || logins[0] !== POSTED_BY);
+  const authors = [...new Set([...Object.keys(IDENTITIES), ...Object.keys(using.vendors)])]
+    .map((vendor) => [vendor, using.vendors[vendor]?.authors ?? []])
+    .filter(([vendor, listed]) => listed.length !== 1 || listed[0] !== IDENTITIES[vendor]);
+  return [{
+    ok: posters.length === 0,
+    label: "configuration: the logins whose comments may carry a record",
+    expected: `${POSTED_BY} alone, on every pass`,
+    got: posters.map(([id, logins]) => `Pass ${id} takes ${logins.join(", ") || "no one"}`).join("; "),
+    output: "",
+  }, {
+    ok: authors.length === 0,
+    label: "configuration: each vendor's commit authors",
+    expected: Object.entries(IDENTITIES).map(([vendor, identity]) => `${identity} alone for ${vendor}`).join(", "),
+    got: authors.map(([vendor, listed]) => `${vendor} has ${listed.join(", ") || "no one"}`).join("; "),
+    output: "",
+  }];
+}
+
 async function reviews(using) {
-  // Every review run starts from a repository with nothing stray in it.
+  // Every review run starts from a repository with nothing stray in it, and from cases of its own.
   repo.setStray(null);
+  const cases = (built.cases = buildCases());
   const context = { config: using, repo };
-  const parts = { cases: [], readBack: [], stops: [] };
+  const parts = { cases: [], readBack: [], stops: [], held: held(using), ids: new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size };
   for (const item of cases) parts.cases.push(...(await judgeCase(item, context)));
   for (const item of cases.filter(({ readBack }) => readBack)) parts.readBack.push(...(await judgeReadBack(item, context)));
   for (const item of cases) parts.stops.push(...(await judgeStops(item, context)));
   return parts;
 }
+const linesOf = (parts) => [...parts.cases, ...parts.readBack, ...parts.stops, ...parts.held];
 
 /** The exhaustive run of AC6 for both builds, as lines, with and without the planted fault. */
 function exhaustive() {
@@ -94,13 +133,14 @@ function exhaustive() {
 
 async function command() {
   const context = { config, repo };
+  const [cases, own] = [buildCases(), comments()];
   const wrong = [];
   for (const [index, item] of cases.entries()) {
     for (const text of await crossCheck(item, context, index)) wrong.push(`case ${item.id}: ${text}`);
   }
-  const refused = crossCheckValidator(comments, repo);
-  const linked = crossCheckLinked(comments, repo);
-  const unusable = crossCheckConfig(comments, repo);
+  const refused = crossCheckValidator(own, repo);
+  const linked = crossCheckLinked(own, repo);
+  const unusable = crossCheckConfig(own, repo);
   return [{
     ok: wrong.length === 0,
     label: `command: the pinned command itself, with a stand-in gh, at the end of all ${cases.length} cases and parts`,
@@ -109,7 +149,7 @@ async function command() {
     output: wrong.join("\n"),
   }, {
     ok: refused.length === 0,
-    label: `command: validate.mjs itself, given each of the ${comments.length} validator comments as a file`,
+    label: `command: validate.mjs itself, given each of the ${own.length} validator comments as a file`,
     expected: "exits 0 or 1 and names the reasons the replay's own run named; exits 2 with its usage line when misused",
     got: `${refused.length} differ`,
     output: refused.join("\n"),
@@ -132,22 +172,23 @@ const differing = (lines) => lines.filter((line) => !line.ok);
 
 async function replay() {
   const parts = await reviews(config);
-  const validator = [...judgeValidator(comments), ...exhaustive()];
-  const all = [...parts.cases, ...parts.readBack, ...parts.stops, ...validator, ...(await command())];
+  const own = comments();
+  const validator = [...judgeValidator(own), ...exhaustive()];
+  const all = [...linesOf(parts), ...validator, ...(await command())];
   for (const line of all) show(line);
   const differences = differing(all).length;
   console.log("");
   console.log(
-    `${parts.cases.length} cases and parts of ${new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size} cases; `
+    `${parts.cases.length} cases and parts of ${parts.ids} cases; `
       + `${parts.readBack.length} replayed one record at a time; ${parts.stops.length} preflight stops; `
-      + `${comments.length} validator comments; ${differences} differences`,
+      + `${own.length} validator comments; ${differences} differences`,
   );
   return differences === 0;
 }
 
 async function mutants() {
   const before = await reviews(config);
-  const clean = [...before.cases, ...before.readBack, ...before.stops, ...judgeValidator(comments)];
+  const clean = [...linesOf(before), ...judgeValidator(comments())];
   if (differing(clean).length) {
     for (const line of differing(clean)) show(line);
     console.log("the replay does not pass as it stands, so no mutant proves anything");
@@ -156,8 +197,7 @@ async function mutants() {
   // The control: with no mutant at all, a run that follows other runs differs on no line.
   let controls = 0;
   const control = async (when, validatorToo) => {
-    const parts = await reviews(config);
-    const lines = [...parts.cases, ...parts.readBack, ...parts.stops, ...(validatorToo ? judgeValidator(comments) : [])];
+    const lines = [...linesOf(await reviews(config)), ...(validatorToo ? judgeValidator(comments()) : [])];
     const differences = differing(lines);
     if (differences.length) {
       for (const line of differences) show(line);
@@ -191,18 +231,17 @@ async function mutants() {
       console.log(`killed    configuration, ${name}: elenchus refuses the configuration (${error.message})`);
       continue;
     }
-    const parts = await reviews(using);
-    const lines = [...parts.cases, ...parts.readBack, ...parts.stops];
+    const lines = linesOf(await reviews(using));
     for (const line of differing(lines)) changed.add(line.label);
     report(`configuration, ${name}`, lines);
   }
-  const unmoved = clean.slice(0, before.cases.length + before.readBack.length + before.stops.length).filter(({ label }) => !changed.has(label));
+  const unmoved = linesOf(before).filter(({ label }) => !changed.has(label));
   for (const { label } of unmoved) console.log(`no configuration mutant changes: ${label}`);
   for (const { id } of CONDITIONS) {
-    report(`validator, drop the condition ${id}`, judgeValidator(comments, CONDITIONS.filter((condition) => condition.id !== id)));
+    report(`validator, drop the condition ${id}`, judgeValidator(comments(), CONDITIONS.filter((condition) => condition.id !== id)));
   }
   for (const [index, item] of PARTS.entries()) {
-    report(`validator, one part changed, ${item.name}`, judgeValidator(comments, undefined, await changedValidator(join(repo.root, "parts"), index, item)));
+    report(`validator, one part changed, ${item.name}`, judgeValidator(comments(), undefined, await changedValidator(join(repo.root, "parts"), index, item)));
   }
   for (const build of ["claude", "codex"]) {
     const planted = sequences(config, repo, build, PLANTED);
@@ -214,7 +253,11 @@ async function mutants() {
       console.log(`killed    ${name}: ${planted.leftOut.length} of the ${planted.passed} sequences it passes leave a commit in no record that stands`);
     }
   }
-  if (!(await control("after every mutant, with the validator's cases", true))) return false;
+  // No run may read what another built. The last run's own cases and comments are spoiled here,
+  // each given a result that nothing produces, and the control that follows has to differ on no line.
+  for (const item of built.cases) item.expect = { step: "spoiled" };
+  for (const item of built.comments) item.expect = ["spoiled"];
+  if (!(await control("after every mutant and with the last run's own cases spoiled, with the validator's cases", true))) return false;
   console.log("");
   console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${PARTS.length} validator parts changed, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
   return survived === 0;
