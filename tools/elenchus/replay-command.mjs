@@ -8,7 +8,8 @@
  * `validate.mjs` itself, given each validator comment as a file, has to exit 0 or 1 and name the
  * reasons the in-process run named. Its Git is the temporary repository's: it runs with that
  * repository's environment, so it reads neither the clone's repository nor the machine's
- * configuration.
+ * configuration. The few cases whose Git the replay makes fail are left out here: the command
+ * starts the real Git, which does not fail on request.
  *
  * `validate.mjs` named through a symlinked folder has to do the same. A clone under a temporary
  * folder that is a symlink is named that way, and a script that takes itself for an imported
@@ -86,7 +87,9 @@ export function crossCheckValidator(cases, repo) {
     writeFileSync(path, text);
     return path;
   };
-  for (const [index, { label, input, prepare, run, after }] of cases.entries()) {
+  for (const [index, { label, input, prepare, run, after, inProcess }] of cases.entries()) {
+    // A case whose Git is made to fail has no command to give: the command starts the real Git.
+    if (inProcess) continue;
     const argv = [save(`${index}-comment`, input.text), String(input.pr), input.pass, input.head];
     if (input.first === undefined && input.vendor !== undefined) {
       wrong.push(`${label}: the command cannot be given <vendor> without <first>`);

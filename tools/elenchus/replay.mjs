@@ -240,8 +240,13 @@ async function mutants() {
   for (const { id } of CONDITIONS) {
     report(`validator, drop the condition ${id}`, judgeValidator(comments(), CONDITIONS.filter((condition) => condition.id !== id)));
   }
+  // One case that moves is enough to kill a part. The comments that need no Git are judged first,
+  // and the ones on made-up commits, which are slower, only where none of those moves.
   for (const [index, item] of PARTS.entries()) {
-    report(`validator, one part changed, ${item.name}`, judgeValidator(comments(), undefined, await changedValidator(join(repo.root, "parts"), index, item)));
+    const validator = await changedValidator(join(repo.root, "parts"), index, item);
+    const own = comments();
+    const quick = judgeValidator(own, undefined, validator, (one) => !one.git);
+    report(`validator, one part changed, ${item.name}`, differing(quick).length ? quick : judgeValidator(own, undefined, validator));
   }
   for (const build of ["claude", "codex"]) {
     const planted = sequences(config, repo, build, PLANTED);

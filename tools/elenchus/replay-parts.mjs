@@ -4,9 +4,17 @@
  * comparison loosened. The replay loads the edited text as a module and runs the validator's own
  * cases on it (replay-validator.mjs); a part that no case holds prints `SURVIVED`.
  *
- * Two changes are left out because nothing a caller sees moves with them: `<first>` without
- * `<vendor>` is refused under chain-arguments either way, since no vendor is named `undefined`,
- * and three arguments are refused either way, since the head is then missing.
+ * Some changes are left out, each because no case can tell it from the validator as it ships:
+ * - nothing a caller sees moves: `<first>` without `<vendor>` is refused under chain-arguments
+ *   either way, since no vendor is named `undefined`; three arguments are refused either way,
+ *   since the head is then missing; and the command cannot be given `<vendor>` without `<first>`;
+ * - nothing moves under keel's configuration: an observed model or effort looked up among the
+ *   requested names, which `.elenchus.json` lists as the same names; coverage asked only where a
+ *   pass says `required`, the one word it uses; and the read-only rules asked of every pass that
+ *   is not `writing`, where it has no fourth kind;
+ * - the record is refused under the same condition either way: a `for-each-ref` that fails read
+ *   as one that found no ref, and a `schema_version` written as the number 1.2 read as the text;
+ * - the made-up commits are not signed, so `log.showSignature` left on changes no answer.
  *
  * An edit's `from` text has to be in `validator.mjs` exactly once. When that file changes, an edit
  * that no longer fits stops the run, so this list cannot fall behind it unnoticed.
@@ -41,6 +49,13 @@ const GIT_ENV = 'const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_
 const BRIEF_OPTIONAL = ["runtime_version", "session", "mode", "next_route", "coverage", "not_verified", "retries"];
 const NOT_WRITING = [["Pass 0", '"0"'], ["Pass 1", '"1"'], ["Pass 1.5", '"1.5"'], ["Pass 2", '"2"'], ["Pass 2.5", '"2.5"'], ["Pass 3", '"3"']];
 const ALONE_RULES = ["posted-by", "recommended-by", "confirmed-by", "runtime", "model", "effort", "source", "finding-ids", "next-route"];
+const ALONE_WHEN = "const alone = (id) => ({ id, when: hasRecord, check: ALONE[id] });";
+const EVERY_PASS = [...NOT_WRITING, ["Pass 1.7", '"1.7"']];
+// The three rules of every pass that are written out among the conditions: the comparison each makes.
+const OWN_CHECK = [["pr", "ctx.record.pr === ctx.args.pr ?"], ["pass", "ctx.record.pass === ctx.args.pass ?"], ["output-sha", "sameSha(ctx.record.output_sha, ctx.args.head) ?"]];
+const RECOMMENDED_IS = "return RECOMMENDED_BY.includes(value) ? []";
+const CONFIRMED_IS = "return CONFIRMED_BY.includes(value) ? []";
+const trimmed = "(typeof value === \"string\" ? value.trim() : value)";
 
 export const PARTS = [
   // The comment's block and the record's shape.
@@ -196,6 +211,77 @@ export const PARTS = [
   part("arguments", "<first> is not checked", "if (first !== undefined && !FULL_SHA.test(first)) return", "if (false) return"),
   part("arguments", "any pass takes <first> and <vendor>", "if (pass !== REWORK_PASS && argv.length > 4) return", "if (false) return"),
   part("arguments", "the PR is passed on as text", "pr: Number(pr),", "pr,"),
+
+  // Each rule of every pass, left out for one pass at a time.
+  ...EVERY_PASS.flatMap(([name, id]) => [
+    ...OWN_CHECK.map(([rule, check]) => part(rule, `not asked on ${name}`, check, `(ctx.args.pass === ${id} || ${check.slice(0, -2)}) ?`)),
+    ...ALONE_RULES.map((rule) => part(rule, `not asked on ${name}`, ALONE_WHEN, `const alone = (id) => ({ id, when: (ctx) => hasRecord(ctx) && !(id === "${rule}" && ctx.args.pass === ${id}), check: ALONE[id] });`)),
+  ]),
+
+  // What the schema refuses too: the rule still names it.
+  part("coverage", "anything but an absent coverage will do", "isObject(ctx.record.coverage) ? [] : [`pass", "ctx.record.coverage !== undefined ? [] : [`pass"),
+  part("brief-findings", "a brief with no findings list passes", "if (Array.isArray(findings) && findings.length === 0) return [];", "if (!Array.isArray(findings) || findings.length === 0) return [];"),
+  part("next-route", "a next_route of null passes", "if (next === undefined) return [];", "if (next == null) return [];"),
+  part("recommended-by", "a route without it passes", RECOMMENDED_IS, "return value === undefined || RECOMMENDED_BY.includes(value) ? []"),
+  part("confirmed-by", "a route without it passes", CONFIRMED_IS, "return value === undefined || CONFIRMED_BY.includes(value) ? []"),
+
+  // Each value that is held to the letter: spaces around it.
+  part("pass", "spaces around the record's pass", "ctx.record.pass === ctx.args.pass ?", "String(ctx.record.pass).trim() === ctx.args.pass ?"),
+  part("brief-verdict", "spaces around the verdict", "ctx.record.verdict === BRIEF_VERDICT ?", "String(ctx.record.verdict).trim() === BRIEF_VERDICT ?"),
+  part("recommended-by", "spaces around the value", RECOMMENDED_IS, `return RECOMMENDED_BY.includes(${trimmed}) ? []`),
+  part("confirmed-by", "spaces around the value", CONFIRMED_IS, `return CONFIRMED_BY.includes(${trimmed}) ? []`),
+  part("runtime", "spaces around a listed runtime", "vendorForRuntime(config, runtime) : null", "vendorForRuntime(config, runtime.trim()) : null"),
+  part("model", "spaces around a requested model or effort", REQUESTED, REQUESTED.replace("value.requested)", "String(value.requested).trim())")),
+  part("model", "spaces around an observed model or effort", OBSERVED, OBSERVED.replace("has(value.observed)", "has(String(value.observed).trim())")),
+  part("source", "spaces around the source", SOURCE_IS, "  if (String(value.source).trim() === expected) return [];"),
+  part("next-route", "spaces around its model or effort", "requested.has(next[field])) continue;", "requested.has(String(next[field]).trim())) continue;"),
+  part("chain-runtime", "the builder's runtime in any case", "!runtimes.includes(record.runtime)", "!runtimes.map((name) => name.toLowerCase()).includes(String(record.runtime).toLowerCase())"),
+
+  // A record without a field that a rule reads, or with it in another type: the rule still names it.
+  part("pr", "a record without it passes", "ctx.record.pr === ctx.args.pr ?", "(ctx.record.pr === undefined || ctx.record.pr === ctx.args.pr) ?"),
+  part("pr", "text that reads as the number passes", "ctx.record.pr === ctx.args.pr ?", "ctx.record.pr == ctx.args.pr ?"),
+  part("pass", "a record without it passes", "ctx.record.pass === ctx.args.pass ?", "(ctx.record.pass === undefined || ctx.record.pass === ctx.args.pass) ?"),
+  part("output-sha", "a record without it passes", "sameSha(ctx.record.output_sha, ctx.args.head) ?", "(ctx.record.output_sha === undefined || sameSha(ctx.record.output_sha, ctx.args.head)) ?"),
+  part("output-sha", "a start of the head passes", "sameSha(ctx.record.output_sha, ctx.args.head) ?", '(typeof ctx.record.output_sha === "string" && ctx.record.output_sha !== "" && ctx.args.head.toLowerCase().startsWith(ctx.record.output_sha.toLowerCase())) ?'),
+  part("posted-by", "a posted_by of null passes", "ctx.record.posted_by === POSTED_BY ? []", "(ctx.record.posted_by === null || ctx.record.posted_by === POSTED_BY) ? []"),
+  part("runtime", "a record without it passes", "runtime: (ctx) => (ctx.vendor ? []", "runtime: (ctx) => (ctx.vendor || ctx.record.runtime === undefined ? []"),
+  part("model", "a record without a model or an effort passes", "if (!isObject(value)) return [`${field} is ${show(value)}`];", "if (!isObject(value)) return [];"),
+  part("no-commits", "a record without commits passes", NO_COMMITS, "if (commits === undefined || (Array.isArray(commits) && commits.length === 0)) return [];"),
+  part("same-sha", "a record without input_sha passes", SAME_SHA, `ctx.record.input_sha === undefined || ${SAME_SHA}`),
+  part("brief-verdict", "a brief without a verdict passes", "ctx.record.verdict === BRIEF_VERDICT ?", "(ctx.record.verdict === undefined || ctx.record.verdict === BRIEF_VERDICT) ?"),
+  part("finding-ids", "a finding without an id passes", 'typeof finding?.id !== "string" || !FINDING_ID.test(finding.id)', 'typeof finding?.id === "string" && !FINDING_ID.test(finding.id)'),
+
+  // Another case, where a value is held to the letter.
+  part("source", "the source in any case", SOURCE_IS, "  if (String(value.source).toLowerCase() === expected) return [];"),
+  part("model", "a requested model or effort in any case", REQUESTED, "if (![...listed.requested].some((name) => name.toLowerCase() === String(value.requested).toLowerCase())) {"),
+  part("model", "an observed model or effort in any case", OBSERVED, "if (value.observed !== null && ![...listed.observed].some((name) => name.toLowerCase() === String(value.observed).toLowerCase())) {"),
+  part("next-route", "its model or effort in any case", "requested.has(next[field])) continue;", "requested.has(String(next[field]).toLowerCase())) continue;"),
+  part("chain-authors", "an author in any case", AUTHOR, "!authors.some((listed) => listed.toLowerCase() === author.toLowerCase())"),
+  part("chain-arguments", "a vendor in any case passes the check", "if (Object.hasOwn(ctx.config.vendors, ctx.args.vendor)) return [];", "if (Object.hasOwn(ctx.config.vendors, String(ctx.args.vendor).toLowerCase())) return [];"),
+
+  // Every earlier comment and every record that stands, and what replaces a record.
+  part("earlier-records", "only the first earlier comment is checked", "const each = earlier.flatMap((entry) => {", "const each = earlier.slice(0, 1).flatMap((entry) => {"),
+  part("earlier-records", "only the last earlier comment is checked", "const each = earlier.flatMap((entry) => {", "const each = earlier.slice(-1).flatMap((entry) => {"),
+  part("earlier-records", "only the last standing record is held to the rules a record can break by itself", "const standingAlone = standing.filter(({ own }) => !own).flatMap(", "const standingAlone = standing.filter(({ own }) => !own).slice(-1).flatMap("),
+  part("earlier-records", "only the first standing record is held to the rules a record can break by itself", "const standingAlone = standing.filter(({ own }) => !own).flatMap(", "const standingAlone = standing.filter(({ own }) => !own).slice(0, 1).flatMap("),
+  part("standing", "a later record with the same output_sha alone replaces one", "return sameSha(left.input_sha, right.input_sha) && sameSha(left.output_sha, right.output_sha);", "return sameSha(left.output_sha, right.output_sha);"),
+  part("standing", "a later record with the same input_sha alone replaces one", "return sameSha(left.input_sha, right.input_sha) && sameSha(left.output_sha, right.output_sha);", "return sameSha(left.input_sha, right.input_sha);"),
+
+  // Records that overlap, a commit listed twice, a first record that ends at <first>, and what the command passes on.
+  part("chain-link", "a record may start where the one before it started", "if (sameSha(entry.record.input_sha, before.record.output_sha)) return [];", "if (sameSha(entry.record.input_sha, before.record.output_sha) || sameSha(entry.record.input_sha, before.record.input_sha)) return [];"),
+  part("chain-commits", "a commit listed twice is found only where the two stand side by side", "counted.filter((sha, index) => counted.indexOf(sha) !== index)", "counted.filter((sha, index) => index > 0 && counted[index - 1] === sha)"),
+  part("chain-start", "the first record's end will do for <first> where it lists nothing", "if (!first || sameSha(first.record.input_sha, ctx.args.first)) return [];", "if (!first || sameSha(first.record.input_sha, ctx.args.first) || (first.record.commits.length === 0 && sameSha(first.record.output_sha, ctx.args.first))) return [];"),
+  part("same-sha", "two SHAs that are both left out count as the same", 'return typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();', "return String(left).toLowerCase() === String(right).toLowerCase();"),
+  part("model", "a requested model or effort is not checked where none was observed", REQUESTED, REQUESTED.replace("(!", "(value.observed !== null && !")),
+  part("brief-findings", "a brief may hold a finding that is not open", "if (Array.isArray(findings) && findings.length === 0) return [];", 'if (Array.isArray(findings) && findings.every((finding) => finding?.status !== "open")) return [];'),
+  part("coverage", "a list will do for a coverage", "isObject(ctx.record.coverage) ? [] : [`pass", "(isObject(ctx.record.coverage) || Array.isArray(ctx.record.coverage)) ? [] : [`pass"),
+  part("source", "an observed value that is left out counts as unseen", 'const expected = value.observed === null ? "not reported" : "session";', 'const expected = value.observed == null ? "not reported" : "session";'),
+  part("arguments", "only the first earlier comment file is taken", "const [file, pr, pass, head, first, vendor, ...earlier] = argv;", "const [file, pr, pass, head, first, vendor, ...rest] = argv;\n  const earlier = rest.slice(0, 1);"),
+
+  // A Git call that fails, and SHAs that are not full.
+  part("git", "two SHAs that are not full are handed to Git as they are", "if (!FULL_SHA.test(record.input_sha) || !FULL_SHA.test(record.output_sha)) {", "if (false) {"),
+  part("git", "a Git that does not say whether the clone is shallow is taken for a whole clone", 'else if (answer !== "false") chain.unreadable =', "else if (false) chain.unreadable ="),
+  part("git", "a git log that fails reads as no commits", 'originMain(ctx).sha]);\n    if (result.error || result.status !== 0) {', 'originMain(ctx).sha]);\n    if (false) {'),
 ];
 
 /** The validator module with one part changed, written under `folder` and loaded from there. */
