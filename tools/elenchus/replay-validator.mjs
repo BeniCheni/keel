@@ -7,12 +7,15 @@
 import { MadeUpReview, MODELS, OTHER_LOGIN, commentBody } from "./made-up-review.mjs";
 import { CONDITIONS, conditions, validate } from "./validator.mjs";
 
-const { OPUS, SOL } = MODELS;
+const { FABLE, OPUS, SONNET, ASTRA, SOL } = MODELS;
 const REWORK = "1.7";
 const unique = (values) => [...new Set(values)].sort();
 const same = (left, right) => left.length === right.length && left.every((value, index) => value === right[index]);
 const fixed = (id) => ({ [id]: { status: "fixed" } });
 const seatOf = (vendor) => (vendor === "codex" ? { runtime: "Codex", model: SOL, effort: "high" } : { runtime: "Claude Code", model: OPUS, effort: "xhigh" });
+const seen = (value) => ({ requested: value, observed: value, source: "session" });
+/** A route for the next pass, as a record may propose it: good as it stands, and bent in one field by `change`. */
+const nextRoute = (change = {}) => ({ runtime: "Claude Code", model: FABLE, effort: "high", recommended_by: "AGENTS.md", confirmed_by: null, ...change });
 
 /** A comment like the one posted, with its record changed in one way. */
 function bent(event, change = () => {}) {
@@ -136,6 +139,28 @@ export function validatorCases(config, repo) {
   single("route.confirmed_by naming Beni", two, [], { change: set("route.confirmed_by", "Beni") });
   single("a head given in upper case", two, [], { head: two.after.head.toUpperCase() });
 
+  // The route a record proposes for the next pass: each value it may hold, and each field bad alone.
+  const routes = [
+    ["as AGENTS.md pins Pass 2.5 after a sensitive-path Opus build", nextRoute()],
+    ["in Cowork, chosen by the PM and confirmed by Beni", nextRoute({ runtime: "Cowork", model: OPUS, effort: "xhigh", recommended_by: "PM", confirmed_by: "Beni" })],
+    ["on Sonnet Medium", nextRoute({ model: SONNET, effort: "medium" })],
+    ["for Codex on Astra Extra High, chosen by no one", nextRoute({ runtime: "Codex", model: ASTRA, effort: "xhigh", recommended_by: null })],
+    ["for Codex on Sol High", nextRoute({ runtime: "Codex", model: SOL, effort: "high" })],
+  ];
+  for (const [what, route] of routes) single(`a next_route ${what}`, two, [], { change: set("next_route", route) });
+  const badRoutes = [
+    ["with a runtime .elenchus.json does not list", { runtime: "Claude Desktop" }],
+    ["with a listed runtime in another case", { runtime: "cowork" }],
+    ["with a model .elenchus.json does not list", { model: "claude-haiku-5-5" }],
+    ["with the other vendor's model", { model: SOL }],
+    ["with an effort .elenchus.json does not list", { effort: "low" }],
+    ["with an effort listed only for the other vendor", { runtime: "Codex", model: SOL, effort: "medium" }],
+    ["with recommended_by naming Beni", { recommended_by: "Beni" }],
+    ["with confirmed_by naming the PM", { confirmed_by: "PM" }],
+    ["with confirmed_by naming AGENTS.md", { confirmed_by: "AGENTS.md" }],
+  ];
+  for (const [what, change] of badRoutes) single(`a next_route ${what}`, two, ["next-route"], { change: set("next_route", nextRoute(change)) });
+
   for (const build of ["claude", "codex"]) {
     const g = rounds(config, build);
     const other = g.review.other;
@@ -194,7 +219,45 @@ export function validatorCases(config, repo) {
     chain("a commit by the other vendor under the builder's record", rounds(config, build, { otherFix: true }), ["chain-authors"]);
     chain("a commit by the other vendor under its own runtime", rounds(config, build, { otherFix: true, otherSeat: true }), ["chain-authors", "chain-runtime"]);
     chain("the builder's commits under the other vendor's runtime", rounds(config, build, { otherSeat: true }), ["chain-runtime"]);
-    chain("an earlier Pass 1.7 record under the other vendor's runtime", g, ["chain-runtime"], { one: (record) => { record.runtime = seatOf(other).runtime; } });
+    // The builder's model is not one `.elenchus.json` lists for the other vendor's runtime, so this record breaks that rule too.
+    chain("an earlier Pass 1.7 record under the other vendor's runtime", g, ["chain-runtime", "earlier-records"], { one: (record) => { record.runtime = seatOf(other).runtime; } });
+    chain("an earlier Pass 1.7 record under the other vendor's runtime, model and effort", g, ["chain-runtime"], {
+      one: (record) => Object.assign(record, { runtime: seatOf(other).runtime, model: seen(seatOf(other).model), effort: seen(seatOf(other).effort) }),
+    });
+    // An earlier Pass 1.7 record that stands is held to each rule a record can break by itself.
+    // The same change in the record under check is refused under the rule's own name, and one that
+    // a later comment with the same two SHAs replaces is not held to it, so a correction clears it.
+    const alone = [
+      ["posted_by another login", "posted-by", set("posted_by", OTHER_LOGIN)],
+      ["no posted_by", "posted-by", drop("posted_by")],
+      ["route.recommended_by naming Beni", "recommended-by", set("route.recommended_by", "Beni")],
+      ["route.confirmed_by naming the PM", "confirmed-by", set("route.confirmed_by", "PM")],
+      ["a requested model .elenchus.json does not list", "model", set("model.requested", "claude-haiku-5-5")],
+      ["an observed model .elenchus.json does not list", "model", set("model.observed", "claude-haiku-5-5")],
+      ["the other vendor's model", "model", set("model", seen(seatOf(other).model))],
+      ["a requested effort .elenchus.json does not list", "effort", set("effort.requested", "low")],
+      ["an observed effort .elenchus.json does not list", "effort", set("effort.observed", "low")],
+      ["a seen model with the source not reported", "source", set("model.source", "not reported")],
+      ["an effort with another source", "source", set("effort.source", "cli")],
+      ["the finding id H1", "finding-ids", (record) => { record.findings[0].id = "H1"; }],
+      ["a next_route with a model .elenchus.json does not list", "next-route", set("next_route", nextRoute({ model: "claude-haiku-5-5" }))],
+    ];
+    const corrected = new Set();
+    for (const [what, rule, change] of alone) {
+      chain(`an earlier Pass 1.7 record with ${what}`, g, ["earlier-records"], { one: change });
+      chain(`the Pass 1.7 record under check with ${what}`, g, [rule], { two: change });
+      if (corrected.has(rule)) continue;
+      corrected.add(rule);
+      chain(`an earlier Pass 1.7 record with ${what}, which a later comment with the same two SHAs corrects`, g, [], {
+        comments: [bent(g.one, change), bent(g.one), bent(g.two)],
+      });
+    }
+    chain("an earlier Pass 1.7 record with a runtime .elenchus.json does not list", g, ["chain-runtime", "earlier-records"], { one: set("runtime", "Claude Desktop") });
+    chain("the first Pass 1.7 record with posted_by another login, corrected by the comment under check", g, [], {
+      comments: [bent(g.one, set("posted_by", OTHER_LOGIN)), bent(g.one)], head: g.merge,
+    });
+    chain("an earlier Pass 1.7 record with a next_route .elenchus.json lists", g, [], { one: set("next_route", nextRoute()) });
+    chain("the Pass 1.7 record under check with a next_route .elenchus.json lists", g, [], { two: set("next_route", nextRoute()) });
     chain("<first> given in upper case", g, [], { first: g.first.toUpperCase() });
     // `main` in these reviews is Claude's, so a Codex build that counts main's commit also meets an author that is not its own.
     chain("an origin/main that was not fetched since main was merged in", g, other === "claude" ? ["chain-authors", "chain-commits"] : ["chain-commits"], { main: g.stale });

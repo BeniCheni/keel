@@ -78,7 +78,7 @@ function chainOf(ctx) {
     ...readComment(item.text),
   }));
   const all = earlier.filter(({ record }) => usable(record)).map(({ label, record }) => ({ label, record }));
-  if (usable(ctx.record)) all.push({ label: "this comment", record: ctx.record });
+  if (usable(ctx.record)) all.push({ label: "this comment", record: ctx.record, own: true });
   const standing = all
     .filter((entry, index) => !all.slice(index + 1).some((later) => sameRange(later.record, entry.record)))
     .map((entry) => ({ ...entry, replaced: all.filter((other) => other !== entry && sameRange(other.record, entry.record)) }));
@@ -188,8 +188,14 @@ const doesNotWrite = (ctx) => hasRecord(ctx) && (ctx.pass?.seat_kind === "read-o
 const isRework = (ctx) => hasRecord(ctx) && ctx.args.pass === REWORK_PASS;
 const hasChain = (ctx) => isRework(ctx) && hasChainArguments(ctx);
 
-function listedValues(ctx, field) {
-  const tables = ctx.vendor ? [ctx.vendor.vendor[field]] : Object.values(ctx.config.vendors).map((vendor) => vendor[field]);
+/** The vendor whose runtime a record names, as `.elenchus.json` lists it, or null. */
+function vendorOf(config, runtime) {
+  return typeof runtime === "string" ? vendorForRuntime(config, runtime) : null;
+}
+
+/** The models or efforts `.elenchus.json` lists for a vendor, or for all of them where a runtime names none. */
+function listedValues(config, vendor, field) {
+  const tables = vendor ? [vendor.vendor[field]] : Object.values(config.vendors).map((entry) => entry[field]);
   return {
     requested: new Set(tables.flatMap((table) => Object.keys(table))),
     observed: new Set(tables.flatMap((table) => Object.values(table).flat())),
@@ -199,7 +205,7 @@ function listedValues(ctx, field) {
 function unlisted(ctx, field, table) {
   const value = ctx.record[field];
   if (!isObject(value)) return [`${field} is ${show(value)}`];
-  const listed = listedValues(ctx, table);
+  const listed = listedValues(ctx.config, ctx.vendor, table);
   const whose = ctx.vendor ? `for ${ctx.record.runtime}` : "for any runtime";
   const reasons = [];
   if (!listed.requested.has(value.requested)) {
@@ -219,10 +225,59 @@ function wrongSource(ctx, field) {
   return [`${field}.source is ${show(value.source)}; with ${field}.observed ${show(value.observed)} it is "${expected}"`];
 }
 
+/** Who chose a route and who confirmed it: `route` and `next_route` are held to the same values. */
+function wrongRecommendedBy(route, name) {
+  const value = route?.recommended_by;
+  return RECOMMENDED_BY.includes(value) ? [] : [`${name}.recommended_by is ${show(value)}, not "AGENTS.md", "PM" or null`];
+}
+
+function wrongConfirmedBy(route, name) {
+  const value = route?.confirmed_by;
+  return CONFIRMED_BY.includes(value) ? [] : [`${name}.confirmed_by is ${show(value)}, not "Beni" or null`];
+}
+
+/**
+ * The rules that a record can break by itself, whatever its PR, its pass and its commits are.
+ * The comment under check is held to each under the rule's own name. Every earlier Pass 1.7
+ * record that stands is held to all of them too, under `earlier-records`: `ctx.record` and
+ * `ctx.vendor` are then that record's.
+ */
+const ALONE = {
+  "posted-by": (ctx) => (ctx.record.posted_by === POSTED_BY ? [] : [`posted_by is ${show(ctx.record.posted_by)}, not "${POSTED_BY}"`]),
+  "recommended-by": (ctx) => wrongRecommendedBy(ctx.record.route, "route"),
+  "confirmed-by": (ctx) => wrongConfirmedBy(ctx.record.route, "route"),
+  runtime: (ctx) => (ctx.vendor ? [] : [`runtime ${show(ctx.record.runtime)} is not one .elenchus.json lists`]),
+  model: (ctx) => unlisted(ctx, "model", "models"),
+  effort: (ctx) => unlisted(ctx, "effort", "efforts"),
+  source: (ctx) => [...wrongSource(ctx, "model"), ...wrongSource(ctx, "effort")],
+  "finding-ids": (ctx) => {
+    const findings = Array.isArray(ctx.record.findings) ? ctx.record.findings : [];
+    return findings
+      .filter((finding) => typeof finding?.id !== "string" || !FINDING_ID.test(finding.id))
+      .map((finding) => `finding id ${show(finding?.id)} is not F and a number`);
+  },
+  // The route a record proposes for the next pass is held to what a record says of its own.
+  "next-route": (ctx) => {
+    const next = ctx.record.next_route;
+    if (next === undefined) return [];
+    if (!isObject(next)) return [`next_route is ${show(next)}`];
+    const vendor = vendorOf(ctx.config, next.runtime);
+    const whose = vendor ? `for ${next.runtime}` : "for any runtime";
+    const reasons = vendor ? [] : [`next_route.runtime ${show(next.runtime)} is not one .elenchus.json lists`];
+    for (const [field, table] of [["model", "models"], ["effort", "efforts"]]) {
+      if (listedValues(ctx.config, vendor, table).requested.has(next[field])) continue;
+      reasons.push(`next_route.${field} ${show(next[field])} is not one .elenchus.json lists ${whose}`);
+    }
+    return [...reasons, ...wrongRecommendedBy(next, "next_route"), ...wrongConfirmedBy(next, "next_route")];
+  },
+};
+const alone = (id) => ({ id, when: hasRecord, check: ALONE[id] });
+
 /**
  * Every condition of Scope 3, in its order. `listed` is what a standing Pass 1.7 record counts
  * as listed: its own `commits`. The replay swaps it to plant a fault, and drops one condition at
- * a time, to show that its cases notice.
+ * a time, to show that its cases notice. `next-route` is part of the spec's "`runtime` and every
+ * model and effort are ones `.elenchus.json` lists", for the route a record proposes.
  */
 export function conditions({ listed = (entry) => entry.record.commits } = {}) {
   return [
@@ -257,39 +312,13 @@ export function conditions({ listed = (entry) => entry.record.commits } = {}) {
       check: (ctx) =>
         sameSha(ctx.record.output_sha, ctx.args.head) ? [] : [`output_sha is ${show(ctx.record.output_sha)}; the head given is ${ctx.args.head}`],
     },
-    {
-      id: "posted-by",
-      when: hasRecord,
-      check: (ctx) => (ctx.record.posted_by === POSTED_BY ? [] : [`posted_by is ${show(ctx.record.posted_by)}, not "${POSTED_BY}"`]),
-    },
-    {
-      id: "recommended-by",
-      when: hasRecord,
-      check: (ctx) => {
-        const value = ctx.record.route?.recommended_by;
-        return RECOMMENDED_BY.includes(value) ? [] : [`route.recommended_by is ${show(value)}, not "AGENTS.md", "PM" or null`];
-      },
-    },
-    {
-      id: "confirmed-by",
-      when: hasRecord,
-      check: (ctx) => {
-        const value = ctx.record.route?.confirmed_by;
-        return CONFIRMED_BY.includes(value) ? [] : [`route.confirmed_by is ${show(value)}, not "Beni" or null`];
-      },
-    },
-    {
-      id: "runtime",
-      when: hasRecord,
-      check: (ctx) => (ctx.vendor ? [] : [`runtime ${show(ctx.record.runtime)} is not one .elenchus.json lists`]),
-    },
-    { id: "model", when: hasRecord, check: (ctx) => unlisted(ctx, "model", "models") },
-    { id: "effort", when: hasRecord, check: (ctx) => unlisted(ctx, "effort", "efforts") },
-    {
-      id: "source",
-      when: hasRecord,
-      check: (ctx) => [...wrongSource(ctx, "model"), ...wrongSource(ctx, "effort")],
-    },
+    alone("posted-by"),
+    alone("recommended-by"),
+    alone("confirmed-by"),
+    alone("runtime"),
+    alone("model"),
+    alone("effort"),
+    alone("source"),
     {
       id: "coverage",
       when: (ctx) => hasRecord(ctx) && Boolean(ctx.pass?.coverage),
@@ -312,16 +341,8 @@ export function conditions({ listed = (entry) => entry.record.commits } = {}) {
           ? []
           : [`pass "${ctx.args.pass}" does not write, and input_sha ${show(ctx.record.input_sha)} is not output_sha ${show(ctx.record.output_sha)}`],
     },
-    {
-      id: "finding-ids",
-      when: hasRecord,
-      check: (ctx) => {
-        const findings = Array.isArray(ctx.record.findings) ? ctx.record.findings : [];
-        return findings
-          .filter((finding) => typeof finding?.id !== "string" || !FINDING_ID.test(finding.id))
-          .map((finding) => `finding id ${show(finding?.id)} is not F and a number`);
-      },
-    },
+    alone("finding-ids"),
+    alone("next-route"),
     {
       id: "brief-findings",
       when: isBrief,
@@ -361,15 +382,25 @@ export function conditions({ listed = (entry) => entry.record.commits } = {}) {
     {
       id: "earlier-records",
       when: hasChain,
-      check: (ctx) =>
-        chainOf(ctx).earlier.flatMap((entry) => {
+      check: (ctx) => {
+        const { earlier, standing } = chainOf(ctx);
+        // Every earlier comment, replaced or not, is a v1.2 Pass 1.7 record of this PR in one block.
+        const each = earlier.flatMap((entry) => {
           const reasons = [];
           if (entry.block) reasons.push(`${entry.label} ${entry.block}`);
           if (entry.shape) reasons.push(`${entry.label} is not valid under schema v1.2: ${entry.shape}`);
           if (entry.record && entry.record.pr !== ctx.args.pr) reasons.push(`${entry.label} is of PR ${show(entry.record.pr)}, not ${ctx.args.pr}`);
           if (entry.record && entry.record.pass !== REWORK_PASS) reasons.push(`${entry.label} is a pass ${show(entry.record.pass)} record, not "${REWORK_PASS}"`);
           return reasons;
-        }),
+        });
+        // One that stands is also held to the rules a record can break by itself. One that a later
+        // comment with the same two SHAs replaces is not, so that a correction clears it.
+        const standingAlone = standing.filter(({ own }) => !own).flatMap(({ label, record }) => {
+          const theirs = { ...ctx, record, vendor: vendorOf(ctx.config, record.runtime) };
+          return Object.values(ALONE).flatMap((check) => check(theirs)).map((reason) => `${label}: ${reason}`);
+        });
+        return [...each, ...standingAlone];
+      },
     },
     {
       id: "chain-start",
@@ -466,7 +497,7 @@ export function validate(input, options = {}) {
     config,
     git: options.git ?? {},
     pass: config.passes.find(({ id }) => id === input.pass) ?? null,
-    vendor: record && typeof record.runtime === "string" ? vendorForRuntime(config, record.runtime) : null,
+    vendor: record ? vendorOf(config, record.runtime) : null,
   };
   const reasons = [];
   for (const condition of options.conditions ?? CONDITIONS) {
