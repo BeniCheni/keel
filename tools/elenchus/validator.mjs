@@ -5,11 +5,14 @@
  * drop each condition in turn.
  *
  * It reads a comment with the pinned elenchus package's own extractor and schema, reads
- * `.elenchus.json`, and asks Git which commits a Pass 1.7 record owes. It makes no request.
- * `origin/main` is always the remote-tracking branch, never a local branch or tag of that name,
- * and a shallow clone or one with a grafts file is refused, since its Git cannot list every commit.
+ * `.elenchus.json`, and asks Git which commits a Pass 1.7 record owes. It makes no request, and
+ * neither does the Git it starts. `origin/main` is the commit that the ref
+ * `refs/remotes/origin/main` itself holds, never what another ref of a like name holds. Git's
+ * replacement objects and grafts are not read, and a shallow clone is refused, since its Git
+ * cannot list every commit.
  */
 import { spawnSync } from "node:child_process";
+import { devNull } from "node:os";
 import {
   extractRecord,
   hasUnreadJsonFence,
@@ -84,34 +87,65 @@ function chainOf(ctx) {
 }
 
 /**
- * `origin/main` by its full name. The short name is also what Git calls a local branch or a tag
- * named `origin/main`, and it would pick either before the one that `git fetch origin` moves.
+ * What every Git call here carries, whatever the caller's environment and the clone's
+ * configuration hold. Replacement objects and grafts are local, and each gives a commit other
+ * parents, so that Git prints fewer commits than the branch holds. Git is told to ignore the
+ * first. No option turns the second off, but `GIT_GRAFT_FILE` names the one grafts file Git
+ * reads, in the repository or anywhere else, so it names an empty one here. `GIT_NO_LAZY_FETCH`
+ * keeps a clone with a promisor remote from fetching a commit it lacks: Git 2.45 and later know
+ * it, and an older Git would fetch.
+ */
+const GIT_OPTIONS = ["--no-replace-objects", "-c", "log.showSignature=false", "-c", "advice.graftFileDeprecated=false"];
+const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_FETCH: "1" };
+
+/** One Git call. `ctx.git` says where: by default the clone this script sits in, under the caller's environment. */
+function askGit(ctx, args) {
+  const { cwd = repoRoot, env = process.env, spawn = spawnSync } = ctx.git;
+  return spawn("git", [...GIT_OPTIONS, ...args], { cwd, env: { ...env, ...GIT_ENVIRONMENT }, encoding: "utf8" });
+}
+
+/**
+ * The ref that `git fetch origin` moves, by its full name. Git looks for a name it is given as a
+ * revision in several places, in turn: `origin/main` is also a local branch or a tag of that
+ * name, and where `refs/remotes/origin/main` is missing, that full name is also the branch
+ * `refs/heads/refs/remotes/origin/main` and four more refs. So the ref is looked up by itself,
+ * and Git is then given the commit it holds.
  */
 const ORIGIN_MAIN = "refs/remotes/origin/main";
 
 /**
  * Why the clone's Git cannot list what a record owes, or null. A shallow clone lacks the history
  * behind its cut, so a commit that reaches the head only through a merged side branch is not
- * printed there, and a record that leaves it out would look complete. A grafts file gives commits
- * other parents, with the same result, and no option turns it off.
+ * printed there, and a record that leaves it out would look complete.
  */
 function unreadable(ctx) {
   const chain = chainOf(ctx);
   if (chain.unreadable !== undefined) return chain.unreadable;
-  const result = ctx.git(["rev-parse", "--is-shallow-repository"]);
+  const result = askGit(ctx, ["rev-parse", "--is-shallow-repository"]);
   const answer = result.error || result.status !== 0 ? null : result.stdout.trim();
   if (answer === "true") chain.unreadable = "this clone is shallow, so its Git cannot list every commit a record owes; run git fetch --unshallow origin";
   else if (answer !== "false") chain.unreadable = "git rev-parse --is-shallow-repository did not say whether this clone holds its whole history";
-  else {
-    const path = ctx.git(["rev-parse", "--git-path", "info/grafts"]);
-    const file = path.error || path.status !== 0 ? "" : path.stdout.trim();
-    if (!file) chain.unreadable = "git rev-parse --git-path info/grafts did not say where this clone would keep a grafts file";
-    // `hash-object` writes nothing here; it exits 0 only if the file is there to read.
-    else if (ctx.git(["hash-object", "--no-filters", "--", file]).status === 0) {
-      chain.unreadable = `this clone has a grafts file, ${file}, which gives commits other parents, so its Git cannot list every commit a record owes; remove it`;
-    } else chain.unreadable = null;
-  }
+  else chain.unreadable = null;
   return chain.unreadable;
+}
+
+/** The commit that `refs/remotes/origin/main` holds, `{ sha }`, or `{ error }` where this clone has no such branch. */
+function originMain(ctx) {
+  const chain = chainOf(ctx);
+  if (chain.main) return chain.main;
+  // `for-each-ref` matches the name as it is written, or as a folder of refs, and never as a revision.
+  const result = askGit(ctx, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)", ORIGIN_MAIN]);
+  if (result.error || result.status !== 0) {
+    chain.main = { error: `git for-each-ref ${ORIGIN_MAIN} failed, so what is on main is not known` };
+    return chain.main;
+  }
+  const found = result.stdout.split("\n").map((line) => line.split("\t")).find(([name]) => name === ORIGIN_MAIN);
+  if (!found) chain.main = { error: `this clone has no ${ORIGIN_MAIN}, so what is on main is not known; run git fetch origin` };
+  else if (found[2]) {
+    chain.main = { error: `${ORIGIN_MAIN} is a symbolic ref to ${found[2]} here, not the branch that git fetch origin moves; delete it and run git fetch origin` };
+  } else if (!FULL_SHA.test(found[1])) chain.main = { error: `${ORIGIN_MAIN} holds ${show(found[1])}, not a full SHA` };
+  else chain.main = { sha: found[1] };
+  return chain.main;
 }
 
 /** The commits `git log <input_sha>..<output_sha> --not origin/main` prints, with their authors. */
@@ -124,9 +158,10 @@ function owedBy(ctx, record) {
     answer = { commits: [], error: `${key} is not two full SHAs` };
   } else if (unreadable(ctx)) {
     answer = { commits: [], error: unreadable(ctx) };
+  } else if (originMain(ctx).error) {
+    answer = { commits: [], error: originMain(ctx).error };
   } else {
-    // Replacement objects are local and can hide a commit from the log, so Git is told to ignore them.
-    const result = ctx.git(["--no-replace-objects", "log", "--format=%H%x09%an <%ae>", key, "--not", ORIGIN_MAIN]);
+    const result = askGit(ctx, ["log", "--format=%H%x09%an <%ae>", key, "--not", originMain(ctx).sha]);
     if (result.error || result.status !== 0) {
       const detail = (result.error?.message ?? result.stderr ?? "").trim().split("\n")[0];
       answer = { commits: [], error: `git log ${key} --not origin/main failed${detail ? `: ${detail}` : ""}` };
@@ -412,13 +447,11 @@ export function conditions({ listed = (entry) => entry.record.commits } = {}) {
 
 export const CONDITIONS = conditions();
 
-/** The clone's own Git, in the repository this script sits in. */
-export function cloneGit(args) {
-  return spawnSync("git", ["-c", "log.showSignature=false", ...args], { cwd: repoRoot, encoding: "utf8" });
-}
-
 /**
  * input: { text, pr, pass, head, first?, vendor?, earlier?: [{ name, text }] }.
+ * options: { config, conditions, git: { cwd, env, spawn } }, each with a default. `git` is for the
+ * replay, whose made-up commits are in a temporary repository: the folder and the environment its
+ * Git runs in, and what starts it. What is asked of Git, and with which options, is set above.
  * Returns { ok, reasons: [{ id, message }] }, every reason found.
  */
 export function validate(input, options = {}) {
@@ -431,7 +464,7 @@ export function validate(input, options = {}) {
     args: { pr: input.pr, pass: input.pass, head: input.head, first: input.first, vendor: input.vendor },
     earlier: input.earlier ?? [],
     config,
-    git: options.git ?? cloneGit,
+    git: options.git ?? {},
     pass: config.passes.find(({ id }) => id === input.pass) ?? null,
     vendor: record && typeof record.runtime === "string" ? vendorForRuntime(config, record.runtime) : null,
   };

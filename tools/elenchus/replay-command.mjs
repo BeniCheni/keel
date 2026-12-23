@@ -85,7 +85,7 @@ export function crossCheckValidator(cases, repo) {
     writeFileSync(path, text);
     return path;
   };
-  for (const [index, { label, input, prepare, run }] of cases.entries()) {
+  for (const [index, { label, input, prepare, run, after }] of cases.entries()) {
     const argv = [save(`${index}-comment`, input.text), String(input.pr), input.pass, input.head];
     if ((input.first === undefined) !== (input.vendor === undefined)) {
       wrong.push(`${label}: the command cannot be given <first> without <vendor>, or <vendor> without <first>`);
@@ -102,6 +102,7 @@ export function crossCheckValidator(cases, repo) {
     else if (ran.status !== exit) wrong.push(`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`);
     else if (refused.join(" ") !== named.join(" ")) wrong.push(`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`);
     else if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) wrong.push(`${label}: prints something else:\n${ran.stdout}`);
+    for (const text of after ? after() : []) wrong.push(`${label}: ${text}`);
   }
   // The last case leaves its stray thing behind. Nothing after this loop should meet it.
   repo.setStray(null);

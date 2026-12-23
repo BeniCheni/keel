@@ -22,8 +22,8 @@ export function validateRework(review, point, { config, repo, conditions }) {
   const first = records(review).find((event) => event.pass === "1").record.output_sha;
   // A review's repository holds nothing stray, whatever the validator's cases last left in it.
   repo.add(review);
-  repo.setMain(point.main);
   repo.setStray(null);
+  repo.setMain(point.main);
   return validate(
     {
       text: posted.at(-1).comment.body,

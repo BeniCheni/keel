@@ -153,8 +153,10 @@ export function validatorCases(config, repo) {
       };
       const prepare = () => {
         repo.add(graph.review);
+        repo.setStray(null);
         repo.setMain(main);
         repo.setStray(options.stray ?? null);
+        repo.traced();
       };
       cases.push({
         label: `${label}, on a ${build === "claude" ? "Claude" : "Codex"} build`,
@@ -165,6 +167,8 @@ export function validatorCases(config, repo) {
           prepare();
           return validate(input, { config, git: repo.git, conditions: using });
         },
+        // What a case requires beyond its reasons, read right after a run or after the command: text for each thing wrong.
+        ...(options.after ? { after: options.after } : {}),
       });
     };
     const commits = (...shas) => (record) => {
@@ -195,6 +199,22 @@ export function validatorCases(config, repo) {
     // `main` in these reviews is Claude's, so a Codex build that counts main's commit also meets an author that is not its own.
     chain("an origin/main that was not fetched since main was merged in", g, other === "claude" ? ["chain-authors", "chain-commits"] : ["chain-commits"], { main: g.stale });
     chain("no origin/main at all", g, ["chain-commits"], { main: null });
+    // Where `refs/remotes/origin/main` is missing, Git reads that name as any of the first five
+    // of these refs, and the sixth is listed under it. Each is at the head here, so a validator
+    // that took it for `origin/main` would see no commit to list.
+    const standIns = [
+      ...["refs/heads/", "refs/tags/", "refs/", "refs/remotes/"].map((folder) => `${folder}refs/remotes/origin/main`),
+      "refs/remotes/refs/remotes/origin/main/HEAD",
+      "refs/remotes/origin/main/sub",
+    ];
+    for (const name of standIns) {
+      chain(`no origin/main, the ref ${name} at the head, and records that list nothing`, g, ["chain-commits"], {
+        one: commits(), two: commits(), main: null, stray: { kind: "ref", name, sha: g.f3 },
+      });
+    }
+    chain("an origin/main that is a symbolic ref to a local branch at the head, and records that list nothing", g, ["chain-commits"], {
+      one: commits(), two: commits(), main: null, stray: { kind: "symref", sha: g.f3 },
+    });
     // What makes a clone's Git print fewer commits than the branch holds. Each record here lists
     // exactly what that Git would print, so only a validator that sees past it refuses the record.
     chain("a local branch named origin/main at the head, and records that list nothing", g, ["chain-commits"], {
@@ -212,23 +232,45 @@ export function validatorCases(config, repo) {
     chain("a shallow clone that lacks a merged commit, which the record leaves out", g, ["chain-commits"], {
       one: commits(g.merge), stray: { kind: "shallow", sha: g.merge },
     });
+    // The same two files outside the repository, where an environment variable names them.
+    for (const [what, file] of [["is plain", "edge"], ["ends with a space", "edge "], ["ends with a tab", "edge\t"], ["ends with a line break", "edge\n"], ["starts with a space", " edge"]]) {
+      chain(`a grafts file that GIT_GRAFT_FILE names, whose name ${what}, hiding a commit that the record leaves out`, g, ["chain-commits"], {
+        two: commits(g.f3), stray: { kind: "grafts", sha: g.f3, parent: g.merge, file },
+      });
+    }
+    chain("a shallow mark in a file that GIT_SHALLOW_FILE names, cutting off a merged commit that the record leaves out", g, ["chain-commits"], {
+      one: commits(g.merge), stray: { kind: "shallow", sha: g.merge, file: "cut" },
+    });
+    // A clone with a promisor remote fetches a commit it lacks, unless it is told not to. The
+    // remote here is a folder that does not exist, and Git's own trace counts the fetches it starts.
+    const noFetch = () => {
+      const { calls, fetches } = repo.traced();
+      if (calls === 0) return ["Git traced no call, so its fetches were not counted"];
+      return fetches === 0 ? [] : [`Git started ${fetches} fetches`];
+    };
+    const absent = "a".repeat(40);
+    chain("a head that a clone with a promisor remote lacks, with no fetch started", g, ["chain-commits"], {
+      two: (record) => { record.output_sha = absent; }, head: absent, stray: { kind: "promisor" }, after: noFetch,
+    });
+    chain("good Pass 1.7 comments in a clone with a promisor remote, with no fetch started", g, [], { stray: { kind: "promisor" }, after: noFetch });
   }
   return cases;
 }
 
 /** Run the validator's cases under a list of conditions, and compare each with the reasons it has to name. */
 export function judgeValidator(cases, using = CONDITIONS) {
-  const lines = cases.map(({ label, expect, run }) => {
+  const lines = cases.map(({ label, expect, run, after }) => {
     const wanted = unique(expect);
     const expected = wanted.length ? `refused for ${wanted.join(", ")}` : "accepted";
     try {
       const result = run(using);
       const got = unique(result.reasons.map(({ id }) => id));
+      const also = after ? after() : [];
       return {
-        ok: same(got, wanted),
+        ok: same(got, wanted) && also.length === 0,
         label: `validator: ${label}`,
         expected,
-        got: got.length ? `refused for ${got.join(", ")}` : "accepted",
+        got: [got.length ? `refused for ${got.join(", ")}` : "accepted", ...also].join("; "),
         output: result.reasons.map(({ id, message }) => `refused ${id}: ${message}`).join("\n"),
       };
     } catch (error) {
@@ -262,8 +304,8 @@ export function sequences(config, repo, build, using = CONDITIONS) {
   const g = rounds(config, build);
   const { review } = g;
   repo.add(review);
-  repo.setMain(review.main);
   repo.setStray(null);
+  repo.setMain(review.main);
   const reachable = review.ancestors(g.f3);
   const since = review.ancestors(g.first);
   const nodes = review.order.filter((sha) => sha === g.first || (reachable.has(sha) && !since.has(sha) && !review.ancestors(review.main).has(sha)));

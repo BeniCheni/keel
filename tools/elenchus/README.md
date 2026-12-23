@@ -41,7 +41,7 @@ A seat runs it on its comment before posting, and Pass 2, Pass 2.5 and the PM ru
 
 It reads the comment with the pinned package's own extractor and schema, reads `.elenchus.json`, and asks the clone's own Git which commits a Pass 1.7 record owes. It makes no request, which is why `git fetch origin` comes first. It prints `ok` and exits 0, or prints one `refused <condition>: <reason>` line for every reason it finds and exits 1. Exit 2 means nothing was checked: the arguments, or `.elenchus.json`, could not be used.
 
-For a Pass 1.7 record it needs the clone's whole history. `origin/main` is always the remote-tracking branch that `git fetch origin` moves, never a local branch or tag of that name, and Git's replacement objects are ignored. A shallow clone is refused, because its Git cannot list every commit: run `git fetch --unshallow origin` first. So is a clone with a grafts file.
+For a Pass 1.7 record it needs the clone's whole history. `origin/main` is the commit that the ref `refs/remotes/origin/main` holds, the one that `git fetch origin` moves. A clone without that ref is refused, whatever other ref has a like name, and so is one where it is a symbolic ref: run `git fetch origin`. Git's replacement objects and grafts are not read, wherever the grafts file is. A shallow clone is refused, because its Git cannot list every commit: run `git fetch --unshallow origin` first. The Git it starts makes no request either. In a clone with a promisor remote it does not fetch a commit that the clone lacks, which needs Git 2.45 or later.
 
 ## `replay.mjs`: when `.elenchus.json` or the pin changes
 
@@ -60,7 +60,7 @@ It is run by hand and is not part of `pnpm verify`. Every review, SHA and commen
 | --- | --- |
 | `pinned.mjs` | The imports from the pinned package. No rule of elenchus is copied or written again here |
 | `validator.mjs` | The validator's rules, as named conditions. `validate.mjs` is the command over them, and it always checks, however it is named |
-| `made-up-review.mjs`, `made-up-repo.mjs` | The made-up reviews, the stand-in for GitHub's answers, and the temporary Git repository, with the stray branch, tag, replacement object, grafts file or shallow mark that a case leaves in it |
+| `made-up-review.mjs`, `made-up-repo.mjs` | The made-up reviews, the stand-in for GitHub's answers, and the temporary Git repository, with the stray ref, replacement object, grafts file, shallow mark or promisor remote that a case leaves in it |
 | `replay-cases.mjs` | The replay cases, each with the result the spec expects |
 | `replay-run.mjs`, `replay-judge.mjs`, `replay-command.mjs` | The run through the package's code, the comparison, and the cross-checks against the pinned command and against `validate.mjs` run as a command: by its own path, through a symlinked folder, and in a copy of the repository whose `.elenchus.json` cannot be used |
 | `replay-validator.mjs` | The validator's good and bad comments, and every sequence of up to three Pass 1.7 records |
