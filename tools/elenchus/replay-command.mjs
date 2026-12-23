@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { REPO } from "./made-up-review.mjs";
 import { cliPath, repoRoot } from "./pinned.mjs";
 import { runCheck, runStatus } from "./replay-run.mjs";
+import { argumentCases } from "./replay-validator.mjs";
 import { CONDITIONS } from "./validator.mjs";
 
 const validatorPath = join(repoRoot, "tools", "elenchus", "validate.mjs");
@@ -87,12 +88,13 @@ export function crossCheckValidator(cases, repo) {
   };
   for (const [index, { label, input, prepare, run, after }] of cases.entries()) {
     const argv = [save(`${index}-comment`, input.text), String(input.pr), input.pass, input.head];
-    if ((input.first === undefined) !== (input.vendor === undefined)) {
-      wrong.push(`${label}: the command cannot be given <first> without <vendor>, or <vendor> without <first>`);
+    if (input.first === undefined && input.vendor !== undefined) {
+      wrong.push(`${label}: the command cannot be given <vendor> without <first>`);
       continue;
     }
     // Without <first> and <vendor> the command has no place for earlier comments, so it gets none.
-    if (input.first !== undefined) argv.push(input.first, input.vendor, ...(input.earlier ?? []).map(({ text }, at) => save(`${index}-earlier-${at + 1}`, text)));
+    if (input.first !== undefined && input.vendor === undefined) argv.push(input.first);
+    else if (input.first !== undefined) argv.push(input.first, input.vendor, ...(input.earlier ?? []).map(({ text }, at) => save(`${index}-earlier-${at + 1}`, text)));
     const named = sorted(run(CONDITIONS).reasons.map(({ id }) => id));
     prepare();
     const ran = command(argv);
@@ -106,19 +108,13 @@ export function crossCheckValidator(cases, repo) {
   }
   // The last case leaves its stray thing behind. Nothing after this loop should meet it.
   repo.setStray(null);
-  const { input } = cases[0];
-  const good = [save("usage", input.text), String(input.pr), input.pass, input.head];
-  const misuse = [
-    ["no argument", []],
-    ["three arguments", good.slice(0, 3)],
-    ["a PR that is not a number", [good[0], "one", good[2], good[3]]],
-    ["a shortened head", [...good.slice(0, 3), input.head.slice(0, 7)]],
-    ["<first> and <vendor> on a pass that is not 1.7", [...good, input.head, "claude"]],
-  ];
-  for (const [what, argv] of misuse) {
-    const ran = command(argv);
+  // Each misuse of the arguments, beside files that are there to read, so that the arguments alone stop the command.
+  const [file, earlier] = [save("usage", cases[0].input.text), save("usage-earlier", cases[0].input.text)];
+  for (const { what, argv } of argumentCases(cases).filter(({ taken }) => !taken)) {
+    const ran = command(argv(file, earlier));
     if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
     else if (ran.status !== 2 || !ran.stderr.includes("usage: ")) wrong.push(`${what}: exits ${ran.status}, not 2 with the usage line`);
+    else if (ran.stdout !== "") wrong.push(`${what}: exits 2 but prints ${ran.stdout.trim()}`);
   }
   return wrong;
 }

@@ -10,7 +10,8 @@
  * It prints one line per case and part and exits 1 on any difference.
  *
  * With --mutants it repeats the run under each configuration mutant of the spec's Mutation floor,
- * and the validator's cases with each condition dropped in turn. Each has to make a difference:
+ * and the validator's cases with each condition dropped in turn, and then with each part of the
+ * validator changed in turn (replay-parts.mjs). Each has to make a difference:
  * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
  * the same run under keel's own configuration shows none, so two controls repeat that run, one
  * after the validator's cases and one after every mutant: a line that differs there is state
@@ -26,6 +27,7 @@ import { buildCases } from "./replay-cases.mjs";
 import { crossCheck, crossCheckConfig, crossCheckLinked, crossCheckValidator } from "./replay-command.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
+import { PARTS, changed as changedValidator } from "./replay-parts.mjs";
 import { PLANTED, judgeValidator, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS } from "./validator.mjs";
 
@@ -199,6 +201,9 @@ async function mutants() {
   for (const { id } of CONDITIONS) {
     report(`validator, drop the condition ${id}`, judgeValidator(comments, CONDITIONS.filter((condition) => condition.id !== id)));
   }
+  for (const [index, item] of PARTS.entries()) {
+    report(`validator, one part changed, ${item.name}`, judgeValidator(comments, undefined, await changedValidator(join(repo.root, "parts"), index, item)));
+  }
   for (const build of ["claude", "codex"]) {
     const planted = sequences(config, repo, build, PLANTED);
     const name = `validator, also count a replaced record's commits, on a ${build === "claude" ? "Claude" : "Codex"} build`;
@@ -211,7 +216,7 @@ async function mutants() {
   }
   if (!(await control("after every mutant, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${PARTS.length} validator parts changed, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
   return survived === 0;
 }
 

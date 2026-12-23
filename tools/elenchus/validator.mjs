@@ -1,8 +1,9 @@
 /**
  * The validator's rules: what a seat-record comment must hold before it is posted, as a list of
- * named conditions (docs/specs/s00.3-seat-records.md, Scope 3). `validate.mjs` is the command that
- * seats run; the replay imports this module to run the same rules on its made-up comments and to
- * drop each condition in turn.
+ * named conditions (docs/specs/s00.3-seat-records.md, Scope 3), and how the command's arguments
+ * are read. `validate.mjs` is the command that seats run; the replay imports this module to run
+ * the same rules on its made-up comments, to drop each condition in turn, and to change this
+ * file's text one part at a time (replay-parts.mjs).
  *
  * It reads a comment with the pinned elenchus package's own extractor and schema, reads
  * `.elenchus.json`, and asks Git which commits a Pass 1.7 record owes. It makes no request, and
@@ -31,7 +32,8 @@ const RECOMMENDED_BY = ["AGENTS.md", "PM", null];
 const CONFIRMED_BY = ["Beni", null];
 const BRIEF_EXTRAS = ["posted_by", "reread"];
 const FINDING_ID = /^F[1-9][0-9]*$/;
-export const FULL_SHA = /^[0-9a-f]{40}$/i;
+const FULL_SHA = /^[0-9a-f]{40}$/i;
+const PR_NUMBER = /^[1-9][0-9]*$/;
 
 function isObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -477,6 +479,21 @@ export function conditions({ listed = (entry) => entry.record.commits } = {}) {
 }
 
 export const CONDITIONS = conditions();
+
+/**
+ * The command's arguments: `<comment file> <PR> <pass> <head> [<first> <vendor> <earlier comment
+ * file>...]`. Returns what they name, or `{ problem }` where they cannot be used: a line that says
+ * why, or an empty one where too few were given. The command then checks nothing and exits 2.
+ */
+export function readArguments(argv) {
+  if (argv.length < 4) return { problem: "" };
+  const [file, pr, pass, head, first, vendor, ...earlier] = argv;
+  if (!PR_NUMBER.test(pr)) return { problem: `<PR> is the pull request's number, not ${pr}` };
+  if (!FULL_SHA.test(head)) return { problem: `<head> is a full 40-digit SHA, not ${head}` };
+  if (pass !== REWORK_PASS && argv.length > 4) return { problem: "only a Pass 1.7 record takes <first>, <vendor> and earlier comment files" };
+  if (first !== undefined && !FULL_SHA.test(first)) return { problem: `<first> is a full 40-digit SHA, not ${first}` };
+  return { file, pr: Number(pr), pass, head, first, vendor, earlier };
+}
 
 /**
  * input: { text, pr, pass, head, first?, vendor?, earlier?: [{ name, text }] }.

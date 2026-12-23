@@ -3,9 +3,18 @@
  * PR's cold read, one bad comment for each condition of Scope 3, the Pass 1.7 conditions on
  * made-up commits in a temporary Git repository with `main` merged in, for a Claude build and a
  * Codex build, and every sequence of up to three Pass 1.7 records over those commits.
+ *
+ * Beyond one per condition, each part of a condition has its own: a bad comment that differs from
+ * a good one in one field, pass or value, a good comment for each value the part has to accept,
+ * and the command's arguments, each misuse and each form it takes. `replay-parts.mjs` changes the
+ * validator one part at a time, and these cases have to notice each change.
  */
-import { MadeUpReview, MODELS, OTHER_LOGIN, commentBody } from "./made-up-review.mjs";
-import { CONDITIONS, conditions, validate } from "./validator.mjs";
+import { MadeUpReview, MODELS, OTHER_LOGIN, POSTED_BY, commentBody } from "./made-up-review.mjs";
+import { CONDITIONS, conditions, readArguments, validate } from "./validator.mjs";
+
+// The validator as it ships. A case runs under another one only where the replay hands it one:
+// the same file with one part changed (replay-parts.mjs).
+const shipped = { CONDITIONS, conditions, readArguments, validate };
 
 const { FABLE, OPUS, SONNET, ASTRA, SOL } = MODELS;
 const REWORK = "1.7";
@@ -29,8 +38,9 @@ function bent(event, change = () => {}) {
  * first Pass 1 at `first`; then f1, the merge of `main`, and round one's record; then f2, f3 and
  * round two's record; then one more commit that no record has.
  */
-function rounds(config, build, { otherFix = false, otherSeat = false } = {}) {
-  const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherSeat ? ", a record by the other vendor" : ""}`;
+function rounds(config, build, { otherFix = false, otherFirstFix = false, otherSeat = false, fixBy } = {}) {
+  const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherFirstFix ? ", a first fix by the other vendor" : ""}${
+    otherSeat ? ", a record by the other vendor" : ""}${fixBy ? `, a fix by ${fixBy}` : ""}`;
   const review = new MadeUpReview({ name, config, build });
   review.commit();
   review.post("0");
@@ -38,12 +48,12 @@ function rounds(config, build, { otherFix = false, otherSeat = false } = {}) {
   review.post("1.5");
   const stale = review.main;
   review.mainMoves();
-  const f1 = review.commit();
+  const f1 = review.commit(otherFirstFix ? review.other : build);
   const merge = review.mergeMain();
   const one = review.post(REWORK, { set: fixed("F1") });
   review.post("2", { open: { F2: "should-fix" } });
   const f2 = review.commit();
-  const f3 = review.commit(otherFix ? review.other : build);
+  const f3 = review.commit(otherFix ? review.other : build, fixBy ? { author: fixBy } : {});
   const two = review.post(REWORK, { set: fixed("F2"), ...(otherSeat ? { seat: seatOf(review.other) } : {}) });
   const later = review.commit();
   return { review, build, first: read.record.output_sha, stale, f1, merge, f2, f3, one, two, later };
@@ -67,7 +77,7 @@ export function validatorCases(config, repo) {
   // validator's command line can be given the same comment (replay-command.mjs).
   const single = (label, event, expect, { change, body, pass = event.pass, pr = event.record.pr, head = event.after.head } = {}) => {
     const input = { text: body ?? bent(event, change), pr, pass, head };
-    cases.push({ label, expect, input, prepare: () => {}, run: (using) => validate(input, { config, conditions: using }) });
+    cases.push({ label, expect, input, prepare: () => {}, run: (using, validator = shipped) => validator.validate(input, { config, conditions: using }) });
   };
   const set = (path, value) => (record) => {
     const keys = path.split(".");
@@ -139,6 +149,106 @@ export function validatorCases(config, repo) {
   single("route.confirmed_by naming Beni", two, [], { change: set("route.confirmed_by", "Beni") });
   single("a head given in upper case", two, [], { head: two.after.head.toUpperCase() });
 
+  // One case for each part of each condition (Scope 3): a bad comment that differs from a good
+  // one in that part alone, and a good comment for each value that the part has to accept.
+  const [zero, read, brief, synthesis, ruling] = ["0", "1", "1.5", "2.5", "3"].map((pass) => posted[pass]);
+  const unseen = (value, source = "not reported") => ({ requested: value, observed: null, source });
+  const firstId = (id) => (record) => {
+    record.findings[0].id = id;
+  };
+
+  // one-block and schema
+  single("a comment with no json block", two, ["one-block"], { body: "Made-up comment without a record.\n" });
+  single("a block that is a JSON list", two, ["schema"], { body: "Made-up comment.\n\n```json\n[]\n```\n" });
+  single("a record valid under schema v1.1, which gives no schema_version", two, ["schema"], { change: drop("schema_version") });
+
+  // pass: the one given, to the letter, and one that .elenchus.json has; coverage on each pass marked for it and on no other
+  single("a Pass 1 record given as Pass 2's", read, ["pass"], { pass: "2" });
+  single("a Pass 2 record with coverage, given as Pass 2.5's", two, ["pass"], { pass: "2.5", change: set("coverage", read.record.coverage) });
+  single("a Pass 2 record given as Pass 1.7's, with no more arguments", two, ["chain-arguments", "pass"], { pass: REWORK });
+  single("a pass written 2.50, which .elenchus.json does not have", synthesis, ["pass-configured"], { change: set("pass", "2.50"), pass: "2.50" });
+  single("a pass written 01, which .elenchus.json does not have", read, ["pass-configured"], { change: set("pass", "01"), pass: "01" });
+  for (const [name, event] of [["Pass 2", two], ["Pass 3", ruling]]) single(`${name} without coverage`, event, [], { change: drop("coverage") });
+
+  // pr, posted_by and route: the number, the login and each value, exactly
+  single("a smaller PR number", two, ["pr"], { change: set("pr", two.record.pr - 1) });
+  single("posted_by in lower case", two, ["posted-by"], { change: set("posted_by", POSTED_BY.toLowerCase()) });
+  single("posted_by with a space after it", two, ["posted-by"], { change: set("posted_by", `${POSTED_BY} `) });
+  single("route.recommended_by naming AGENTS.md in lower case", two, ["recommended-by"], { change: set("route.recommended_by", "agents.md") });
+  single("route.confirmed_by naming AGENTS.md", two, ["confirmed-by"], { change: set("route.confirmed_by", "AGENTS.md") });
+  single("route.confirmed_by naming Beni in lower case", two, ["confirmed-by"], { change: set("route.confirmed_by", "beni") });
+
+  // runtime: each one that is listed, and a listed one in another case
+  single("a Pass 2.5 record in Cowork", synthesis, [], { change: set("runtime", "Cowork") });
+  single("a Pass 0 record in Cowork", zero, [], { change: set("runtime", "Cowork") });
+  single("a listed runtime in lower case", synthesis, ["runtime"], { change: set("runtime", "claude code") });
+
+  // model and effort: each listed value under its vendor's runtime, and each side wrong alone
+  for (const model of [FABLE, OPUS, SONNET]) single(`a Pass 2.5 record on ${model}`, synthesis, [], { change: set("model", seen(model)) });
+  for (const model of [ASTRA, SOL]) single(`a Pass 2 record on ${model}`, two, [], { change: set("model", seen(model)) });
+  for (const effort of ["medium", "high", "xhigh"]) single(`a Pass 2.5 record at the effort ${effort}`, synthesis, [], { change: set("effort", seen(effort)) });
+  for (const effort of ["high", "xhigh"]) single(`a Pass 2 record at the effort ${effort}`, two, [], { change: set("effort", seen(effort)) });
+  single("a model the session did not report", two, [], { change: set("model", unseen(SOL)) });
+  single("an effort the session did not report", two, [], { change: set("effort", unseen("high")) });
+  single("the other vendor's model requested, observed as one of this runtime's", synthesis, ["model"], { change: set("model.requested", SOL) });
+  single("the other vendor's model observed, requested as one of this runtime's", synthesis, ["model"], { change: set("model.observed", SOL) });
+  single("an observed effort .elenchus.json does not list, requested as one it lists", two, ["effort"], { change: set("effort.observed", "low") });
+  single("an effort listed only for the other vendor requested, observed as one of this runtime's", two, ["effort"], { change: set("effort.requested", "medium") });
+  single("an effort listed only for the other vendor observed, requested as one of this runtime's", two, ["effort"], { change: set("effort.observed", "medium") });
+  single("an unlisted runtime with a model no runtime has", two, ["model", "runtime"], {
+    change: (record) => Object.assign(record, { runtime: "Claude Desktop", model: seen("claude-haiku-5-5") }),
+  });
+  single("an unlisted runtime with an effort no runtime has", two, ["effort", "runtime"], {
+    change: (record) => Object.assign(record, { runtime: "Claude Desktop", effort: seen("low") }),
+  });
+
+  // source: each of the two fields, each of the two states, and a field that gives none
+  single("an unseen effort with the source session", two, ["source"], { change: set("effort.observed", null) });
+  single("a seen effort with the source not reported", two, ["source"], { change: set("effort.source", "not reported") });
+  single("a model with another source", two, ["source"], { change: set("model.source", "cli") });
+  single("an unseen model with another source", two, ["source"], { change: set("model", unseen(SOL, "cli")) });
+  single("an unseen effort with another source", two, ["source"], { change: set("effort", unseen("high", "cli")) });
+  single("a seen model with no source", two, ["source"], { change: (record) => { delete record.model.source; } });
+  single("a seen effort with no source", two, ["source"], { change: (record) => { delete record.effort.source; } });
+
+  // no-commits and same-sha: every pass that does not write
+  for (const [name, event] of [["Pass 0", zero], ["Pass 1", read], ["Pass 1.5", brief], ["Pass 2.5", synthesis], ["a records PR's cold read", coldRead]]) {
+    const earlier = event === coldRead ? records.start.head : review.start.head;
+    single(`${name} listing a commit`, event, ["no-commits"], { change: set("commits", [event.record.output_sha]) });
+    single(`${name} with two different SHAs`, event, ["same-sha"], { change: set("input_sha", earlier) });
+  }
+  single("Pass 2 with its one SHA in upper case as input_sha", two, [], { change: set("input_sha", two.record.input_sha.toUpperCase()) });
+
+  // finding ids: the form, at each place in the list, on each pass that has findings
+  for (const id of ["xF1", " F1", "F1 ", "F1\n", "F0", "F"]) single(`the finding id ${JSON.stringify(id)}`, two, ["finding-ids"], { change: firstId(id) });
+  for (const id of ["F9", "F10", "F12", "F100"]) single(`the finding id ${id}`, two, [], { change: firstId(id) });
+  const another = (id) => ({ id, severity: "note", status: "open" });
+  single("a bad finding id second, after a good one", two, ["finding-ids"], { change: (record) => { record.findings.push(another("H2")); } });
+  single("a bad finding id third, after two good ones", two, ["finding-ids"], { change: (record) => { record.findings.push(another("F2"), another("H3")); } });
+  for (const [name, event] of [["Pass 1", read], ["Pass 2.5", synthesis], ["Pass 3", ruling]]) {
+    single(`the finding id H1 on ${name}`, event, ["finding-ids"], { change: firstId("H1") });
+  }
+
+  // briefs: the verdict to the letter, and each field the schema allows beyond the required ones
+  single("a Pass 0 record with the verdict in another case", zero, ["brief-verdict"], { change: set("verdict", "Brief delivered") });
+  single("a Pass 1.5 record with a full stop after the verdict", brief, ["brief-verdict"], { change: set("verdict", "brief delivered.") });
+  const beyond = {
+    runtime_version: "made-up detail",
+    session: { id: "made-up", log: "made-up" },
+    mode: { requested: "made-up", observed: "made-up", source: "session" },
+    next_route: nextRoute(),
+    coverage: { total: 0, reviewed: 0, skipped: [] },
+    not_verified: [],
+    retries: 0,
+  };
+  for (const [name, event] of [["Pass 0", zero], ["Pass 1.5", brief]]) {
+    for (const [field, value] of Object.entries(beyond)) {
+      // The two that the cases above already have keep their own labels there.
+      if ((event === zero && field === "runtime_version") || (event === brief && field === "coverage")) continue;
+      single(`a ${name} record with ${field}`, event, ["brief-fields"], { change: set(field, value) });
+    }
+  }
+
   // The route a record proposes for the next pass: each value it may hold, and each field bad alone.
   const routes = [
     ["as AGENTS.md pins Pass 2.5 after a sensitive-path Opus build", nextRoute()],
@@ -188,9 +298,9 @@ export function validatorCases(config, repo) {
         expect,
         input,
         prepare,
-        run: (using) => {
+        run: (using, validator = shipped) => {
           prepare();
-          return validate(input, { config, git: repo.git, conditions: using });
+          return validator.validate(input, { config, git: repo.git, conditions: using });
         },
         // What a case requires beyond its reasons, read right after a run or after the command: text for each thing wrong.
         ...(options.after ? { after: options.after } : {}),
@@ -259,6 +369,43 @@ export function validatorCases(config, repo) {
     chain("an earlier Pass 1.7 record with a next_route .elenchus.json lists", g, [], { one: set("next_route", nextRoute()) });
     chain("the Pass 1.7 record under check with a next_route .elenchus.json lists", g, [], { two: set("next_route", nextRoute()) });
     chain("<first> given in upper case", g, [], { first: g.first.toUpperCase() });
+
+    // One case for each part of the Pass 1.7 conditions.
+    const span = (event, input, output, ...shas) => bent(event, (record) => Object.assign(record, { input_sha: input, output_sha: output, commits: shas }));
+    const upper = (...fields) => (record) => {
+      for (const field of fields) record[field] = record[field].toUpperCase();
+    };
+    chain("a Pass 1.7 record checked with <first> and no <vendor>", g, ["chain-arguments"], { vendor: null });
+    for (const vendor of ["constructor", "toString"]) {
+      chain(`a Pass 1.7 record checked for the vendor ${vendor}, a name every object has`, g, ["chain-arguments"], { vendor });
+    }
+    chain("an earlier Pass 1.7 comment of a PR with a smaller number", g, ["earlier-records"], { one: (record) => { record.pr -= 1; } });
+    chain("an earlier comment with no json block", g, ["earlier-records"], { comments: ["Made-up comment without a record.\n", bent(g.one), bent(g.two)] });
+    // Its record cannot be read, so round one's record is missing from the chain as well.
+    chain("an earlier Pass 1.7 comment that goes on after its json block", g, ["chain-start", "earlier-records"], { comments: [`${bent(g.one)}\nA line after the block.\n`, bent(g.two)] });
+    // Three records, so that a link, an author or a list in the middle is on its own.
+    const three = [span(g.one, g.first, g.f1, g.f1), span(g.one, g.f1, g.merge, g.merge), bent(g.two)];
+    chain("good Pass 1.7 comments in three records", g, [], { comments: three });
+    chain("a third record that starts after a commit no record lists", g, ["chain-link"], { comments: [three[0], three[1], span(g.two, g.f2, g.f3, g.f3)] });
+    chain("a second of three records that leaves out its commit", g, ["chain-commits"], { comments: [three[0], span(g.one, g.f1, g.merge), three[2]] });
+    chain("one record that ends before the head", g, ["chain-end", "output-sha"], { comments: [bent(g.one)] });
+    chain("a round two that starts at round one's end, written in upper case", g, [], { two: upper("input_sha") });
+    chain("every commit listed, one of them in upper case", g, [], { two: commits(g.f2.toUpperCase(), g.f3) });
+    chain("every commit listed, newest first", g, [], { two: commits(g.f3, g.f2) });
+    chain("main's own commit listed beside round one's", g, ["chain-commits"], { one: commits(g.f1, g.merge, g.review.main) });
+    // Of two records with the same two SHAs the later counts, whichever of them is right.
+    chain("a record that leaves out a commit, corrected by the comment under check", g, [], { comments: [bent(g.one), bent(g.two, commits(g.f2)), bent(g.two)] });
+    chain("a right record replaced by one that leaves out a commit", g, ["chain-commits"], { comments: [bent(g.one), bent(g.two), bent(g.two, commits(g.f2))] });
+    chain("a record that leaves out a commit, corrected by a comment that writes the same two SHAs in upper case", g, [], {
+      comments: [bent(g.one, commits(g.f1)), bent(g.one, upper("input_sha", "output_sha")), bent(g.two)],
+    });
+    // An author is the whole identity, name and address, and every round's commits are held to it.
+    const [authorName, authorAddress] = g.review.identities[build].split(" <");
+    chain("a commit under the builder's name with another address", rounds(config, build, { fixBy: `${authorName} <${authorAddress.replace("noreply", "someone")}` }), ["chain-authors"]);
+    chain("a commit under the builder's address with another name", rounds(config, build, { fixBy: `Someone <${authorAddress}` }), ["chain-authors"]);
+    chain("a commit by the other vendor in round one, under the builder's record", rounds(config, build, { otherFirstFix: true }), ["chain-authors"]);
+    // Only Claude has a second runtime.
+    if (build === "claude") chain("Pass 1.7 records in Cowork, the vendor's other runtime", g, [], { one: set("runtime", "Cowork"), two: set("runtime", "Cowork") });
     // `main` in these reviews is Claude's, so a Codex build that counts main's commit also meets an author that is not its own.
     chain("an origin/main that was not fetched since main was merged in", g, other === "claude" ? ["chain-authors", "chain-commits"] : ["chain-commits"], { main: g.stale });
     chain("no origin/main at all", g, ["chain-commits"], { main: null });
@@ -320,13 +467,59 @@ export function validatorCases(config, repo) {
   return cases;
 }
 
+/**
+ * What the command can be given: each misuse, which it refuses with its usage line before it
+ * checks anything, and each form it takes, with what it reads from it. `argv` builds the
+ * arguments around a comment file and an earlier comment's file.
+ */
+export function argumentCases(cases) {
+  const { input } = cases[0];
+  const chained = cases.find((item) => item.input.first !== undefined && item.input.vendor !== undefined && item.input.earlier.length > 0).input;
+  const plain = (file) => [file, String(input.pr), input.pass, input.head];
+  const rework = (file, earlier) => [file, String(chained.pr), chained.pass, chained.head, chained.first, chained.vendor, earlier];
+  const at = (argv, place, value) => argv.map((item, index) => (index === place ? value : item));
+  const digits = (sha, count) => sha.slice(0, count).padEnd(count, "0");
+  const misuse = (what, argv) => ({ what, argv, taken: null });
+  const taken = (what, argv, read) => ({ what, argv, taken: read });
+  return [
+    misuse("no argument", () => []),
+    misuse("three arguments", (file) => plain(file).slice(0, 3)),
+    misuse("a PR that is not a number", (file) => at(plain(file), 1, "one")),
+    misuse("the PR number 0", (file) => at(plain(file), 1, "0")),
+    misuse("a PR number with a zero before it", (file) => at(plain(file), 1, `0${input.pr}`)),
+    misuse("a PR number with a letter after it", (file) => at(plain(file), 1, `${input.pr}a`)),
+    misuse("a PR number with a fraction", (file) => at(plain(file), 1, `${input.pr}.0`)),
+    misuse("a shortened head", (file) => at(plain(file), 3, digits(input.head, 7))),
+    misuse("a head of 39 digits", (file) => at(plain(file), 3, digits(input.head, 39))),
+    misuse("a head of 41 digits", (file) => at(plain(file), 3, digits(input.head, 41))),
+    misuse("a head with a letter that is no hex digit", (file) => at(plain(file), 3, `g${input.head.slice(1)}`)),
+    misuse("<first> and <vendor> on a pass that is not 1.7", (file) => [...plain(file), input.head, "claude"]),
+    misuse("a shortened <first>", (file, earlier) => at(rework(file, earlier), 4, digits(chained.first, 7))),
+    misuse("a <first> of 39 digits", (file, earlier) => at(rework(file, earlier), 4, digits(chained.first, 39))),
+    misuse("a <first> of 41 digits", (file, earlier) => at(rework(file, earlier), 4, digits(chained.first, 41))),
+    taken("a comment file, a PR, a pass and a head", plain, (file) => ({ file, pr: input.pr, pass: input.pass, head: input.head, earlier: [] })),
+    taken("a head in upper case", (file) => at(plain(file), 3, input.head.toUpperCase()), (file) => ({ file, pr: input.pr, pass: input.pass, head: input.head.toUpperCase(), earlier: [] })),
+    taken("a Pass 1.7 record with <first>, <vendor> and an earlier comment file", rework, (file, earlier) => ({
+      file, pr: chained.pr, pass: chained.pass, head: chained.head, first: chained.first, vendor: chained.vendor, earlier: [earlier],
+    })),
+    taken("a Pass 1.7 record with <first> and no <vendor>", (file, earlier) => rework(file, earlier).slice(0, 5), (file) => ({
+      file, pr: chained.pr, pass: chained.pass, head: chained.head, first: chained.first, earlier: [],
+    })),
+    taken("a Pass 1.7 record with a <first> in upper case", (file, earlier) => at(rework(file, earlier), 4, chained.first.toUpperCase()), (file, earlier) => ({
+      file, pr: chained.pr, pass: chained.pass, head: chained.head, first: chained.first.toUpperCase(), vendor: chained.vendor, earlier: [earlier],
+    })),
+  ];
+}
+
 /** Run the validator's cases under a list of conditions, and compare each with the reasons it has to name. */
-export function judgeValidator(cases, using = CONDITIONS) {
+export function judgeValidator(cases, using, validator = shipped) {
+  // Another validator's conditions are its own: the shipped ones would run the shipped code.
+  using ??= validator.CONDITIONS;
   const lines = cases.map(({ label, expect, run, after }) => {
     const wanted = unique(expect);
     const expected = wanted.length ? `refused for ${wanted.join(", ")}` : "accepted";
     try {
-      const result = run(using);
+      const result = run(using, validator);
       const got = unique(result.reasons.map(({ id }) => id));
       const also = after ? after() : [];
       return {
@@ -340,6 +533,24 @@ export function judgeValidator(cases, using = CONDITIONS) {
       return { ok: false, label: `validator: ${label}`, expected, got: `error: ${error.message}`, output: "" };
     }
   });
+  for (const { what, argv, taken } of argumentCases(cases)) {
+    const label = `validator: the command given ${what}`;
+    const expected = taken ? "takes the arguments as they are" : "refuses the arguments";
+    try {
+      const read = validator.readArguments(argv("comment.md", "earlier.md"));
+      const refused = typeof read.problem === "string";
+      const same = !taken || JSON.stringify(read) === JSON.stringify(taken("comment.md", "earlier.md"));
+      lines.push({
+        ok: refused === !taken && same,
+        label,
+        expected,
+        got: refused ? `refuses them${read.problem ? `: ${read.problem}` : ""}` : `takes them as ${JSON.stringify(read)}`,
+        output: "",
+      });
+    } catch (error) {
+      lines.push({ ok: false, label, expected, got: `error: ${error.message}`, output: "" });
+    }
+  }
   const named = new Set(cases.flatMap(({ expect }) => expect));
   for (const { id } of CONDITIONS) {
     lines.push({

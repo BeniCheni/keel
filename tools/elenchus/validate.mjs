@@ -7,8 +7,8 @@
  * pinned elenchus package's own extractor and schema, reads `.elenchus.json`, and asks the clone's
  * own Git which commits a Pass 1.7 record owes. It makes no request, so run `git fetch origin`
  * right before it. It prints every reason it finds and exits 1, or prints `ok` and exits 0. Exit 2
- * means nothing was checked: the arguments, or `.elenchus.json`, could not be used. The rules are
- * in validator.mjs.
+ * means nothing was checked: the arguments, or `.elenchus.json`, could not be used. The rules,
+ * and the reading of the arguments, are in validator.mjs.
  *
  * For a Pass 1.7 record, <first> is the head the first Pass 1 read, <vendor> is the builder's
  * (`claude` or `codex`, as `.elenchus.json` names them), and one file follows for every earlier
@@ -17,8 +17,9 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { readConfig } from "./pinned.mjs";
-import { FULL_SHA, REWORK_PASS, validate } from "./validator.mjs";
+import { readArguments, validate } from "./validator.mjs";
 
+/** Exit 2: nothing was checked. `message` says why, where there is more to say than the usage line. */
 function usage(message) {
   if (message) console.error(message);
   console.error("usage: node tools/elenchus/validate.mjs <comment file> <PR> <pass> <head> [<first> <vendor> <earlier comment file>...]");
@@ -44,21 +45,18 @@ function readText(file) {
 }
 
 function main(argv) {
-  if (argv.length < 4) usage();
-  const [file, pr, pass, head, first, vendor, ...earlierFiles] = argv;
-  if (!/^[1-9][0-9]*$/.test(pr)) usage(`<PR> is the pull request's number, not ${pr}`);
-  if (!FULL_SHA.test(head)) usage(`<head> is a full 40-digit SHA, not ${head}`);
-  if (pass !== REWORK_PASS && argv.length > 4) usage("only a Pass 1.7 record takes <first>, <vendor> and earlier comment files");
-  if (first !== undefined && !FULL_SHA.test(first)) usage(`<first> is a full 40-digit SHA, not ${first}`);
+  const given = readArguments(argv);
+  if (given.problem !== undefined) usage(given.problem);
+  const { file, pr, pass, head, first, vendor } = given;
   const config = configuration();
   const result = validate({
     text: readText(file),
-    pr: Number(pr),
+    pr,
     pass,
     head,
     first,
     vendor,
-    earlier: earlierFiles.map((name) => ({ name: basename(name), text: readText(name) })),
+    earlier: given.earlier.map((name) => ({ name: basename(name), text: readText(name) })),
   }, { config });
   if (result.ok) {
     console.log(`ok: Pass ${pass} record of PR ${pr} at ${head}`);

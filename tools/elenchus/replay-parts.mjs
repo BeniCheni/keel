@@ -1,0 +1,212 @@
+/**
+ * The validator with one part changed. Each entry is one exact edit of `validator.mjs` as it
+ * ships: a value it accepts taken away or one it refuses let in, a field or a pass left out, a
+ * comparison loosened. The replay loads the edited text as a module and runs the validator's own
+ * cases on it (replay-validator.mjs); a part that no case holds prints `SURVIVED`.
+ *
+ * Two changes are left out because nothing a caller sees moves with them: `<first>` without
+ * `<vendor>` is refused under chain-arguments either way, since no vendor is named `undefined`,
+ * and three arguments are refused either way, since the head is then missing.
+ *
+ * An edit's `from` text has to be in `validator.mjs` exactly once. When that file changes, an edit
+ * that no longer fits stops the run, so this list cannot fall behind it unnoticed.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const SOURCE = fileURLToPath(new URL("./validator.mjs", import.meta.url));
+const PINNED = new URL("./pinned.mjs", import.meta.url).href;
+
+function part(condition, what, from, to) {
+  return { name: `${condition}: ${what}`, from, to };
+}
+
+// The same line serves several edits below.
+const OBSERVED = "if (value.observed !== null && !listed.observed.has(value.observed)) {";
+const REQUESTED = "if (!listed.requested.has(value.requested)) {";
+const SOURCE_IS = "  if (value.source === expected) return [];";
+const EXTRA = "filter((key) => !allowed.has(key))";
+const FINDING = "/^F[1-9][0-9]*$/";
+const SHA = "/^[0-9a-f]{40}$/i";
+const RECOMMENDED = 'const RECOMMENDED_BY = ["AGENTS.md", "PM", null];';
+const CONFIRMED = 'const CONFIRMED_BY = ["Beni", null];';
+const COVERAGE = "hasRecord(ctx) && Boolean(ctx.pass?.coverage),";
+const NO_COMMITS = "if (Array.isArray(commits) && commits.length === 0) return [];";
+const SAME_SHA = "sameSha(ctx.record.input_sha, ctx.record.output_sha)\n";
+const ALONE_EACH = "return Object.values(ALONE).flatMap((check) => check(theirs))";
+const AUTHOR = "!authors.includes(author)";
+const NEXT_FIELDS = 'for (const [field, table] of [["model", "models"], ["effort", "efforts"]]) {';
+const GIT_ENV = 'const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_FETCH: "1" };';
+const BRIEF_OPTIONAL = ["runtime_version", "session", "mode", "next_route", "coverage", "not_verified", "retries"];
+const NOT_WRITING = [["Pass 0", '"0"'], ["Pass 1", '"1"'], ["Pass 1.5", '"1.5"'], ["Pass 2", '"2"'], ["Pass 2.5", '"2.5"'], ["Pass 3", '"3"']];
+const ALONE_RULES = ["posted-by", "recommended-by", "confirmed-by", "runtime", "model", "effort", "source", "finding-ids", "next-route"];
+
+export const PARTS = [
+  // The comment's block and the record's shape.
+  part("one-block", "a comment that does not end with its block is read as having no record to refuse", 'block: "holds no json block at its end"', "block: null"),
+  part("one-block", "a second json block is let through", 'hasUnreadJsonFence(text) ? "holds another json block besides the one that ends it" : null', "null"),
+  part("schema", "a block that is not JSON is let through", "shape: `block is not JSON: ${error.message}`", "shape: null"),
+  part("schema", "a block that is no JSON object is let through", 'shape: "block is not a JSON object"', "shape: null"),
+  part("schema", "the version is not asked for", 'if (value.schema_version !== "1.2") {', "if (false) {"),
+  part("schema", "the pinned schema's verdict is not asked for", "shape: result.ok ? null : result.reason", "shape: null"),
+
+  // The arguments given and the record's own fields.
+  part("pass", "a pass that starts with the one given passes", "ctx.record.pass === ctx.args.pass ?", "String(ctx.record.pass).startsWith(ctx.args.pass) ?"),
+  part("pass", "a pass that the one given starts with passes", "ctx.record.pass === ctx.args.pass ?", "ctx.args.pass.startsWith(String(ctx.record.pass)) ?"),
+  part("pass-configured", "a pass with the same number as a listed one passes", "ctx.pass ? [] : [`pass", "(ctx.pass || ctx.config.passes.some((pass) => Number(pass.id) === Number(ctx.args.pass))) ? [] : [`pass"),
+  part("pr", "a larger number passes", "ctx.record.pr === ctx.args.pr ?", "ctx.record.pr >= ctx.args.pr ?"),
+  part("pr", "a smaller number passes", "ctx.record.pr === ctx.args.pr ?", "ctx.record.pr <= ctx.args.pr ?"),
+  part("output-sha", "the head's case counts", "sameSha(ctx.record.output_sha, ctx.args.head) ?", "ctx.record.output_sha === ctx.args.head ?"),
+  part("output-sha", "input_sha is compared with the head", "sameSha(ctx.record.output_sha, ctx.args.head) ?", "sameSha(ctx.record.input_sha, ctx.args.head) ?"),
+  part("posted-by", "the login in any case", "ctx.record.posted_by === POSTED_BY ?", "String(ctx.record.posted_by).toLowerCase() === POSTED_BY.toLowerCase() ?"),
+  part("posted-by", "spaces around the login pass", "ctx.record.posted_by === POSTED_BY ?", "String(ctx.record.posted_by).trim() === POSTED_BY ?"),
+  part("posted-by", "a record without it passes", "ctx.record.posted_by === POSTED_BY ?", "(ctx.record.posted_by ?? POSTED_BY) === POSTED_BY ?"),
+  part("recommended-by", "AGENTS.md is refused", RECOMMENDED, 'const RECOMMENDED_BY = ["PM", null];'),
+  part("recommended-by", "PM is refused", RECOMMENDED, 'const RECOMMENDED_BY = ["AGENTS.md", null];'),
+  part("recommended-by", "null is refused", RECOMMENDED, 'const RECOMMENDED_BY = ["AGENTS.md", "PM"];'),
+  part("recommended-by", "Beni is let through", RECOMMENDED, 'const RECOMMENDED_BY = ["AGENTS.md", "PM", null, "Beni"];'),
+  part("recommended-by", "AGENTS.md in lower case is let through", RECOMMENDED, 'const RECOMMENDED_BY = ["AGENTS.md", "PM", null, "agents.md"];'),
+  part("confirmed-by", "Beni is refused", CONFIRMED, "const CONFIRMED_BY = [null];"),
+  part("confirmed-by", "null is refused", CONFIRMED, 'const CONFIRMED_BY = ["Beni"];'),
+  part("confirmed-by", "PM is let through", CONFIRMED, 'const CONFIRMED_BY = ["Beni", null, "PM"];'),
+  part("confirmed-by", "AGENTS.md is let through", CONFIRMED, 'const CONFIRMED_BY = ["Beni", null, "AGENTS.md"];'),
+  part("confirmed-by", "Beni in lower case is let through", CONFIRMED, 'const CONFIRMED_BY = ["Beni", null, "beni"];'),
+  part("runtime", "a listed runtime in any case", "return typeof runtime === \"string\" ? vendorForRuntime(config, runtime) : null;",
+    "return typeof runtime === \"string\" ? vendorForRuntime(config, Object.values(config.vendors).flatMap((vendor) => vendor.runtimes).find((listed) => listed.toLowerCase() === runtime.toLowerCase()) ?? runtime) : null;"),
+  part("runtime", "Cowork is refused", "return typeof runtime === \"string\" ? vendorForRuntime(config, runtime) : null;",
+    "return typeof runtime === \"string\" && runtime !== \"Cowork\" ? vendorForRuntime(config, runtime) : null;"),
+
+  // Models and efforts: each side, each field, and whose list.
+  part("model", "the requested model is not checked", REQUESTED, REQUESTED.replace("(!", '(field !== "model" && !')),
+  part("model", "the observed model is not checked", OBSERVED, OBSERVED.replace("(value", '(field !== "model" && value')),
+  part("effort", "the requested effort is not checked", REQUESTED, REQUESTED.replace("(!", '(field !== "effort" && !')),
+  part("effort", "the observed effort is not checked", OBSERVED, OBSERVED.replace("(value", '(field !== "effort" && value')),
+  part("model and effort", "an observed value is not checked where the requested one is listed", OBSERVED, OBSERVED.replace("(value", "(reasons.length > 0 && value")),
+  part("model and effort", "any vendor's list will do", "const listed = listedValues(ctx.config, ctx.vendor, table);", "const listed = listedValues(ctx.config, null, table);"),
+  part("model and effort", "with a runtime no vendor has, nothing is checked", "const listed = listedValues(ctx.config, ctx.vendor, table);", "if (!ctx.vendor) return [];\n  const listed = listedValues(ctx.config, ctx.vendor, table);"),
+  part("model and effort", "an observed value that the session did not report is refused", "if (value.observed !== null && !listed", "if (!listed"),
+  part("source", "the model's source is not checked", SOURCE_IS, '  if (field === "model" || value.source === expected) return [];'),
+  part("source", "the effort's source is not checked", SOURCE_IS, '  if (field === "effort" || value.source === expected) return [];'),
+  part("source", "an unseen model takes any source", SOURCE_IS, '  if ((field === "model" && value.observed === null) || value.source === expected) return [];'),
+  part("source", "an unseen effort takes any source", SOURCE_IS, '  if ((field === "effort" && value.observed === null) || value.source === expected) return [];'),
+  part("source", "a seen model takes not reported", SOURCE_IS, '  if ((field === "model" && value.observed !== null && value.source === "not reported") || value.source === expected) return [];'),
+  part("source", "a seen effort takes not reported", SOURCE_IS, '  if ((field === "effort" && value.observed !== null && value.source === "not reported") || value.source === expected) return [];'),
+  part("source", "a seen value takes any source but not reported", SOURCE_IS, '  if ((value.observed !== null && value.source !== "not reported") || value.source === expected) return [];'),
+  part("source", "a seen value may give no source", SOURCE_IS, "  if ((value.observed !== null && value.source === undefined) || value.source === expected) return [];"),
+  part("source", "an unseen value may say session", SOURCE_IS, '  if (value.source === expected || value.source === "session") return [];'),
+
+  // Coverage, and the passes that do not write.
+  part("coverage", "a pass marked for coverage may give none", 'isObject(ctx.record.coverage) ? [] : [`pass', 'true ? [] : [`pass'),
+  part("coverage", "Pass 1 may give none", COVERAGE, COVERAGE.replace("&&", '&& ctx.args.pass !== "1" &&')),
+  part("coverage", "Pass 2.5 may give none", COVERAGE, COVERAGE.replace("&&", '&& ctx.args.pass !== "2.5" &&')),
+  part("coverage", "every pass has to give it", COVERAGE, "hasRecord(ctx),"),
+  ...NOT_WRITING.map(([name, id]) => part("no-commits", `${name} may list commits`, NO_COMMITS, `if (ctx.args.pass === ${id} || (Array.isArray(commits) && commits.length === 0)) return [];`)),
+  ...NOT_WRITING.map(([name, id]) => part("same-sha", `${name} may give two SHAs`, SAME_SHA, `ctx.args.pass === ${id} || ${SAME_SHA}`)),
+  part("no-commits and same-sha", "the owner's pass, which has no seat kind to write with, is left out", ' || ctx.pass?.seat_kind === "none")', ")"),
+  part("no-commits and same-sha", "a read-only pass is left out", '(ctx.pass?.seat_kind === "read-only" || ', "("),
+  part("same-sha", "the two SHAs' case counts", SAME_SHA, "ctx.record.input_sha === ctx.record.output_sha\n"),
+
+  // Finding ids.
+  part("finding-ids", "one digit at most", FINDING, "/^F[1-9]$/"),
+  part("finding-ids", "two digits at most", FINDING, "/^F[1-9][0-9]?$/"),
+  part("finding-ids", "not anchored at the start", FINDING, "/F[1-9][0-9]*$/"),
+  part("finding-ids", "not anchored at the end", FINDING, "/^F[1-9][0-9]*/"),
+  part("finding-ids", "a line break may follow", FINDING, "/^F[1-9][0-9]*\\n?$/"),
+  part("finding-ids", "a number may start with 0", FINDING, "/^F[0-9]+$/"),
+  part("finding-ids", "F alone will do", FINDING, "/^F([1-9][0-9]*)?$/"),
+  part("finding-ids", "another letter will do", FINDING, "/^[A-Z][1-9][0-9]*$/"),
+  part("finding-ids", "a small f will do", FINDING, "/^F[1-9][0-9]*$/i"),
+  part("finding-ids", "only the first finding is checked", ".filter((finding) => typeof finding?.id", ".slice(0, 1).filter((finding) => typeof finding?.id"),
+  part("finding-ids", "only the first two findings are checked", ".filter((finding) => typeof finding?.id", ".slice(0, 2).filter((finding) => typeof finding?.id"),
+  part("finding-ids", "only the last finding is checked", ".filter((finding) => typeof finding?.id", ".slice(-1).filter((finding) => typeof finding?.id"),
+
+  // Briefs.
+  part("briefs", "Pass 0 is not held to the brief rules", 'export const BRIEF_PASSES = ["0", "1.5"];', 'export const BRIEF_PASSES = ["1.5"];'),
+  part("briefs", "Pass 1.5 is not held to the brief rules", 'export const BRIEF_PASSES = ["0", "1.5"];', 'export const BRIEF_PASSES = ["0"];'),
+  part("brief-verdict", "the verdict in any case", "ctx.record.verdict === BRIEF_VERDICT ?", "String(ctx.record.verdict).toLowerCase() === BRIEF_VERDICT ?"),
+  part("brief-verdict", "the verdict may go on", "ctx.record.verdict === BRIEF_VERDICT ?", "String(ctx.record.verdict).startsWith(BRIEF_VERDICT) ?"),
+  ...BRIEF_OPTIONAL.map((field) => part("brief-fields", `${field} is let through`, EXTRA, `filter((key) => !allowed.has(key) && key !== "${field}")`)),
+  part("brief-fields", "reread is refused", 'const BRIEF_EXTRAS = ["posted_by", "reread"];', 'const BRIEF_EXTRAS = ["posted_by"];'),
+  part("brief-fields", "posted_by is refused", 'const BRIEF_EXTRAS = ["posted_by", "reread"];', 'const BRIEF_EXTRAS = ["reread"];'),
+
+  // The route a record proposes.
+  part("next-route", "its runtime is not checked", "const reasons = vendor ? [] : [`next_route.runtime", "const reasons = true ? [] : [`next_route.runtime"),
+  part("next-route", "its model is not checked", NEXT_FIELDS, 'for (const [field, table] of [["effort", "efforts"]]) {'),
+  part("next-route", "its effort is not checked", NEXT_FIELDS, 'for (const [field, table] of [["model", "models"]]) {'),
+  part("next-route", "any vendor's list will do", "if (listedValues(ctx.config, vendor, table).requested.has(next[field])) continue;", "if (listedValues(ctx.config, null, table).requested.has(next[field])) continue;"),
+  part("next-route", "its recommended_by is not checked", '...wrongRecommendedBy(next, "next_route"), ', ""),
+  part("next-route", "its confirmed_by is not checked", ', ...wrongConfirmedBy(next, "next_route")]', "]"),
+
+  // Pass 1.7: the arguments, the earlier comments and the chain.
+  part("chain-arguments", "a name every object has passes for a vendor", "if (Object.hasOwn(ctx.config.vendors, ctx.args.vendor)) return [];", "if (ctx.args.vendor in ctx.config.vendors) return [];"),
+  part("earlier-records", "an earlier comment's block is not checked", "if (entry.block) reasons", "if (false) reasons"),
+  part("earlier-records", "an earlier record's shape is not checked", "if (entry.shape) reasons", "if (false) reasons"),
+  part("earlier-records", "an earlier record of a PR with a smaller number passes", "entry.record.pr !== ctx.args.pr)", "entry.record.pr > ctx.args.pr)"),
+  part("earlier-records", "an earlier record of a PR with a larger number passes", "entry.record.pr !== ctx.args.pr)", "entry.record.pr < ctx.args.pr)"),
+  part("earlier-records", "an earlier record of another pass passes", "entry.record.pass !== REWORK_PASS)", "false)"),
+  part("earlier-records", "a standing record is not held to the rules a record can break by itself", "return [...each, ...standingAlone];", "return each;"),
+  part("earlier-records", "a replaced record is held to them too", "standing.filter(({ own }) => !own).flatMap(({ label, record }) => {", "chainOf(ctx).earlier.filter(({ record }) => record).flatMap(({ label, record }) => {"),
+  ...ALONE_RULES.map((id) => part("earlier-records", `a standing record is not held to ${id}`, ALONE_EACH, `return Object.entries(ALONE).filter(([id]) => id !== "${id}").flatMap(([, check]) => check(theirs))`)),
+  part("standing", "of two records with the same two SHAs the earlier counts", "!all.slice(index + 1).some", "!all.slice(0, index).some"),
+  part("standing", "the two SHAs' case counts", "return typeof left === \"string\" && typeof right === \"string\" && left.toLowerCase() === right.toLowerCase();", "return typeof left === \"string\" && left === right;"),
+  part("chain-start", "only where one record stands", "if (!first ||", "if (!first || chainOf(ctx).standing.length > 1 ||"),
+  part("chain-start", "only where several records stand", "if (!first ||", "if (!first || chainOf(ctx).standing.length === 1 ||"),
+  part("chain-link", "only the first link", "return standing.slice(1).flatMap", "return standing.slice(1, 2).flatMap"),
+  part("chain-link", "only the last link", "return standing.slice(1).flatMap((entry, index) => {\n          const before = standing[index];", "return standing.slice(-1).flatMap((entry) => {\n          const before = standing.at(-2) ?? entry;"),
+  part("chain-end", "only where several records stand", "if (!last ||", "if (!last || chainOf(ctx).standing.length === 1 ||"),
+  part("chain-end", "only where one record stands", "if (!last ||", "if (!last || chainOf(ctx).standing.length > 1 ||"),
+  part("chain-commits", "only the last record", "chainOf(ctx).standing.flatMap((entry) => {\n          const owed", "chainOf(ctx).standing.slice(-1).flatMap((entry) => {\n          const owed"),
+  part("chain-commits", "only the first record", "chainOf(ctx).standing.flatMap((entry) => {\n          const owed", "chainOf(ctx).standing.slice(0, 1).flatMap((entry) => {\n          const owed"),
+  part("chain-commits", "only the first and the last record", "chainOf(ctx).standing.flatMap((entry) => {\n          const owed", "chainOf(ctx).standing.filter((entry, index, all) => index === 0 || index === all.length - 1).flatMap((entry) => {\n          const owed"),
+  part("chain-commits", "a commit left out is let through", "if (missing.length) reasons", "if (false) reasons"),
+  part("chain-commits", "a commit that is not owed is let through", "if (extra.length) reasons", "if (false) reasons"),
+  part("chain-commits", "a commit listed twice is let through", "if (twice.length) reasons", "if (false) reasons"),
+  part("chain-commits", "a listed SHA's case counts", "String(sha).toLowerCase()", "String(sha)"),
+  part("chain-commits", "a failed Git call reads as nothing owed", "if (owed.error) return [`${entry.label}: ${owed.error}`];", ""),
+  part("chain-authors", "only the last record", "return chainOf(ctx).standing.flatMap((entry) =>\n          owedBy", "return chainOf(ctx).standing.slice(-1).flatMap((entry) =>\n          owedBy"),
+  part("chain-authors", "only the first record", "return chainOf(ctx).standing.flatMap((entry) =>\n          owedBy", "return chainOf(ctx).standing.slice(0, 1).flatMap((entry) =>\n          owedBy"),
+  part("chain-authors", "the name alone decides", AUTHOR, '!authors.some((listed) => listed.split(" <")[0] === author.split(" <")[0])'),
+  part("chain-authors", "the address alone decides", AUTHOR, '!authors.some((listed) => listed.split(" <")[1] === author.split(" <")[1])'),
+  part("chain-authors", "any vendor's author will do", AUTHOR, "!Object.values(ctx.config.vendors).some((vendor) => vendor.authors.includes(author))"),
+  part("chain-runtime", "only the last record", ".filter(({ record }) => !runtimes", ".slice(-1).filter(({ record }) => !runtimes"),
+  part("chain-runtime", "only the first record", ".filter(({ record }) => !runtimes", ".slice(0, 1).filter(({ record }) => !runtimes"),
+  part("chain-runtime", "only the vendor's first runtime will do", "!runtimes.includes(record.runtime)", "runtimes[0] !== record.runtime"),
+
+  // What is asked of Git.
+  part("git", "a grafts file is read", GIT_ENV, 'const GIT_ENVIRONMENT = { GIT_NO_LAZY_FETCH: "1" };'),
+  part("git", "a commit the clone lacks is fetched", GIT_ENV, "const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull };"),
+  part("git", "replacement objects are read", 'const GIT_OPTIONS = ["--no-replace-objects", ', "const GIT_OPTIONS = ["),
+  part("git", "a shallow clone is taken for a whole one", "const answer = result.error || result.status !== 0 ? null : result.stdout.trim();", 'const answer = result.error || result.status !== 0 ? null : result.stdout.trim().replace("true", "false");'),
+  part("git", "a clone with no origin/main is asked for the name all the same",
+    '  } else if (originMain(ctx).error) {\n    answer = { commits: [], error: originMain(ctx).error };\n  } else {\n    const result = askGit(ctx, ["log", "--format=%H%x09%an <%ae>", key, "--not", originMain(ctx).sha]);',
+    '  } else {\n    const result = askGit(ctx, ["log", "--format=%H%x09%an <%ae>", key, "--not", ORIGIN_MAIN]);'),
+  part("git", "a symbolic origin/main is taken as it is", "else if (found[2]) {", "else if (false) {"),
+  part("git", "a ref under origin/main is taken for it", ".find(([name]) => name === ORIGIN_MAIN)", ".find(([name]) => name.startsWith(ORIGIN_MAIN))"),
+  part("git", "what is on main is not left out", '"--not", originMain(ctx).sha]', "]"),
+
+  // The command's arguments.
+  part("arguments", "a full SHA has 39 or 40 digits", SHA, "/^[0-9a-f]{39,40}$/i"),
+  part("arguments", "a full SHA has 40 or 41 digits", SHA, "/^[0-9a-f]{40,41}$/i"),
+  part("arguments", "a full SHA is written in lower case only", SHA, "/^[0-9a-f]{40}$/"),
+  part("arguments", "a full SHA may hold any letter", SHA, "/^[0-9a-z]{40}$/i"),
+  part("arguments", "a PR number may start with 0", "const PR_NUMBER = /^[1-9][0-9]*$/;", "const PR_NUMBER = /^[0-9]+$/;"),
+  part("arguments", "a PR number may go on", "const PR_NUMBER = /^[1-9][0-9]*$/;", "const PR_NUMBER = /^[1-9][0-9]*/;"),
+  part("arguments", "<head> is not checked", "if (!FULL_SHA.test(head)) return", "if (false) return"),
+  part("arguments", "<first> is not checked", "if (first !== undefined && !FULL_SHA.test(first)) return", "if (false) return"),
+  part("arguments", "any pass takes <first> and <vendor>", "if (pass !== REWORK_PASS && argv.length > 4) return", "if (false) return"),
+  part("arguments", "the PR is passed on as text", "pr: Number(pr),", "pr,"),
+];
+
+/** The validator module with one part changed, written under `folder` and loaded from there. */
+export async function changed(folder, index, { name, from, to }) {
+  const text = readFileSync(SOURCE, "utf8");
+  const places = text.split(from).length - 1;
+  if (places !== 1) throw new Error(`the edit "${name}" fits ${places} places in validator.mjs, not one`);
+  const imports = text.split('"./pinned.mjs"').length - 1;
+  if (imports !== 1) throw new Error(`validator.mjs imports ./pinned.mjs ${imports} times, not once`);
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, `validator-${index}.mjs`);
+  writeFileSync(file, text.replace(from, () => to).replace('"./pinned.mjs"', () => JSON.stringify(PINNED)));
+  return import(pathToFileURL(file).href);
+}

@@ -52,19 +52,20 @@ node tools/elenchus/replay.mjs --mutants
 
 The replay feeds made-up reviews through the pinned package's own `status` and `check` code with `.elenchus.json`, offline, and compares each result with the one the spec's Replay cases expect. It replays the read-back and preflight cases one record at a time, runs the validator on good and bad comments and on made-up commits in a temporary Git repository, and checks that the pinned command itself prints the same as its own run. It prints one line per case and part and exits 1 on any difference.
 
-With `--mutants` it repeats the run under each configuration mutant of the spec's Mutation floor, and the validator's cases with each condition dropped in turn. It prints `killed` for each and exits 1 if one survives. It also prints two `control` lines: the same run under keel's own configuration, once after the validator's cases and once after every mutant, differs on no line. If it does, one run left state for the next, no `killed` line proves anything, and the command exits 1.
+With `--mutants` it repeats the run under each configuration mutant of the spec's Mutation floor, and the validator's cases with each condition dropped in turn, and then with one part of the validator changed at a time: a value it accepts taken away or one it refuses let in, a field or a pass left out, a comparison loosened. It prints `killed` for each and exits 1 if one survives. A part that no case holds prints `SURVIVED`, and a change of `validator.mjs` that one of those edits no longer fits stops the run until `replay-parts.mjs` is brought into line. It also prints two `control` lines: the same run under keel's own configuration, once after the validator's cases and once after every mutant, differs on no line. If it does, one run left state for the next, no `killed` line proves anything, and the command exits 1.
 
 It is run by hand and is not part of `pnpm verify`. Every review, SHA and comment in it is made up. Its files:
 
 | File | Holds |
 | --- | --- |
 | `pinned.mjs` | The imports from the pinned package. No rule of elenchus is copied or written again here |
-| `validator.mjs` | The validator's rules, as named conditions. `validate.mjs` is the command over them, and it always checks, however it is named |
+| `validator.mjs` | The validator's rules, as named conditions, and the reading of the command's arguments. `validate.mjs` is the command over them, and it always checks, however it is named |
 | `made-up-review.mjs`, `made-up-repo.mjs` | The made-up reviews, the stand-in for GitHub's answers, and the temporary Git repository, with the stray ref, replacement object, grafts file, shallow mark or promisor remote that a case leaves in it |
 | `replay-cases.mjs` | The replay cases, each with the result the spec expects |
 | `replay-run.mjs`, `replay-judge.mjs`, `replay-command.mjs` | The run through the package's code, the comparison, and the cross-checks against the pinned command and against `validate.mjs` run as a command: by its own path, through a symlinked folder, and in a copy of the repository whose `.elenchus.json` cannot be used |
 | `replay-validator.mjs` | The validator's good and bad comments, and every sequence of up to three Pass 1.7 records |
 | `replay-mutants.mjs` | The configuration mutants |
+| `replay-parts.mjs` | The validator with one part changed: the exact edits of `validator.mjs`, and what loads each as a module |
 
 ## Bumping the pin
 

@@ -65,8 +65,7 @@ export class MadeUpReview {
     this.start = { head: this.head, main: this.main, comments: 0 };
   }
 
-  newCommit(vendor, parents, files) {
-    const who = this.identities[vendor];
+  newCommit(vendor, parents, files, who = this.identities[vendor]) {
     const at = EPOCH + this.order.length;
     const body = [
       `tree ${EMPTY_TREE}`,
@@ -91,9 +90,9 @@ export class MadeUpReview {
     return event;
   }
 
-  /** A commit on the PR branch, by the builder unless a vendor is named. */
-  commit(vendor = this.build, { files } = {}) {
-    this.head = this.newCommit(vendor, [this.head], files ?? [`src/made-up-${this.order.length}.js`]);
+  /** A commit on the PR branch, by the builder unless a vendor is named, or `author` gives a whole identity. */
+  commit(vendor = this.build, { files, author } = {}) {
+    this.head = this.newCommit(vendor, [this.head], files ?? [`src/made-up-${this.order.length}.js`], author);
     this.newEvent("commit");
     return this.head;
   }
