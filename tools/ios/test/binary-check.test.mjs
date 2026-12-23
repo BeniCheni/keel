@@ -40,7 +40,7 @@ const sdkPath = iphoneosSdk();
 const sdkRequired = process.env.KEEL_IOS_CONTROLS === "required";
 
 // Without an iOS 27 SDK the controls cannot compile. That reads as skipped, never as passed,
-// and the swift job sets KEEL_IOS_CONTROLS=required so that a missing SDK fails there.
+// and the macos job sets KEEL_IOS_CONTROLS=required so that a missing SDK fails there.
 test.skipIf(!sdkPath && !sdkRequired)("each binary rule fails its own control", ({ onTestFinished }) => {
   if (!sdkPath) throw new Error("ios-controls: no iOS SDK at 27.0 or later was found, and KEEL_IOS_CONTROLS is required");
   const dir = mkdtempSync(join(tmpdir(), "keel-bin-"));
