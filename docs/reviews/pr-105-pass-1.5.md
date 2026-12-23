@@ -220,3 +220,17 @@ Added by the PM on 2026-12-20 (America/New_York), in #105's records PR.
 - **#103 merged next:** Beni squashed #103 as `965446b9cf420a00f4b8b8389abb30c1c56931b0` at 22:39:57 EST, four minutes after this PR (`gh pr view 103 --repo BeniCheni/keel --json mergedAt,mergeCommit`). It changes none of this PR's files, and its records are not part of this records PR. With both merged, the two PRs that the S00.3 build waited on are done.
 - **Not recorded:** whether Beni ran the owner's private-list check on `be51357` before merging. The squash message does not say. Codex's check on `967fbd1` found 0 in every source.
 - **Owed:** the build the spec names, on Fable 5.2 High in one draft PR on `s00.3/seat-records` (spec, line 5), after the PM checks the Fable share and asks Beni whether a Fable cold review is waiting. This brief's records PR has its own merge line, which rides in the next records PR.
+
+## The records PR's merge
+
+Added by the PM on 2026-12-23 (America/New_York), in #110's records PR. #107 recorded this PR, and #102's merge line.
+
+- **The merge:** Beni merged #107 at 11:53:10 EST on 2026-12-21 (16:53:10Z) as squash `44483b3af8f689ba245fbd970eee9740ee417972`, from reviewed head `20765b1a8e3f8232336e677f40a206134ce0df2e` (`gh pr view 107 --repo BeniCheni/keel --json mergedAt,mergedBy,mergeCommit,headRefOid`).
+  - Its parent is `965446b`, #103's squash, and its tree is `dafec932dbdfd33fafb6ee7fb06528f1084a300c`, the reviewed head's (`git fetch origin pull/107/head`, then `git rev-parse '44483b3^' '44483b3^{tree}' '20765b1^{tree}'`).
+  - It changes 3 files, with 39 insertions and 1 deletion (`git diff --shortstat 44483b3^ 44483b3`).
+  - **It carries Claude's `Co-authored-by:` trailer alone** (`git log -1 --format=%B 44483b3 | grep -i co-authored-by`). Codex gave both cold reads, and `AGENTS.md` (Merge gate) asks a trailer for every vendor that wrote or reviewed. `main` is not rewritten, so this line is the record of it.
+- **CI on the push to `main` was red.** Run 50851204466, attempt 1: `cell (macos-latest, node 24)` was cancelled with no step run and no runner, so `verify` failed. The other four check-runs passed (`gh api 'repos/BeniCheni/keel/actions/runs/50851204466/attempts/1/jobs?per_page=50'`). It was not re-run. That is issue #99.
+- **The reviews,** two Codex comments on #107, GPT-6.2 Sol at High requested in both, with neither model nor effort reported:
+  - The records cold read ([7916672970](https://github.com/BeniCheni/keel/pull/107#issuecomment-7916672970)), 10:09:35 EST at `743d6e6`, said Mergeable after fixes: F1 to F3 (Medium) and F4 (Low).
+  - Its re-read ([7919429420](https://github.com/BeniCheni/keel/pull/107#issuecomment-7919429420)), 11:41:45 EST at `20765b1`, said Mergeable after fixes: F1 to F4 fixed, and F5 (Low), a figure in the PR body without its command, open at the merge.
+- This merge line was added in #110's records PR.

@@ -411,3 +411,19 @@ Then message the PM session (`local_32d48da0-d342-45d7-9361-317e1ed25b3c`) with:
 - the full executive brief as text, the handoff block included;
 - each finding's number, group, severity and status.
 ````
+
+## The records PR's merge
+
+Added by the PM on 2026-12-23 (America/New_York), in #110's records PR. #108 recorded this PR.
+
+- **The merge:** Beni merged #108 at 15:35:33 EST on 2026-12-21 (20:35:33Z) as squash `801aae998e0bd51b828830b86297efce0ca708b7`, from head `1adb9ed35567686dd725a7156606cd9a3d7b1433` (`gh pr view 108 --repo BeniCheni/keel --json mergedAt,mergedBy,mergeCommit,headRefOid`).
+  - Its parent is `44483b3`, #107's squash, and its tree is `c8d0cf45d512590c79f89dfd6590538ce1681cf0`, the merged head's (`git fetch origin pull/108/head`, then `git rev-parse '801aae9^' '801aae9^{tree}' '1adb9ed^{tree}'`).
+  - It changes 4 files, with 671 insertions (`git diff --shortstat 801aae9^ 801aae9`).
+  - It carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B 801aae9 | grep -i co-authored-by`).
+- **CI at the merged head took three attempts** (run 50872618125). Attempt 1, from 13:45:04 EST: `swift` and `cell (macos-latest, node 26)` were cancelled with no step run. Attempt 2, from 14:53:03 EST, which the PM started on Beni's "Yes, re-run": the same cell was cancelled again. Attempt 3, from 15:08:35 EST: green (`gh api repos/BeniCheni/keel/actions/runs/50872618125/attempts/<n>` and its `jobs`).
+- **CI on the push to `main`:** run 50893265194, attempt 1, green, with all six check-runs `success`.
+- **The reviews,** two Codex comments on #108, GPT-6.2 Sol at High requested in both, with neither model nor effort reported:
+  - The records cold read ([7921438611](https://github.com/BeniCheni/keel/pull/108#issuecomment-7921438611)), 12:52:16 EST at `289cdc0`, said Mergeable after fixes: F1 to F3 (Medium) and F4 (Low).
+  - Its re-read ([7922428839](https://github.com/BeniCheni/keel/pull/108#issuecomment-7922428839)), 13:29:31 EST at `48b62be`, said Mergeable after fixes: F1 to F3 fixed, F4 and a new F5 (both Low) open.
+- **The last commit had no cold read.** `1adb9ed` fixes F4 and F5, as #108's body describes. The PM asked in chat, "Merge #108 without a second re-read?", and Beni answered at 14:14 EST: **"Merge, no re-read"**.
+- This merge line was added in #110's records PR.
