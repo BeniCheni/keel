@@ -149,7 +149,7 @@ async function command() {
     output: wrong.join("\n"),
   }, {
     ok: refused.length === 0,
-    label: `command: validate.mjs itself, given each of the ${own.length} validator comments as a file`,
+    label: `command: validate.mjs itself, given each of ${own.filter(({ inProcess }) => !inProcess).length} validator comments as a file, all but the ones whose Git the replay makes fail`,
     expected: "exits 0 or 1 and names the reasons the replay's own run named; exits 2 with its usage line when misused",
     got: `${refused.length} differ`,
     output: refused.join("\n"),
