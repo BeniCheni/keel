@@ -9,7 +9,7 @@ import { RULES, binarySurface, evaluateBinary } from "../binary-check.mjs";
 
 // The binary check reads a binary through xcrun. These tests put a stand-in xcrun first on PATH
 // that prints canned output, so the check's own parsing and its command lines are tested on every
-// runner, with or without Xcode. The compiled controls stay in the swift job.
+// runner, with or without Xcode. The compiled controls stay in the macos job.
 const stub = [
   "#!/bin/sh",
   'dir="$(dirname "$0")"',

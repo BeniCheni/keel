@@ -6,10 +6,10 @@ import { NESTED_RUN_TIMEOUT_MS, repoRoot, run } from "../../acceptance/test/help
 import { loadAllowlist, parseAllowlist } from "../allowlist.mjs";
 import { unusedBinaryEntries } from "../allowlist-usage.mjs";
 
-test("the swift job builds and binary-checks both unsigned configurations", ({ onTestFinished }) => {
+test("the macos job builds and binary-checks both unsigned configurations", ({ onTestFinished }) => {
   const workflow = readFileSync(join(repoRoot, ".github/workflows/verify.yml"), "utf8");
-  const swift = workflow.split(/^  swift:$/m)[1].split(/^  verify:$/m)[0];
-  const step = /^      - name: Unsigned app\n        run: \|\n((?: {10}.*\n)+)/m.exec(swift);
+  const macos = workflow.split(/^  macos:$/m)[1].split(/^  verify:$/m)[0];
+  const step = /^      - name: Unsigned app\n(?:        if: .*\n)?        run: \|\n((?: {10}.*\n)+)/m.exec(macos);
   expect(step).not.toBeNull();
   const dir = mkdtempSync(join(tmpdir(), "keel-ci-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
