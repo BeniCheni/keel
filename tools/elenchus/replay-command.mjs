@@ -5,15 +5,19 @@
  * printed. The command finds no real `gh`: its PATH holds one folder with a stand-in, a shell
  * script of builtins that prints the answers the made-up GitHub gave and fails on anything else.
  *
- * `validate.mjs` itself, given each validator comment as a file, has to exit 0 or 1 and name the
- * reasons the in-process run named. Its Git is the temporary repository's: it runs with that
- * repository's environment, so it reads neither the clone's repository nor the machine's
- * configuration. The few cases whose Git the replay makes fail are left out here: the command
- * starts the real Git, which does not fail on request.
+ * `validate.mjs`, given each validator comment as a file, has to exit 0 or 1 and name the reasons
+ * the in-process run named. The command asks the repository of the clone it sits in and takes no
+ * other, so the one that is run is a copy, byte for byte, in the temporary clone
+ * (made-up-repo.mjs), whose `.git` names the made-up repository. Every run starts in another
+ * folder, a clone of the second repository, and under an environment with nothing of the
+ * machine's Git configuration and no name that says where a repository is, but for the names a
+ * case sets itself. A few cases run another copy: one in a linked worktree of the made-up
+ * repository, and one in a folder of that other clone which holds no repository of its own. The few cases whose Git the replay makes fail are left out here: the
+ * command starts the real Git, which does not fail on request.
  *
- * `validate.mjs` named through a symlinked folder has to do the same. A clone under a temporary
- * folder that is a symlink is named that way, and a script that takes itself for an imported
- * module there would check nothing and exit 0.
+ * `validate.mjs` itself, named through a symlinked folder, has to do the same on a comment that
+ * needs no Git. A clone under a temporary folder that is a symlink is named that way, and a
+ * script that takes itself for an imported module there would check nothing and exit 0.
  *
  * `validate.mjs` in a copy of the repository whose `.elenchus.json` is missing or cannot be parsed
  * has to exit 2 with one line, as for arguments it cannot use: exit 1 is for a refused record,
@@ -21,7 +25,7 @@
  * comment, so that the exit 2 is the configuration's doing and not the copy's.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO } from "./made-up-review.mjs";
 import { cliPath, repoRoot } from "./pinned.mjs";
@@ -29,7 +33,7 @@ import { runCheck, runStatus } from "./replay-run.mjs";
 import { argumentCases } from "./replay-validator.mjs";
 import { CONDITIONS } from "./validator.mjs";
 
-const validatorPath = join(repoRoot, "tools", "elenchus", "validate.mjs");
+const source = join(repoRoot, "tools", "elenchus");
 const guard = () => (process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {});
 const sorted = (values) => [...new Set(values)].sort();
 
@@ -76,20 +80,52 @@ export async function crossCheck(item, { config, repo }, index) {
   return wrong;
 }
 
-/** Returns what differs between `validate.mjs` run as a command and the in-process run, as text lines. */
-export function crossCheckValidator(cases, repo) {
+/**
+ * A copy of the tool in a folder that stands for a clone: `validate.mjs` and the two modules it
+ * imports, the pinned package by a link, and beside them what the case gives of a configuration,
+ * a `.git` that names a repository, and another text for `validator.mjs`. Returns the copy of
+ * `validate.mjs`.
+ */
+export function toolCopy(root, { configuration = readFileSync(join(repoRoot, ".elenchus.json"), "utf8"), gitDir = null, validator = null } = {}) {
+  const folder = join(root, "tools", "elenchus");
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  for (const name of ["validate.mjs", "validator.mjs", "pinned.mjs"]) copyFileSync(join(source, name), join(folder, name));
+  if (validator !== null) writeFileSync(join(folder, "validator.mjs"), validator);
+  symlinkSync(join(source, "node_modules"), join(folder, "node_modules"), "dir");
+  if (configuration !== null) writeFileSync(join(root, ".elenchus.json"), configuration);
+  if (gitDir !== null) writeFileSync(join(root, ".git"), `gitdir: ${gitDir}\n`);
+  return join(folder, "validate.mjs");
+}
+
+/**
+ * Returns what differs between `validate.mjs` run as a command and the in-process run, as text
+ * lines. With `changed`, `{ root, validator }`, the copy that is run is one in a clone of its own
+ * with that text for `validator.mjs`, on the cases that need no second copy and only up to the
+ * first that differs, and the misuses of the arguments are left out.
+ */
+export function crossCheckValidator(cases, repo, changed = null) {
   const wrong = [];
   const dir = join(repo.root, "comments");
   mkdirSync(dir, { recursive: true });
-  const command = (argv) => spawnSync(process.execPath, [validatorPath, ...argv], { cwd: repo.root, env: { ...repo.env, ...guard() }, encoding: "utf8" });
+  const copies = new Map();
+  /** The copy in the temporary clone, or with `at` the one in another folder beside it, whose `.git` is as the replay left it. */
+  const copyIn = (at) => {
+    if (!copies.has(at)) {
+      if (at) copies.set(at, toolCopy(join(repo.root, at)));
+      else copies.set(at, changed ? toolCopy(changed.root, { gitDir: repo.dir, validator: changed.validator }) : toolCopy(repo.root));
+    }
+    return copies.get(at);
+  };
+  const command = (argv, at) => spawnSync(process.execPath, [copyIn(at), ...argv], { cwd: repo.elsewhere, env: { ...repo.env, ...guard() }, encoding: "utf8" });
   const save = (name, text) => {
     const path = join(dir, `${name}.md`);
     writeFileSync(path, text);
     return path;
   };
-  for (const [index, { label, input, prepare, run, after, inProcess }] of cases.entries()) {
+  for (const [index, { label, input, prepare, run, after, inProcess, at }] of cases.entries()) {
     // A case whose Git is made to fail has no command to give: the command starts the real Git.
-    if (inProcess) continue;
+    if (inProcess || (changed && at)) continue;
     const argv = [save(`${index}-comment`, input.text), String(input.pr), input.pass, input.head];
     if (input.first === undefined && input.vendor !== undefined) {
       wrong.push(`${label}: the command cannot be given <vendor> without <first>`);
@@ -100,7 +136,7 @@ export function crossCheckValidator(cases, repo) {
     else if (input.first !== undefined) argv.push(input.first, input.vendor, ...(input.earlier ?? []).map(({ text }, at) => save(`${index}-earlier-${at + 1}`, text)));
     const named = sorted(run(CONDITIONS).reasons.map(({ id }) => id));
     prepare();
-    const ran = command(argv);
+    const ran = command(argv, at);
     const refused = sorted(ran.stdout?.split("\n").filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))) ?? []);
     const exit = named.length ? 1 : 0;
     if (ran.error) wrong.push(`${label}: ${ran.error.message}`);
@@ -108,9 +144,11 @@ export function crossCheckValidator(cases, repo) {
     else if (refused.join(" ") !== named.join(" ")) wrong.push(`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`);
     else if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) wrong.push(`${label}: prints something else:\n${ran.stdout}`);
     for (const text of after ? after() : []) wrong.push(`${label}: ${text}`);
+    if (changed && wrong.length) break;
   }
   // The last case leaves its stray thing behind. Nothing after this loop should meet it.
   repo.setStray(null);
+  if (changed) return wrong;
   // Each misuse of the arguments, beside files that are there to read, so that the arguments alone stop the command.
   const [file, earlier] = [save("usage", cases[0].input.text), save("usage-earlier", cases[0].input.text)];
   for (const { what, argv } of argumentCases(cases).filter(({ taken }) => !taken)) {
@@ -128,14 +166,14 @@ export function crossCheckLinked(cases, repo) {
   const dir = join(repo.root, "comments");
   mkdirSync(dir, { recursive: true });
   const linked = join(repo.root, "linked");
-  symlinkSync(join(repoRoot, "tools", "elenchus"), linked, "dir");
+  symlinkSync(source, linked, "dir");
   const bad = cases.find(({ expect }) => expect.length === 1 && expect[0] === "one-block");
   const good = cases.find(({ expect }) => expect.length === 0);
   for (const [what, { input }, exit] of [["a bad comment", bad, 1], ["a good comment", good, 0]]) {
     const file = join(dir, `linked-${exit}.md`);
     writeFileSync(file, input.text);
     const ran = spawnSync(process.execPath, [join(linked, "validate.mjs"), file, String(input.pr), input.pass, input.head], {
-      cwd: repo.root,
+      cwd: repo.elsewhere,
       env: { ...repo.env, ...guard() },
       encoding: "utf8",
     });
@@ -155,7 +193,6 @@ export function crossCheckConfig(cases, repo) {
   const { input } = cases.find(({ expect }) => expect.length === 0);
   const file = join(dir, "configuration.md");
   writeFileSync(file, input.text);
-  const source = join(repoRoot, "tools", "elenchus");
   const copies = [
     ["keel's own .elenchus.json", readFileSync(join(repoRoot, ".elenchus.json"), "utf8"), 0],
     ["no .elenchus.json", null, 2],
@@ -163,14 +200,9 @@ export function crossCheckConfig(cases, repo) {
     ["an .elenchus.json without its passes", "{}\n", 2],
   ];
   for (const [index, [what, text, exit]] of copies.entries()) {
-    const root = join(repo.root, `copy-${index}`);
-    const folder = join(root, "tools", "elenchus");
-    mkdirSync(folder, { recursive: true });
-    for (const name of ["validate.mjs", "validator.mjs", "pinned.mjs"]) copyFileSync(join(source, name), join(folder, name));
-    symlinkSync(join(source, "node_modules"), join(folder, "node_modules"), "dir");
-    if (text !== null) writeFileSync(join(root, ".elenchus.json"), text);
-    const ran = spawnSync(process.execPath, [join(folder, "validate.mjs"), file, String(input.pr), input.pass, input.head], {
-      cwd: repo.root,
+    const copy = toolCopy(join(repo.root, `copy-${index}`), { configuration: text });
+    const ran = spawnSync(process.execPath, [copy, file, String(input.pr), input.pass, input.head], {
+      cwd: repo.elsewhere,
       env: { ...repo.env, ...guard() },
       encoding: "utf8",
     });

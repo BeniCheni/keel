@@ -5,10 +5,11 @@
  * A seat runs this on its comment before posting it, and later seats run it on the PR's Pass 1.7
  * comments (docs/specs/s00.3-seat-records.md, Scope 3 and Records). It reads the comment with the
  * pinned elenchus package's own extractor and schema, reads `.elenchus.json`, and asks the clone's
- * own Git which commits a Pass 1.7 record owes. It makes no request, so run `git fetch origin`
- * right before it. It prints every reason it finds and exits 1, or prints `ok` and exits 0. Exit 2
- * means nothing was checked: the arguments, or `.elenchus.json`, could not be used. The rules,
- * and the reading of the arguments, are in validator.mjs.
+ * own Git which commits a Pass 1.7 record owes: the repository of the clone this file sits in,
+ * wherever the command is run from and whatever its environment names. It makes no request, so
+ * run `git fetch origin` right before it. It prints every reason it finds and exits 1, or prints
+ * `ok` and exits 0. Exit 2 means nothing was checked: the arguments, or `.elenchus.json`, could
+ * not be used. The rules, and the reading of the arguments, are in validator.mjs.
  *
  * For a Pass 1.7 record, <first> is the head the first Pass 1 read, <vendor> is the builder's
  * (`claude` or `codex`, as `.elenchus.json` names them), and one file follows for every earlier

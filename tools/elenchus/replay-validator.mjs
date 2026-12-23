@@ -9,8 +9,9 @@
  * and the command's arguments, each misuse and each form it takes. `replay-parts.mjs` changes the
  * validator one part at a time, and these cases have to notice each change.
  */
+import { join } from "node:path";
 import { MadeUpReview, MODELS, OTHER_LOGIN, POSTED_BY, commentBody } from "./made-up-review.mjs";
-import { CONDITIONS, conditions, readArguments, validate } from "./validator.mjs";
+import { CONDITIONS, GIT_LOCAL_NAMES, conditions, readArguments, validate } from "./validator.mjs";
 
 // The validator as it ships. A case runs under another one only where the replay hands it one:
 // the same file with one part changed (replay-parts.mjs).
@@ -376,9 +377,10 @@ export function validatorCases(config, repo) {
   for (const build of ["claude", "codex"]) {
     const g = rounds(build);
     const other = g.review.other;
-    // The temporary repository's Git, or one whose call of `fails` exits as Git does when it cannot answer.
-    const gitOf = (fails) => {
-      const real = repo.git;
+    // The temporary clone, or with `at` another folder beside it: a linked worktree of its repository, or a folder
+    // that holds no repository of its own. And its Git, or one whose call of `fails` exits as Git does when it cannot answer.
+    const gitOf = (fails, at) => {
+      const real = at ? { ...repo.git, root: join(repo.root, at) } : repo.git;
       if (!fails) return real;
       return { ...real, spawn: (file, args, opts) => (args.includes(fails) ? { status: 128, stdout: "", stderr: "fatal: made-up failure\n" } : real.spawn(file, args, opts)) };
     };
@@ -410,8 +412,10 @@ export function validatorCases(config, repo) {
         git: true,
         run: (using, validator = shipped) => {
           prepare();
-          return validator.validate(input, { config, git: gitOf(options.fails), conditions: using });
+          return validator.validate(input, { config, git: gitOf(options.fails, options.at), conditions: using });
         },
+        // Through the command, the copy of the tool that is run sits in that folder.
+        ...(options.at ? { at: options.at } : {}),
         // A case whose Git fails by the replay's own doing is run here and not through the command, which starts the real Git.
         ...(options.fails ? { inProcess: true } : {}),
         // What a case requires beyond its reasons, read right after a run or after the command: text for each thing wrong.
@@ -625,6 +629,49 @@ export function validatorCases(config, repo) {
       two: (record) => { record.output_sha = absent; }, head: absent, stray: { kind: "promisor" }, after: noFetch,
     });
     chain("good Pass 1.7 comments in a clone with a promisor remote, with no fetch started", g, [], { stray: { kind: "promisor" }, after: noFetch });
+    // A commit-graph file holds each commit's parents a second time, and Git reads them there
+    // first, but for a commit it is given by name. So the file here gives another parent to a
+    // commit in the middle of one record's range, and the merge commit before it is hidden.
+    const graph = { kind: "graph", sha: g.f2, parent: g.f1 };
+    chain("a commit-graph file that hides a commit, which the record leaves out", g, ["chain-commits"], { comments: [span(g.one, g.first, g.f3, g.f1, g.f2, g.f3)], stray: graph });
+    chain("good Pass 1.7 comments in a clone whose commit-graph file hides a commit", g, [], { stray: graph });
+    // The validator asks the clone it sits in, whatever the caller's environment names. The second
+    // repository holds the same commits. Its `origin/main` is at the head, and its store says that
+    // the first one's `origin/main` commit has the head as one more parent, so a Git that reads
+    // either its refs or its objects finds that nothing is owed.
+    const second = (set) => ({ kind: "names", set, main: g.f3, forged: { sha: g.review.main, parent: g.f3 } });
+    const SECOND = { GIT_DIR: "<second>", GIT_COMMON_DIR: "<second>", GIT_OBJECT_DIRECTORY: "<second>/objects" };
+    for (const set of [...Object.entries(SECOND).map(([name, value]) => ({ [name]: value })), SECOND]) {
+      const names = Object.keys(set).join(", ");
+      chain(`${names} naming a second repository where nothing is owed, and records that list nothing`, g, ["chain-commits"], { one: commits(), two: commits(), stray: second(set) });
+      chain(`${names} naming a second repository where nothing is owed, and good records`, g, [], { stray: second(set) });
+    }
+    chain("a head that the clone lacks, in a store that GIT_ALTERNATE_OBJECT_DIRECTORIES names", g, ["chain-commits"], {
+      stray: { kind: "names", set: { GIT_ALTERNATE_OBJECT_DIRECTORIES: "<second>/objects" }, lacks: g.f3 },
+    });
+    // No name that Git lists as one that says where a repository is, or how it is configured, reaches the Git that is started.
+    for (const name of GIT_LOCAL_NAMES) {
+      chain(`${name} naming a path that does not exist, and good records`, g, [], { stray: { kind: "names", set: { [name]: "<second>/absent/path" } } });
+    }
+    chain("GIT_CONFIG_COUNT with a numbered key and value that turn the commit-graph on, and a commit-graph file that hides a commit, which the record leaves out", g, ["chain-commits"], {
+      comments: [span(g.one, g.first, g.f3, g.f1, g.f2, g.f3)], stray: { ...graph, set: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.commitGraph", GIT_CONFIG_VALUE_0: "true" } },
+    });
+    chain("good Pass 1.7 comments beside a shallow mark in a file that GIT_SHALLOW_FILE names", g, [], { stray: { kind: "shallow", sha: g.merge, file: "cut" } });
+    // A folder that holds no repository of its own is not answered by the one around it: here a
+    // clone of the second repository, whose `origin/main` is first at the head and then where the
+    // first repository has it.
+    chain("a folder with no repository of its own, inside another clone where nothing is owed, and records that list nothing", g, ["chain-commits"], {
+      one: commits(), two: commits(), at: "elsewhere/inside", stray: { kind: "names", main: g.f3 },
+    });
+    chain("a folder with no repository of its own, inside another clone, and good records", g, ["chain-commits"], { at: "elsewhere/inside", stray: { kind: "names", main: g.review.main } });
+    // A linked worktree is asked as a clone is: its `.git` names the repository by way of a folder inside it.
+    chain("good Pass 1.7 comments in a linked worktree", g, [], { at: "worktree" });
+    chain("a commit left out of the last round, in a linked worktree", g, ["chain-commits"], { at: "worktree", two: commits(g.f2) });
+    // The author is the one the commit holds, in its own letters: not what an encoding without one of them makes of it.
+    const wide = `\uFF23${g.review.identities[build].slice(1)}`;
+    chain("a commit by an author whose name starts with a full-width letter, in a clone that writes its log in ASCII", rounds(build, { fixBy: wide }), ["chain-authors"], {
+      stray: { kind: "encoding", value: "ASCII//TRANSLIT" },
+    });
     // A Git call that fails never reads as an answer: each of the three calls, failing alone. The
     // records of the last list nothing, so that a log taken for an empty one would pass them.
     chain("a Git that does not say whether the clone is shallow", g, ["chain-commits"], { fails: "rev-parse" });

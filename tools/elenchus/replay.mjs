@@ -25,6 +25,7 @@
  *
  * Run it by hand when `.elenchus.json` or the pin changes. It makes no request.
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { IDENTITIES, POSTED_BY } from "./made-up-review.mjs";
@@ -34,9 +35,9 @@ import { buildCases } from "./replay-cases.mjs";
 import { crossCheck, crossCheckConfig, crossCheckLinked, crossCheckValidator } from "./replay-command.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
-import { PARTS, changed as changedValidator } from "./replay-parts.mjs";
+import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
 import { PLANTED, judgeValidator, sequences, validatorCases } from "./replay-validator.mjs";
-import { CONDITIONS } from "./validator.mjs";
+import { CONDITIONS, GIT_LOCAL_NAMES } from "./validator.mjs";
 
 const args = process.argv.slice(2);
 if (args.some((arg) => arg !== "--mutants")) {
@@ -131,6 +132,27 @@ function exhaustive() {
   return lines;
 }
 
+/**
+ * The names the validator takes out of the environment of the Git it starts, beside the ones this
+ * machine's Git lists as saying where a repository is or how it is configured. A name that a
+ * later Git adds to its list is a difference here until the validator takes it out too.
+ */
+function names() {
+  repo.setStray(null);
+  const ask = (args) => spawnSync("git", args, { cwd: repo.root, env: repo.env, encoding: "utf8" });
+  const [listing, version] = [ask(["rev-parse", "--local-env-vars"]), ask(["--version"])];
+  const listed = listing.status === 0 ? listing.stdout.split("\n").filter(Boolean) : [];
+  const left = listed.filter((name) => !GIT_LOCAL_NAMES.includes(name));
+  const more = GIT_LOCAL_NAMES.filter((name) => !listed.includes(name));
+  return [{
+    ok: listed.length > 0 && left.length === 0,
+    label: `validator: the names it takes out of the environment of the Git it starts, beside the ${listed.length} that git rev-parse --local-env-vars prints here (${version.stdout?.trim() || "a Git that does not say its version"})`,
+    expected: `it takes out every one of them, and ${more.length ? `${more.length} that this Git does not list (${more.join(", ")})` : "none that this Git does not list"}, beside the numbered GIT_CONFIG_KEY_ and GIT_CONFIG_VALUE_ names`,
+    got: listed.length ? `it leaves ${left.join(", ")}` : `Git printed no names: ${(listing.error?.message ?? listing.stderr ?? "").trim()}`,
+    output: "",
+  }];
+}
+
 async function command() {
   const context = { config, repo };
   const [cases, own] = [buildCases(), comments()];
@@ -149,13 +171,13 @@ async function command() {
     output: wrong.join("\n"),
   }, {
     ok: refused.length === 0,
-    label: `command: validate.mjs itself, given each of ${own.filter(({ inProcess }) => !inProcess).length} validator comments as a file, all but the ones whose Git the replay makes fail`,
-    expected: "exits 0 or 1 and names the reasons the replay's own run named; exits 2 with its usage line when misused",
+    label: `command: validate.mjs in a clone of its own, run from another clone's folder with no name in its environment that says where a repository is but the ones a case sets, given each of ${own.filter(({ inProcess }) => !inProcess).length} validator comments as a file, all but the ones whose Git the replay makes fail`,
+    expected: "exits 0 or 1 and names the reasons the replay's own run named, by its own clone's commits; exits 2 with its usage line when misused",
     got: `${refused.length} differ`,
     output: refused.join("\n"),
   }, {
     ok: linked.length === 0,
-    label: "command: validate.mjs named through a symlinked folder, on a bad comment and on a good one",
+    label: "command: validate.mjs itself, named through a symlinked folder, on a bad comment and on a good one",
     expected: "exits 1 with the reason one-block, and exits 0 with its ok line",
     got: `${linked.length} differ`,
     output: linked.join("\n"),
@@ -173,7 +195,7 @@ const differing = (lines) => lines.filter((line) => !line.ok);
 async function replay() {
   const parts = await reviews(config);
   const own = comments();
-  const validator = [...judgeValidator(own), ...exhaustive()];
+  const validator = [...judgeValidator(own), ...exhaustive(), ...names()];
   const all = [...linesOf(parts), ...validator, ...(await command())];
   for (const line of all) show(line);
   const differences = differing(all).length;
@@ -246,7 +268,20 @@ async function mutants() {
     const validator = await changedValidator(join(repo.root, "parts"), index, item);
     const own = comments();
     const quick = judgeValidator(own, undefined, validator, (one) => !one.git);
-    report(`validator, one part changed, ${item.name}`, differing(quick).length ? quick : judgeValidator(own, undefined, validator));
+    let lines = differing(quick).length ? quick : judgeValidator(own, undefined, validator);
+    if (differing(lines).length === 0) {
+      // No case in process notices it. Some parts decide only what the command does, so the cases on made-up commits run through it too.
+      const onCommits = own.filter((one) => one.git);
+      const wrong = crossCheckValidator(onCommits, repo, { root: join(repo.root, "parts", `clone-${index}`), validator: changedText(item) });
+      lines = [...lines, {
+        ok: wrong.length === 0,
+        label: `command: validate.mjs with this part changed, in a clone of its own, on the ${onCommits.filter(({ inProcess, at }) => !inProcess && !at).length} comments on made-up commits, up to the first that differs`,
+        expected: "names the reasons the replay's own run named",
+        got: "one differs",
+        output: wrong.join("\n"),
+      }];
+    }
+    report(`validator, one part changed, ${item.name}`, lines);
   }
   for (const build of ["claude", "codex"]) {
     const planted = sequences(config, repo, build, PLANTED);

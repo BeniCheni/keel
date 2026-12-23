@@ -7,13 +7,19 @@
  *
  * It reads a comment with the pinned elenchus package's own extractor and schema, reads
  * `.elenchus.json`, and asks Git which commits a Pass 1.7 record owes. It makes no request, and
- * neither does the Git it starts. `origin/main` is the commit that the ref
- * `refs/remotes/origin/main` itself holds, never what another ref of a like name holds. Git's
- * replacement objects and grafts are not read, and a shallow clone is refused, since its Git
- * cannot list every commit.
+ * neither does the Git it starts.
+ *
+ * The repository it asks is the one of the clone this file sits in, named to Git by its path, and
+ * no other: not the one of the folder the command is run from, not one that a variable in the
+ * caller's environment names, and not one around a folder that holds none of its own, which is
+ * refused. It believes that repository's commits and its one ref `refs/remotes/origin/main`, the
+ * commit that the ref itself holds and never what another ref of a like name holds. It believes
+ * nothing that stands in for them: Git's replacement objects, grafts and commit-graph files are
+ * not read, and a shallow clone is refused, since its Git cannot list every commit.
  */
 import { spawnSync } from "node:child_process";
 import { devNull } from "node:os";
+import { join } from "node:path";
 import {
   extractRecord,
   hasUnreadJsonFence,
@@ -93,17 +99,60 @@ function chainOf(ctx) {
  * configuration hold. Replacement objects and grafts are local, and each gives a commit other
  * parents, so that Git prints fewer commits than the branch holds. Git is told to ignore the
  * first. No option turns the second off, but `GIT_GRAFT_FILE` names the one grafts file Git
- * reads, in the repository or anywhere else, so it names an empty one here. `GIT_NO_LAZY_FETCH`
- * keeps a clone with a promisor remote from fetching a commit it lacks: Git 2.45 and later know
- * it, and an older Git would fetch.
+ * reads, in the repository or anywhere else, so it names an empty one here. A commit-graph file
+ * holds each commit's parents a second time, and Git reads them there without comparing them
+ * with the commit, so it is told to read none. A clone's configuration can name the encoding
+ * that `git log` writes in, and one that writes a letter another way would give an author another
+ * name, so the encoding is named here. `GIT_NO_LAZY_FETCH` keeps a clone with a promisor remote
+ * from fetching a commit it lacks: Git 2.45 and later know it, and an older Git would fetch.
  */
-const GIT_OPTIONS = ["--no-replace-objects", "-c", "log.showSignature=false", "-c", "advice.graftFileDeprecated=false"];
+const GIT_OPTIONS = ["--no-replace-objects", "-c", "core.commitGraph=false", "-c", "i18n.logOutputEncoding=UTF-8", "-c", "log.showSignature=false", "-c", "advice.graftFileDeprecated=false"];
 const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_FETCH: "1" };
 
-/** One Git call. `ctx.git` says where: by default the clone this script sits in, under the caller's environment. */
+/**
+ * The names by which a caller's environment sends Git to another repository, another object
+ * store or other configuration than the clone's own: the ones `git rev-parse --local-env-vars`
+ * lists (Git 2.54), and the numbered pairs that go with the count of them. None reaches the Git
+ * started here. The replay compares this list with the one the machine's Git prints, so a name
+ * that a later Git adds shows there as a difference.
+ */
+export const GIT_LOCAL_NAMES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
+];
+const GIT_NUMBERED_NAME = /^GIT_CONFIG_(?:KEY|VALUE)_[0-9]+$/;
+
+function ownEnvironment(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !GIT_LOCAL_NAMES.includes(name) && !GIT_NUMBERED_NAME.test(name)));
+}
+
+const saidBy = (result) => {
+  const detail = (result.error?.message ?? result.stderr ?? "").trim().split("\n")[0];
+  return detail ? `: ${detail}` : "";
+};
+
+/**
+ * One Git call. `ctx.git` says in which clone: by default the one this script sits in, with the
+ * caller's environment less the names above. The repository is the one that the clone's own
+ * `.git` holds or names, as in a linked worktree, and Git is given its path, so it looks for no
+ * other: where the folder has no `.git`, the call fails.
+ */
 function askGit(ctx, args) {
-  const { cwd = repoRoot, env = process.env, spawn = spawnSync } = ctx.git;
-  return spawn("git", [...GIT_OPTIONS, ...args], { cwd, env: { ...env, ...GIT_ENVIRONMENT }, encoding: "utf8" });
+  const { root = repoRoot, env = process.env, spawn = spawnSync } = ctx.git;
+  return spawn("git", [`--git-dir=${join(root, ".git")}`, ...GIT_OPTIONS, ...args], { cwd: root, env: { ...ownEnvironment(env), ...GIT_ENVIRONMENT }, encoding: "utf8" });
 }
 
 /**
@@ -126,7 +175,7 @@ function unreadable(ctx) {
   const result = askGit(ctx, ["rev-parse", "--is-shallow-repository"]);
   const answer = result.error || result.status !== 0 ? null : result.stdout.trim();
   if (answer === "true") chain.unreadable = "this clone is shallow, so its Git cannot list every commit a record owes; run git fetch --unshallow origin";
-  else if (answer !== "false") chain.unreadable = "git rev-parse --is-shallow-repository did not say whether this clone holds its whole history";
+  else if (answer !== "false") chain.unreadable = `git rev-parse --is-shallow-repository did not say whether this clone holds its whole history${saidBy(result)}`;
   else chain.unreadable = null;
   return chain.unreadable;
 }
@@ -497,9 +546,10 @@ export function readArguments(argv) {
 
 /**
  * input: { text, pr, pass, head, first?, vendor?, earlier?: [{ name, text }] }.
- * options: { config, conditions, git: { cwd, env, spawn } }, each with a default. `git` is for the
- * replay, whose made-up commits are in a temporary repository: the folder and the environment its
- * Git runs in, and what starts it. What is asked of Git, and with which options, is set above.
+ * options: { config, conditions, git: { root, env, spawn } }, each with a default. `git` is for the
+ * replay, whose made-up commits are in a temporary repository: the clone to ask, the caller's
+ * environment, and what starts Git. What is asked of Git, with which options and under which
+ * environment, is set above.
  * Returns { ok, reasons: [{ id, message }] }, every reason found.
  */
 export function validate(input, options = {}) {

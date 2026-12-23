@@ -16,7 +16,17 @@
  *   is not `writing`, where it has no fourth kind;
  * - the record is refused under the same condition either way: a `for-each-ref` that fails read
  *   as one that found no ref, and a `schema_version` written as the number 1.2 read as the text;
- * - the made-up commits are not signed, so `log.showSignature` left on changes no answer.
+ * - the made-up commits are not signed, so `log.showSignature` left on changes no answer;
+ * - Git reads nothing else for it: of the names taken out of its environment, `GIT_DIR` left in,
+ *   since the repository is named on the command line, which Git takes first; `GIT_GRAFT_FILE`
+ *   and `GIT_NO_REPLACE_OBJECTS`, which are set anew on every call; `GIT_REPLACE_REF_BASE`, which
+ *   is read only with replacement objects; `GIT_CONFIG`, `GIT_INDEX_FILE`, `GIT_PREFIX` and
+ *   `GIT_IMPLICIT_WORK_TREE`, which none of the three calls reads; and the numbered
+ *   `GIT_CONFIG_KEY_` and `GIT_CONFIG_VALUE_` names, which Git reads only up to a count that is
+ *   taken out.
+ *
+ * A part that no case in process notices is tried once more through the command, on a copy of the
+ * tool with that part changed (replay.mjs), since some parts decide only what the command does.
  *
  * An edit's `from` text has to be in `validator.mjs` exactly once. When that file changes, an edit
  * that no longer fits stops the run, so this list cannot fall behind it unnoticed.
@@ -48,6 +58,8 @@ const ALONE_EACH = "return Object.values(ALONE).flatMap((check) => check(theirs)
 const AUTHOR = "!authors.includes(author)";
 const NEXT_FIELDS = 'for (const [field, table] of [["model", "models"], ["effort", "efforts"]]) {';
 const GIT_ENV = 'const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_FETCH: "1" };';
+// The names whose loss from the list a case notices. The others are among the changes left out (the header).
+const NAMES_HELD = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 const BRIEF_OPTIONAL = ["runtime_version", "session", "mode", "next_route", "coverage", "not_verified", "retries"];
 const NOT_WRITING = [["Pass 0", '"0"'], ["Pass 1", '"1"'], ["Pass 1.5", '"1.5"'], ["Pass 2", '"2"'], ["Pass 2.5", '"2.5"'], ["Pass 3", '"3"']];
 const ALONE_RULES = ["posted-by", "recommended-by", "confirmed-by", "runtime", "model", "effort", "source", "finding-ids", "next-route"];
@@ -205,6 +217,14 @@ export const PARTS = [
   part("git", "a grafts file is read", GIT_ENV, 'const GIT_ENVIRONMENT = { GIT_NO_LAZY_FETCH: "1" };'),
   part("git", "a commit the clone lacks is fetched", GIT_ENV, "const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull };"),
   part("git", "replacement objects are read", 'const GIT_OPTIONS = ["--no-replace-objects", ', "const GIT_OPTIONS = ["),
+  part("git", "a commit-graph file is read", '"-c", "core.commitGraph=false", ', ""),
+  part("git", "the log is written in the encoding the clone's configuration names", '"-c", "i18n.logOutputEncoding=UTF-8", ', ""),
+  // Which repository is asked, and under which environment.
+  part("git", "the repository is not named, so Git looks for one from the clone's folder upward", '[`--git-dir=${join(root, ".git")}`, ...GIT_OPTIONS, ...args]', "[...GIT_OPTIONS, ...args]"),
+  part("git", "the caller's environment reaches Git whole", "env: { ...ownEnvironment(env), ...GIT_ENVIRONMENT }", "env: { ...env, ...GIT_ENVIRONMENT }"),
+  ...NAMES_HELD.map((name) => part("git", `${name} is left in Git's environment`, `  "${name}",\n`, "")),
+  // No case in process notices this one: there the replay always says which clone. The command's cases do (replay.mjs).
+  part("git", "the folder the command is run from is asked, not the clone the script sits in", "const { root = repoRoot, env = process.env", "const { root = process.cwd(), env = process.env"),
   part("git", "a shallow clone is taken for a whole one", "const answer = result.error || result.status !== 0 ? null : result.stdout.trim();", 'const answer = result.error || result.status !== 0 ? null : result.stdout.trim().replace("true", "false");'),
   part("git", "a clone with no origin/main is asked for the name all the same",
     '  } else if (originMain(ctx).error) {\n    answer = { commits: [], error: originMain(ctx).error };\n  } else {\n    const result = askGit(ctx, ["log", "--format=%H%x09%an <%ae>", key, "--not", originMain(ctx).sha]);',
@@ -364,15 +384,21 @@ export const PARTS = [
   part("git", "a git log that fails reads as no commits", 'originMain(ctx).sha]);\n    if (result.error || result.status !== 0) {', 'originMain(ctx).sha]);\n    if (false) {'),
 ];
 
-/** The validator module with one part changed, written under `folder` and loaded from there. */
-export async function changed(folder, index, { name, from, to }) {
+/** The text of `validator.mjs` with one part changed. */
+export function changedText({ name, from, to }) {
   const text = readFileSync(SOURCE, "utf8");
   const places = text.split(from).length - 1;
   if (places !== 1) throw new Error(`the edit "${name}" fits ${places} places in validator.mjs, not one`);
+  return text.replace(from, () => to);
+}
+
+/** The validator module with one part changed, written under `folder` and loaded from there. */
+export async function changed(folder, index, item) {
+  const text = changedText(item);
   const imports = text.split('"./pinned.mjs"').length - 1;
   if (imports !== 1) throw new Error(`validator.mjs imports ./pinned.mjs ${imports} times, not once`);
   mkdirSync(folder, { recursive: true });
   const file = join(folder, `validator-${index}.mjs`);
-  writeFileSync(file, text.replace(from, () => to).replace('"./pinned.mjs"', () => JSON.stringify(PINNED)));
+  writeFileSync(file, text.replace('"./pinned.mjs"', () => JSON.stringify(PINNED)));
   return import(pathToFileURL(file).href);
 }
