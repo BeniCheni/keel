@@ -425,5 +425,5 @@ Added by the PM on 2026-12-23 (America/New_York), in #110's records PR. #108 rec
 - **The reviews,** two Codex comments on #108, GPT-6.2 Sol at High requested in both, with neither model nor effort reported:
   - The records cold read ([7921438611](https://github.com/BeniCheni/keel/pull/108#issuecomment-7921438611)), 12:52:16 EST at `289cdc0`, said Mergeable after fixes: F1 to F3 (Medium) and F4 (Low).
   - Its re-read ([7922428839](https://github.com/BeniCheni/keel/pull/108#issuecomment-7922428839)), 13:29:31 EST at `48b62be`, said Mergeable after fixes: F1 to F3 fixed, F4 and a new F5 (both Low) open.
-- **The last commit had no cold read.** `1adb9ed` fixes F4 and F5, as #108's body describes. The PM asked in chat, "Merge #108 without a second re-read?", and Beni answered at 14:14 EST: **"Merge, no re-read"**.
+- **The last commit had no cold read.** `1adb9ed` fixes F4, the source note, in one line of this brief (`git diff --stat 48b62be 1adb9ed`). F5, figures without commands, was fixed by rows added to #108's body, as that body says; #108's squash message says both were fixed in `1adb9ed`. The PM asked in chat, "Merge #108 without a second re-read?", and Beni answered at 14:14 EST: **"Merge, no re-read"**.
 - This merge line was added in #110's records PR.

@@ -76,7 +76,7 @@ Nothing. Codex rated F17 High, the PM read it as Medium, and Beni ruled Medium.
 | Demo mode | n/a | N/A: the README has no demo step |
 | UI matrix | n/a | N/A: no surface |
 
-The four small gaps: the checker would accept `null` or a list, which GitHub never sends and `main` has too, and the reader's guards against a repeated key and a repeated job have no test of their own. None is numbered.
+The four small gaps: the checker would accept `null` or a list, which GitHub never sends and `main` has too, and the reader's guards against a repeated key and a repeated job have no test of their own. None is numbered. **[PM's correction, 2026-12-23:** the checker as it stands rejects both `null` and a list, with exit 1. What would accept them are two of the seat's edits, as its comment 7979227571 says.**]**
 
 Scope: 12 files, +934/-83. The sensitive ones are `.github/workflows/verify.yml` and `binary-check`, `binary-controls-required`, `binary-surface` and `unsigned-apps` in `tools/ios/test/`. The PR does each of Beni's rulings and no more, and the body quotes those it records.
 
@@ -196,4 +196,4 @@ Disclosures: some of my early shells that only read files, git or GitHub ran wit
 
 ## After the brief
 
-The brief above is Pass 2.5's own. The PM filled the last row of the shadow gate log and added Beni's answers and this section. The squash message on `main` is the handoff block's, word for word (`pr-110-pass-1.5.md`, Merged). F22's "the PM's record does not show Beni being told" is how things stood when the brief was written; ruling 9 then accepted all ten costs.
+The brief above is Pass 2.5's own. The PM filled the last row of the shadow gate log, added Beni's answers and this section, and marked one correction in brackets under "Verification as re-run". The squash message on `main` is the handoff block's, word for word (`pr-110-pass-1.5.md`, Merged). F22's "the PM's record does not show Beni being told" is how things stood when the brief was written; ruling 9 then accepted all ten costs.
