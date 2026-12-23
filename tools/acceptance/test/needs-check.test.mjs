@@ -44,20 +44,42 @@ test("needs-check accepts only all-success and still checks later jobs", () => {
 // What `verify` hands the checker: its two needed jobs, `cells` and `macos`, in the order of
 // its `needs` line. Every result but `success` is refused, for either job and in either order,
 // so a checker that reads only one of the two, or only some results, fails here. `abandoned` is
-// a result GitHub has given `macos` in this repository, when no runner took the job.
-const NEEDED_RESULTS = ["failure", "cancelled", "skipped", "abandoned", "", null];
+// a result GitHub has given `macos` in this repository, when no runner took the job. `timed_out`
+// is a result that no run here has given a needed job, and undefined is a job with no `result`
+// at all: the two stand for whatever else a job may report, and neither is a success.
+const NEEDED_RESULTS = ["failure", "cancelled", "skipped", "abandoned", "timed_out", "", null, undefined];
+
+// The two ways the checker takes its input. `verify` uses the second, the JSON in NEEDS and no
+// argument: that is the last step of verify.yml, which the last test of this file holds. Every
+// case below runs both ways, so a checker that judges rightly on only one of them fails here.
+// Neither way hands on a NEEDS that this test itself may be running under.
+const NEEDS_WAYS = {
+  "as the argument": (json, env) => run(process.execPath, ["tools/ci/needs-check.mjs", json], { env }),
+  "in NEEDS": (json, env) => run(process.execPath, ["tools/ci/needs-check.mjs"], { env: { ...env, NEEDS: json } }),
+};
 
 test("needs-check accepts cells and macos only when both succeeded, in either order", () => {
   const ok = { result: "success" };
-  for (const order of [["cells", "macos"], ["macos", "cells"]]) {
-    const given = (bad, result) => Object.fromEntries(order.map((name) => [name, name === bad ? { result } : ok]));
-    expect(needs(given())).toEqual({ status: 0, stdout: "", stderr: "" });
-    for (const bad of order) {
-      for (const result of NEEDED_RESULTS) {
-        expect(needs(given(bad, result))).toEqual({ status: 1, stdout: "", stderr: `needs-check: ${bad} result is ${String(result)}\n` });
+  const env = { ...process.env };
+  delete env.NEEDS;
+  expect(Object.keys(NEEDS_WAYS)).toEqual(["as the argument", "in NEEDS"]);
+  for (const [way, check] of Object.entries(NEEDS_WAYS)) {
+    for (const order of [["cells", "macos"], ["macos", "cells"]]) {
+      const given = (bad, result) => JSON.stringify(Object.fromEntries(order.map((name) => [name, name === bad ? { result } : ok])));
+      expect(check(given(), env), way).toEqual({ status: 0, stdout: "", stderr: "" });
+      for (const bad of order) {
+        for (const result of NEEDED_RESULTS) {
+          const said = { status: 1, stdout: "", stderr: `needs-check: ${bad} result is ${String(result)}\n` };
+          expect(check(given(bad, result), env), `${way}: ${given(bad, result)}`).toEqual(said);
+        }
       }
     }
   }
+  // The JSON that a job with no `result` makes: the job is named, and holds nothing.
+  const none = Object.fromEntries(["cells", "macos"].map((name) => [name, name === "macos" ? { result: undefined } : ok]));
+  expect(JSON.stringify(none)).toBe('{"cells":{"result":"success"},"macos":{}}');
+  // With no argument and no NEEDS there is nothing to judge, and that is a failure too.
+  expect(run(process.execPath, ["tools/ci/needs-check.mjs"], { env })).toEqual({ status: 1, stdout: "", stderr: "needs-check: missing needs JSON\n" });
 }, NESTED_RUN_TIMEOUT_MS);
 
 test("needs-check rejects invalid input", () => {
@@ -77,8 +99,14 @@ const NOT_SUCCESS = ["failure", "cancelled", "skipped", "timed_out", "neutral", 
 const NOT_FAILURE = ["success", "cancelled", "skipped", "timed_out", "neutral", "", null];
 const without = (list, name) => list.filter((job) => job.name !== name);
 const twice = (list, name) => [...list, ...list.filter((job) => job.name === name)];
+const thrice = (list, name) => [...twice(list, name), ...list.filter((job) => job.name === name)];
+// The same run with one job's conclusion left out: its record holds a name and nothing else.
+// The helper `jobs` cannot make one, since it gives `verify` a conclusion when it is handed none.
+const bare = (list, name) => list.map((job) => (job.name === name ? { name } : job));
 
 test("evidence accepts a green run and a run with a single red job", () => {
+  expect(bare(jobs(), "verify").map((job) => Object.keys(job))).toEqual([...NEEDED_JOBS.map(() => ["name", "conclusion"]), ["name"]]);
+  expect(thrice(jobs(), "verify").map((job) => job.name)).toEqual([...NEEDED_JOBS, "verify", "verify", "verify"]);
   expect(assessSuccess(jobs())).toEqual([]);
   expect(assessFailure(jobs())).toEqual(["failed job count 0", "verify did not fail"]);
   // A red verify alone is not a failure run: exactly one needed job failed, no fewer.
@@ -93,12 +121,17 @@ test("evidence accepts a green run and a run with a single red job", () => {
     }
     expect(assessFailure(without(red, "verify"))).toEqual(["verify did not fail"]);
     expect(assessFailure(twice(red, "verify"))).toEqual(["verify did not fail"]);
+    expect(assessFailure(thrice(red, "verify"))).toEqual(["verify did not fail"]);
+    expect(assessFailure(bare(red, "verify"))).toEqual(["verify did not fail"]);
+    // A needed job with no conclusion did not fail: without it no job failed.
+    expect(assessFailure(bare(red, name))).toEqual(["failed job count 0", "another job was not success"]);
     // The other two needed jobs succeeded: not failed too, and not anything else.
     for (const other of NEEDED_JOBS.filter((item) => item !== name)) {
       expect(assessFailure(jobs({ [name]: "failure", [other]: "failure" }, "failure"))).toEqual(["failed job count 2"]);
       for (const conclusion of NOT_SUCCESS.filter((item) => item !== "failure")) {
         expect(assessFailure(jobs({ [name]: "failure", [other]: conclusion }, "failure"))).toEqual(["another job was not success"]);
       }
+      expect(assessFailure(bare(red, other))).toEqual(["another job was not success"]);
     }
   }
   // Nor is a run in which all three failed.
@@ -110,6 +143,8 @@ test("evidence accepts a green run and a run with a single red job", () => {
   }
   expect(assessSuccess(without(jobs(), "verify"))).toEqual(["verify count 0"]);
   expect(assessSuccess(twice(jobs(), "verify"))).toEqual(["verify count 2"]);
+  expect(assessSuccess(thrice(jobs(), "verify"))).toEqual(["verify count 3"]);
+  expect(assessSuccess(bare(jobs(), "verify"))).toEqual(["verify is undefined"]);
 });
 
 test("evidence rejects a run where a needed job is missing or has any result but success", () => {
@@ -117,6 +152,9 @@ test("evidence rejects a run where a needed job is missing or has any result but
     for (const conclusion of NOT_SUCCESS) {
       expect(assessSuccess(jobs({ [name]: conclusion }))).toEqual([`${name} is ${conclusion}`]);
     }
+    // A job with no conclusion at all is not a success either.
+    expect(Object.keys(bare(jobs(), name).find((job) => job.name === name))).toEqual(["name"]);
+    expect(assessSuccess(bare(jobs(), name))).toEqual([`${name} is undefined`]);
     expect(assessSuccess(without(jobs(), name))).toEqual([`missing ${name}`]);
     const other = NEEDED_JOBS.find((item) => item !== name);
     expect(assessFailure(without(jobs({ [other]: "failure" }, "failure"), name))).toEqual(["missing job"]);
@@ -127,6 +165,7 @@ test("evidence rejects a run where a needed job is missing or has any result but
 // reading only the first match would pass whichever of the two it did not reach.
 test("evidence refuses a run that shows a needed job more than once", () => {
   const also = { success: [], failure: ["failed job count 2"], skipped: ["another job was not success"] };
+  const alsoTwo = { ...also, failure: ["failed job count 3"] };
   for (const name of NEEDED_JOBS) {
     for (const conclusion of Object.keys(also)) {
       const extra = { name, conclusion };
@@ -138,6 +177,7 @@ test("evidence refuses a run that shows a needed job more than once", () => {
         const red = jobs({ [failedName]: "failure" }, "failure");
         expect(assessFailure([...red, extra])).toEqual([`${name} count 2`, ...also[conclusion]]);
         expect(assessFailure([extra, ...red])).toEqual([`${name} count 2`, ...also[conclusion]]);
+        expect(assessFailure([extra, ...red, extra])).toEqual([`${name} count 3`, ...alsoTwo[conclusion]]);
       }
     }
   }
@@ -145,7 +185,8 @@ test("evidence refuses a run that shows a needed job more than once", () => {
 
 // Reads the one shape that verify.yml uses: jobs at two spaces, a job's own keys at four, its
 // steps at six. It is not a YAML parser. It throws on a line it does not know and on a repeated
-// key, so that a new shape fails the tests below instead of slipping past them.
+// key, so that a new shape fails the tests below instead of slipping past them. It passes over a
+// comment line, and only one that is printable ASCII: see NOT_IN_A_COMMENT below.
 // A blank line holds nothing but spaces. JavaScript's `trim` also empties a line of spaces and
 // one of 20 other characters, so such a line after a command was passed over here. By Ruby's
 // YAML parser, 17 of the 20 are text that is folded into the command: U+00A0, U+1680, U+2000 to
@@ -197,7 +238,11 @@ function readSteps(text) {
       continue;
     }
     close();
-    if (blank || /^ *#/.test(line)) continue;
+    if (blank) continue;
+    if (/^ *#/.test(line)) {
+      if (!/^[ -~]*$/.test(line)) throw new Error("workflow: a comment that is not printable ASCII");
+      continue;
+    }
     const first = /^ {6}- ([A-Za-z_][\w-]*): (.+)$/.exec(line);
     const more = /^ {8}([A-Za-z_][\w-]*):(?: (.+))?$/.exec(line);
     if (first) {
@@ -412,6 +457,87 @@ test("the workflow reader takes a line as blank only when it holds nothing but s
     }
     // The same line between `jobs:` and the first job.
     expect(() => readWorkflow(withLine(lines.indexOf("jobs:"), `  ${mark}`))).toThrow("workflow: text before the first job");
+  }
+});
+
+// What YAML does not take in a comment, though the comment hides it from every test below. By
+// Ruby's YAML parser 63 characters there make the whole workflow a parse error: U+0000 to U+0008,
+// U+000B, U+000C, U+000E to U+001F, U+007F to U+0084, U+0086 to U+009F, U+FFFE and U+FFFF. A
+// byte that is not UTF-8 is a parse error too, and Node reads such a byte as U+FFFD, the 64th.
+// U+0085 is left out: it is a line break, which the reader refuses wherever it is. The reader's
+// rule is wider than these 64, since it takes printable ASCII alone: a tab or an accented letter
+// in a comment is valid YAML, and is refused here all the same.
+const span = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+const NOT_IN_A_COMMENT = [
+  ...span(0x00, 0x08),
+  0x0b,
+  0x0c,
+  ...span(0x0e, 0x1f),
+  ...span(0x7f, 0x84),
+  ...span(0x86, 0x9f),
+  0xfffd,
+  0xfffe,
+  0xffff,
+].map((code) => String.fromCharCode(code));
+
+test("the workflow reader passes over a comment only when it is printable ASCII", () => {
+  const text = readFileSync(`${repoRoot}/.github/workflows/verify.yml`, "utf8");
+  const lines = text.split("\n");
+  const clean = JSON.stringify(readWorkflow(text));
+  expect(NOT_IN_A_COMMENT.length).toBe(64);
+  expect(new Set(NOT_IN_A_COMMENT).size).toBe(64);
+  expect(NOT_IN_A_COMMENT.every((mark) => mark.length === 1 && !/[ -~\n\r\u0085\u2028\u2029]/.test(mark))).toBe(true);
+  const withLine = (index, line) => [...lines.slice(0, index + 1), line, ...lines.slice(index + 1)].join("\n");
+  // The places where the reader passes over a comment: a plain one, put after that line, leaves
+  // what is read as it was. Elsewhere a comment line is text that the tests compare, or the
+  // reader throws on it.
+  const passedOver = (changed) => {
+    try {
+      return JSON.stringify(readWorkflow(changed)) === clean;
+    } catch (error) {
+      if (!String(error.message).startsWith("workflow: ")) throw error;
+      return false;
+    }
+  };
+  const comment = (mark) => `        # a${mark}comment`;
+  const places = lines.flatMap((_, index) => (index < lines.length - 1 && passedOver(withLine(index, comment(" "))) ? [index] : []));
+  // Among them: after each Node part's `git clean`, and after each comment line that the workflow
+  // has, of which there are 11, all above the macos job.
+  const clean26 = lines.indexOf("        run: git clean -ffdx");
+  const clean24 = lines.lastIndexOf("        run: git clean -ffdx");
+  const own = lines.flatMap((line, index) => (/^ *#/.test(line) ? [index] : []));
+  expect(clean26).not.toBe(-1);
+  expect(clean24).not.toBe(clean26);
+  expect(own.length).toBe(11);
+  expect(own.map((index) => lines[index]).every((line) => line.startsWith("  # "))).toBe(true);
+  expect(lines[own.at(-1) + 1]).toBe("  macos:");
+  for (const index of [clean26, clean24, ...own]) expect(places).toContain(index);
+  // In every such place, each of the 64 in a comment makes the reader throw.
+  for (const mark of NOT_IN_A_COMMENT) {
+    for (const index of places) {
+      expect(() => readWorkflow(withLine(index, comment(mark)))).toThrow("workflow: a comment that is not printable ASCII");
+    }
+  }
+  // The same wherever the comment starts and wherever in it the character is, and for one put
+  // into a comment that the workflow already has.
+  const shapes = [(mark) => `#${mark}`, (mark) => `  # a comment${mark}`, (mark) => `      #${mark} a comment`, (mark) => `         # ${mark}`];
+  for (const shape of shapes) {
+    for (const index of [clean26, clean24]) {
+      expect(passedOver(withLine(index, shape("")))).toBe(true);
+      for (const mark of NOT_IN_A_COMMENT) {
+        expect(() => readWorkflow(withLine(index, shape(mark)))).toThrow("workflow: a comment that is not printable ASCII");
+      }
+    }
+  }
+  for (const index of own) {
+    for (const mark of NOT_IN_A_COMMENT) {
+      const changed = lines.map((line, at) => (at === index ? `${line.slice(0, 6)}${mark}${line.slice(6)}` : line)).join("\n");
+      expect(() => readWorkflow(changed)).toThrow("workflow: a comment that is not printable ASCII");
+    }
+  }
+  // The rule is printable ASCII, so a tab and an accented letter are refused as well.
+  for (const mark of ["\t", "\u00e9"]) {
+    expect(() => readWorkflow(withLine(clean24, comment(mark)))).toThrow("workflow: a comment that is not printable ASCII");
   }
 });
 
