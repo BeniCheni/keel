@@ -16,7 +16,7 @@ pnpm --dir tools/elenchus --ignore-workspace install --frozen-lockfile
 
 pnpm records no integrity hash for a Git dependency, so the full commit in `package.json` and `pnpm-lock.yaml` is what pins elenchus.
 
-elenchus has no built code in Git, so pnpm builds it the first time a machine's pnpm store gets that commit: inside its copy of elenchus it runs `npm install`, which gets elenchus's own development dependencies (`typescript`, `vitest`, `@types/node` and theirs) from npm's registry or cache, and elenchus's `prepare` script, which runs `tsc`. None of those packages stays under `tools/elenchus/node_modules`.
+elenchus has no built code in Git, so pnpm builds it the first time a machine's pnpm store gets that commit: inside its copy of elenchus it runs `npm install`, which gets from npm's registry or cache the five packages that elenchus needs when it runs and its development dependencies (`typescript`, `vitest`, `@types/node` and theirs), and elenchus's `prepare` script, which runs `tsc`. The development-only packages go with that copy when the build is done. What stays under `tools/elenchus/node_modules` is elenchus and those five, which pnpm installs itself from this folder's lockfile.
 
 ## The two commands seats run
 
