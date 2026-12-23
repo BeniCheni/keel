@@ -22,7 +22,8 @@
 import { MadeUpReview, MODELS, OTHER_LOGIN } from "./made-up-review.mjs";
 
 const { FABLE, OPUS, SONNET, SOL } = MODELS;
-const PASSES = { passes: true };
+// Each case has an expectation of its own: one that two cases held could be changed for both through either.
+const passes = () => ({ passes: true });
 const fixed = (...ids) => Object.fromEntries(ids.map((id) => [id, { status: "fixed" }]));
 const codexSeat = { vendor: "codex", runtime: "Codex", model: SOL, effort: "high" };
 
@@ -58,19 +59,19 @@ export function buildCases() {
     return finish(r);
   };
 
-  add("1", "one round: 0, 1, 1.5, 1.7, 2, 2.5, 3", oneRound("1"), PASSES, { readBack: true });
+  add("1", "one round: 0, 1, 1.5, 1.7, 2, 2.5, 3", oneRound("1"), passes(), { readBack: true });
 
   {
     const r = opened("2", { findings: {} });
     r.post("1.7");
-    add("2", "no finding, and an empty 1.7", finish(r), PASSES, { readBack: true });
+    add("2", "no finding, and an empty 1.7", finish(r), passes(), { readBack: true });
   }
   {
     const r = opened("3");
     rework(r, "F1");
     r.post("2", { open: { F2: "should-fix" } });
     rework(r, "F2");
-    add("3", "second round sent by Pass 2", finish(r), PASSES, { readBack: true });
+    add("3", "second round sent by Pass 2", finish(r), passes(), { readBack: true });
   }
   {
     const r = opened("4");
@@ -78,14 +79,14 @@ export function buildCases() {
     r.post("2");
     r.post("2.5", { open: { F2: "should-fix" } });
     rework(r, "F2");
-    add("4", "second round sent by Pass 2.5", finish(r), PASSES, { readBack: true });
+    add("4", "second round sent by Pass 2.5", finish(r), passes(), { readBack: true });
   }
   {
     const r = opened("5", { findings: { F1: "blocking" } });
     rework(r, "F1");
     r.post("1", { open: { F2: "should-fix" } });
     rework(r, "F2");
-    add("5", "redesign: round one, fresh Pass 1, round two", finish(r), PASSES, { readBack: true });
+    add("5", "redesign: round one, fresh Pass 1, round two", finish(r), passes(), { readBack: true });
   }
   {
     const r = opened("6", { build: "codex" });
@@ -95,7 +96,7 @@ export function buildCases() {
     rework(r, "F2");
     r.post("2.5");
     r.post("3");
-    add("6", "Codex builds, Claude reviews, Pass 2.5 sends one round back", r, PASSES, { readBack: true });
+    add("6", "Codex builds, Claude reviews, Pass 2.5 sends one round back", r, passes(), { readBack: true });
   }
   {
     const r = opened("7");
@@ -103,7 +104,7 @@ export function buildCases() {
     r.commit();
     r.mergeMain();
     r.post("1.7", { set: fixed("F1") });
-    add("7", "main merged in during round one, and listed", finish(r), PASSES, { readBack: true });
+    add("7", "main merged in during round one, and listed", finish(r), passes(), { readBack: true });
   }
   {
     const r = opened("8");
@@ -177,7 +178,7 @@ export function buildCases() {
     const r = opened("13b");
     r.commit("claude", { committer: r.identities.codex });
     r.post("1.7", { set: fixed("F1") });
-    add("13b", "a commit Claude wrote and Codex committed, under a Claude 1.7 record", finish(r), PASSES, { readBack: true });
+    add("13b", "a commit Claude wrote and Codex committed, under a Claude 1.7 record", finish(r), passes(), { readBack: true });
   }
   {
     const r = opened("13c");
@@ -341,7 +342,7 @@ export function buildCases() {
     {
       const r = openHigh("27b");
       r.post("3", { set: fixed("F1") });
-      add("27b", "a High still open at 2.5: Pass 3 gives it fixed", r, PASSES, { readBack: true });
+      add("27b", "a High still open at 2.5: Pass 3 gives it fixed", r, passes(), { readBack: true });
     }
   }
   {
@@ -357,7 +358,7 @@ export function buildCases() {
     rework(r, "F1");
     r.post("2", { open: { F2: "should-fix" } });
     rework(r, "F2");
-    add("22b", "round two's Pass 2 re-read missing", finish(r, "2.5"), PASSES, { gap: true });
+    add("22b", "round two's Pass 2 re-read missing", finish(r, "2.5"), passes(), { gap: true });
   }
   {
     const r = opened("22c");
@@ -375,7 +376,7 @@ export function buildCases() {
     r.post("2", { open: { F2: "blocking" } });
     rework(r, "F2");
     r.post("1");
-    add("22d", "a Codex build's Pass 2 does not record again after a redesign that opens no id it lacks", finish(r, "2.5"), PASSES, { gap: true });
+    add("22d", "a Codex build's Pass 2 does not record again after a redesign that opens no id it lacks", finish(r, "2.5"), passes(), { gap: true });
   }
   {
     const r = opened("23");
@@ -492,7 +493,7 @@ export function buildCases() {
     r.post("1", { open: { F1: "should-fix" } });
     r.post("1.5");
     rework(r, "F1");
-    add("28b", "a brief committed before Pass 0's record", finish(r), PASSES, { readBack: true });
+    add("28b", "a brief committed before Pass 0's record", finish(r), passes(), { readBack: true });
   }
   {
     const r = review("29a");
@@ -502,7 +503,7 @@ export function buildCases() {
     r.post("1", { open: { F1: "should-fix" }, coverage: { total: paths.length, reviewed: 0, skipped: paths.map((path) => ({ path, reason: "made-up reason" })) } });
     r.post("1.5");
     rework(r, "F1");
-    add("29a", "Pass 1 skips every file, with reasons", finish(r), PASSES, { gap: true });
+    add("29a", "Pass 1 skips every file, with reasons", finish(r), passes(), { gap: true });
   }
   {
     const r = review("29b");
@@ -513,7 +514,7 @@ export function buildCases() {
     r.post("1", { open: { F1: "should-fix" } });
     r.post("1.5");
     rework(r, "F1");
-    add("29b", "Claude reviews Claude's build, with 2.5 on the builder's model", finish(r), PASSES, { gap: true });
+    add("29b", "Claude reviews Claude's build, with 2.5 on the builder's model", finish(r), passes(), { gap: true });
   }
   for (const [part, times, step] of [["a", 2, "0"], ["b", 3, "escalate to Beni"]]) {
     const r = review(`30${part}`);
@@ -538,7 +539,7 @@ export function buildCases() {
       r.post("1", { open: { F1: "should-fix" } });
       r.post("1.5");
       rework(r, "F1");
-      add(`31${part}`, `the seats as AGENTS.md pins them: ${title}`, finish(r), PASSES, { readBack: true });
+      add(`31${part}`, `the seats as AGENTS.md pins them: ${title}`, finish(r), passes(), { readBack: true });
     }
   }
   {
@@ -561,26 +562,26 @@ export function buildCases() {
       r.post("3");
       return r;
     };
-    const withNotice = { passes: true, notice: ["record replacement"] };
+    const withNotice = () => ({ passes: true, notice: ["record replacement"] });
     {
       const { r } = redesign("32a", { sentBy: "2" });
       r.post("1.7", { correct: true });
-      add("32a", "a redesign sent by Pass 2 on a Claude build opens a finding and needs no commit", recordAgain(r), withNotice, { readBack: true, allowed: true });
+      add("32a", "a redesign sent by Pass 2 on a Claude build opens a finding and needs no commit", recordAgain(r), withNotice(), { readBack: true, allowed: true });
     }
     {
       const { r } = redesign("32b", { sentBy: "2.5" });
       r.post("1.7", { correct: true });
-      add("32b", "a redesign sent by 2.5 on a Claude build opens a finding and needs no commit", recordAgain(r), withNotice, { readBack: true, allowed: true });
+      add("32b", "a redesign sent by 2.5 on a Claude build opens a finding and needs no commit", recordAgain(r), withNotice(), { readBack: true, allowed: true });
     }
     {
       const { r } = redesign("32c", { build: "codex", sentBy: "2.5" });
       r.post("1.7", { correct: true });
-      add("32c", "a redesign sent by 2.5 on a Codex build opens a finding and needs no commit", recordAgain(r), withNotice, { readBack: true, allowed: true });
+      add("32c", "a redesign sent by 2.5 on a Codex build opens a finding and needs no commit", recordAgain(r), withNotice(), { readBack: true, allowed: true });
     }
     {
       const { r } = redesign("32d", { build: "codex", sentBy: "2.5", opens: {} });
       // The fresh Pass 1 repeats the id that Pass 2.5 opened, which Pass 2's record predates, so Pass 2's preflight meets the allowed FAIL here too.
-      add("32d", "a redesign sent by 2.5 on a Codex build opens no finding, so 1.7 needs no correction", recordAgain(r), PASSES, { readBack: true, allowed: true });
+      add("32d", "a redesign sent by 2.5 on a Codex build opens no finding, so 1.7 needs no correction", recordAgain(r), passes(), { readBack: true, allowed: true });
     }
     {
       const { r } = redesign("33a", { sentBy: "2" });

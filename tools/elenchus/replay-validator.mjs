@@ -128,7 +128,9 @@ export function validatorCases(config, repo) {
   // Each case keeps its `input` and what it needs of the repository (`prepare`), so that the
   // validator's command line can be given the same comment (replay-command.mjs).
   // `wrap` puts text around the comment, and `body` is a comment that holds no record of the event's at all.
-  const single = (label, event, expect, { change = () => {}, wrap = (text) => text, body, pass = event.pass, pr = event.record.pr, head = event.after.head } = {}) => {
+  const single = (label, event, reasons, { change = () => {}, wrap = (text) => text, body, pass = event.pass, pr = event.record.pr, head = event.after.head } = {}) => {
+    // Each case has a list of its own, and so has each comment made from it below: one list held by two could be changed for both through either.
+    const expect = [...reasons];
     const input = { text: body ?? wrap(bent(event, change)), pr, pass, head };
     const runOn = (given) => (using, validator = shipped) => validator.validate(given, { config, conditions: using });
     // The same comment with one other field moved to another good value, to be judged as this one is.
@@ -146,7 +148,7 @@ export function validatorCases(config, repo) {
         value.move(moved);
         if (JSON.stringify(moved) === JSON.stringify(record)) continue;
         const given = { text: wrap(commentBody(event.pass, moved)), pr, pass, head };
-        crossed.push({ label: `${label}, with ${value.name}`, value: value.name, expect, input: given, run: runOn(given) });
+        crossed.push({ label: `${label}, with ${value.name}`, value: value.name, expect: [...expect], input: given, run: runOn(given) });
       }
       return crossed;
     };
@@ -517,7 +519,7 @@ export function validatorCases(config, repo) {
       };
       cases.push({
         label: `${label}, on a ${build === "claude" ? "Claude" : "Codex"} build`,
-        expect,
+        expect: [...expect],
         input,
         prepare,
         // Its commits are in the temporary repository, so the validator starts Git for it.

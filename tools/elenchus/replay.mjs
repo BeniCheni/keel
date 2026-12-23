@@ -20,7 +20,8 @@
  * weaker in turn, set against the spec's list. Each has to make a difference:
  * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
- * its cases anew, so none reads a case that another has touched; the temporary repository is
+ * its cases anew, so none reads a case that another has touched, and a line of the plain run walks
+ * two builds and names any object that both hold and that is not frozen; the temporary repository is
  * shared, so two controls repeat the plain run, one after the validator's cases and one after
  * every mutant: a line that differs there is state that one run left for the next, and the
  * command exits 1.
@@ -39,6 +40,7 @@ import { makeRepo } from "./made-up-repo.mjs";
 import { parseConfig, repoRoot } from "./pinned.mjs";
 import { buildCases } from "./replay-cases.mjs";
 import { crossCheck, crossCheckConfig, crossCheckLinked, crossCheckValidator } from "./replay-command.mjs";
+import { isolationLine, spoil } from "./replay-isolation.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
@@ -202,12 +204,14 @@ async function command() {
 }
 
 const differing = (lines) => lines.filter((line) => !line.ok);
+/** Two builds of the cases and of the validator's comments, walked for an object that both hold. Nothing is run on them. */
+const isolation = () => [isolationLine(() => ({ cases: buildCases(), comments: validatorCases(config, repo) }))];
 
 async function replay() {
   const parts = await reviews(config);
   const own = comments();
   const validator = [...judgeValidator(own), ...exhaustive(), ...names()];
-  const all = [...linesOf(parts), ...validator, ...(await command())];
+  const all = [...linesOf(parts), ...validator, ...(await command()), ...isolation()];
   for (const line of all) show(line);
   const differences = differing(all).length;
   console.log("");
@@ -221,7 +225,7 @@ async function replay() {
 
 async function mutants() {
   const before = await reviews(config);
-  const clean = [...linesOf(before), ...judgeValidator(comments())];
+  const clean = [...linesOf(before), ...judgeValidator(comments()), ...isolation()];
   if (differing(clean).length) {
     for (const line of differing(clean)) show(line);
     console.log("the replay does not pass as it stands, so no mutant proves anything");
@@ -355,10 +359,10 @@ async function mutants() {
     }
   }
   // No run may read what another built. The last run's own cases and comments are spoiled here,
-  // each given a result that nothing produces, and the control that follows has to differ on no line.
-  for (const item of built.cases) item.expect = { step: "spoiled" };
-  for (const item of built.comments) item.expect = ["spoiled"];
-  if (!(await control("after every mutant and with the last run's own cases spoiled, with the validator's cases", true))) return false;
+  // first inside each expectation and then the expectation itself, each given a result that
+  // nothing produces, and the control that follows has to differ on no line.
+  spoil(built.cases, built.comments);
+  if (!(await control("after every mutant and with the last run's own cases spoiled, inside each expectation and as a whole, with the validator's cases", true))) return false;
   console.log("");
   console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
   return survived === 0;
