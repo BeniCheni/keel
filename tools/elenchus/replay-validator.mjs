@@ -38,9 +38,9 @@ function bent(event, change = () => {}) {
  * first Pass 1 at `first`; then f1, the merge of `main`, and round one's record; then f2, f3 and
  * round two's record; then one more commit that no record has.
  */
-function rounds(build, { otherFix = false, otherFirstFix = false, otherSeat = false, fixBy } = {}) {
+function rounds(build, { otherFix = false, otherFirstFix = false, otherSeat = false, fixBy, committedBy } = {}) {
   const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherFirstFix ? ", a first fix by the other vendor" : ""}${
-    otherSeat ? ", a record by the other vendor" : ""}${fixBy ? `, a fix by ${fixBy}` : ""}`;
+    otherSeat ? ", a record by the other vendor" : ""}${fixBy ? `, a fix by ${fixBy}` : ""}${committedBy ? `, a fix committed by ${committedBy}` : ""}`;
   const review = new MadeUpReview({ name, build });
   review.commit();
   review.post("0");
@@ -53,7 +53,7 @@ function rounds(build, { otherFix = false, otherFirstFix = false, otherSeat = fa
   const one = review.post(REWORK, { set: fixed("F1") });
   review.post("2", { open: { F2: "should-fix" } });
   const f2 = review.commit();
-  const f3 = review.commit(otherFix ? review.other : build, fixBy ? { author: fixBy } : {});
+  const f3 = review.commit(otherFix ? review.other : build, { ...(fixBy ? { author: fixBy } : {}), ...(committedBy ? { committer: committedBy } : {}) });
   const two = review.post(REWORK, { set: fixed("F2"), ...(otherSeat ? { seat: seatOf(review.other) } : {}) });
   const later = review.commit();
   return { review, build, first: read.record.output_sha, stale, f1, merge, f2, f3, one, two, later };
@@ -166,6 +166,23 @@ export function validatorCases(config, repo) {
   single("a Pass 1 record given as Pass 2's", read, ["pass"], { pass: "2" });
   single("a Pass 2 record with coverage, given as Pass 2.5's", two, ["pass"], { pass: "2.5", change: set("coverage", read.record.coverage) });
   single("a Pass 2 record given as Pass 1.7's, with no more arguments", two, ["chain-arguments", "pass"], { pass: REWORK });
+  // Which rules a record is held to follows the pass it is checked as, not the pass it names. The two are one in every
+  // other case, so these give a record of each kind to a pass of another kind.
+  single("a Pass 1.7 record given as Pass 2's", posted[REWORK], ["no-commits", "pass", "same-sha"], { pass: "2" });
+  single("a Pass 1.7 record given as Pass 1's", posted[REWORK], ["coverage", "no-commits", "pass", "same-sha"], { pass: "1" });
+  single("a Pass 1.7 record given as Pass 1.5's", posted[REWORK], ["brief-findings", "brief-verdict", "no-commits", "pass", "same-sha"], { pass: "1.5" });
+  single("a Pass 1 record given as Pass 1.5's", read, ["brief-fields", "brief-findings", "brief-verdict", "pass"], { pass: "1.5" });
+  single("a Pass 2 record given as Pass 0's", two, ["brief-findings", "brief-verdict", "pass"], { pass: "0" });
+  single("a Pass 1.5 brief given as Pass 1's", posted["1.5"], ["coverage", "pass"], { pass: "1" });
+  single("a Pass 1.5 brief given as Pass 2's", posted["1.5"], ["pass"], { pass: "2" });
+  single("a Pass 0 brief given as Pass 1.7's, with no more arguments", posted["0"], ["chain-arguments", "pass"], { pass: REWORK });
+  // `posted_by` is the login, and no other field stands in for it.
+  single("posted_by another login, under a route that BeniCheni confirmed", two, ["confirmed-by", "posted-by"], {
+    change: (record) => {
+      record.posted_by = OTHER_LOGIN;
+      record.route.confirmed_by = "BeniCheni";
+    },
+  });
   single("a pass written 2.50, which .elenchus.json does not have", synthesis, ["pass-configured"], { change: set("pass", "2.50"), pass: "2.50" });
   single("a pass written 01, which .elenchus.json does not have", read, ["pass-configured"], { change: set("pass", "01"), pass: "01" });
   for (const [name, event] of [["Pass 2", two], ["Pass 3", ruling]]) single(`${name} without coverage`, event, [], { change: drop("coverage") });
@@ -429,6 +446,16 @@ export function validatorCases(config, repo) {
     chain("an earlier Pass 1.7 record under the other vendor's runtime, model and effort", g, ["chain-runtime"], {
       one: (record) => Object.assign(record, { runtime: seatOf(other).runtime, model: seen(seatOf(other).model), effort: seen(seatOf(other).effort) }),
     });
+    // The runtimes are those of the vendor the command is given, not of the vendor whose runtime the comment names:
+    // with one record and no earlier one, nothing else in the chain is under the builder's runtime.
+    chain("a first Pass 1.7 record under the other vendor's runtime, model and effort", g, ["chain-runtime"], {
+      comments: [bent(g.one, (record) => Object.assign(record, { runtime: seatOf(other).runtime, model: seen(seatOf(other).model), effort: seen(seatOf(other).effort) }))],
+      head: g.merge,
+    });
+    chain("two Pass 1.7 records, both under the other vendor's runtime, model and effort", g, ["chain-runtime"], {
+      one: (record) => Object.assign(record, { runtime: seatOf(other).runtime, model: seen(seatOf(other).model), effort: seen(seatOf(other).effort) }),
+      two: (record) => Object.assign(record, { runtime: seatOf(other).runtime, model: seen(seatOf(other).model), effort: seen(seatOf(other).effort) }),
+    });
     // An earlier Pass 1.7 record that stands is held to each rule a record can break by itself.
     // The same change in the record under check is refused under the rule's own name, and one that
     // a later comment with the same two SHAs replaces is not held to it, so a correction clears it.
@@ -504,6 +531,21 @@ export function validatorCases(config, repo) {
     chain("a commit under the builder's address with another name", rounds(build, { fixBy: `Someone <${authorAddress}` }), ["chain-authors"]);
     chain("a commit by the other vendor in round one, under the builder's record", rounds(build, { otherFirstFix: true }), ["chain-authors"]);
     chain("a commit under the builder's identity written in lower case", rounds(build, { fixBy: g.review.identities[build].toLowerCase() }), ["chain-authors"]);
+    // The chain ends at its last record that can be read, which is the comment under check in every other case.
+    // Where that comment's own SHAs or list cannot be read, the chain is the earlier records alone, and they end short of the head.
+    chain("a comment under check whose commits is not a list, after a good first record", g, ["chain-end", "schema"], { two: (record) => { record.commits = "none"; } });
+    chain("a comment under check without an input_sha, after a good first record", g, ["chain-end", "schema"], { two: (record) => { delete record.input_sha; } });
+    chain("a first comment under check whose commits is not a list", g, ["schema"], { comments: [bent(g.one, (record) => { record.commits = "none"; })], head: g.merge });
+    // Who wrote a commit and who committed it are two things, and only the first is held to the vendor's authors.
+    // In every other made-up commit the two are one identity, so these four are the ones that tell them apart.
+    const [mine, theirs] = [g.review.identities[build], g.review.identities[build === "claude" ? "codex" : "claude"]];
+    chain("a commit that the builder's vendor wrote and the other vendor committed", rounds(build, { committedBy: theirs }), []);
+    chain("a commit that the builder's vendor wrote and someone under another name and address committed", rounds(build, { committedBy: `Someone <${authorAddress.replace("noreply", "someone")}` }), []);
+    chain("a commit that the other vendor wrote and the builder's vendor committed", rounds(build, { otherFix: true, committedBy: mine }), ["chain-authors"]);
+    chain("a commit that someone under another name and address wrote and the builder's vendor committed", rounds(build, { fixBy: `Someone <${authorAddress.replace("noreply", "someone")}`, committedBy: mine }), ["chain-authors"]);
+    // The author is the one the commit holds, not one that a mailmap in the clone gives it.
+    chain("a commit by the other vendor that a mailmap gives the builder's identity", rounds(build, { otherFix: true }), ["chain-authors"], { stray: { kind: "mailmap", from: theirs, to: mine } });
+    chain("the builder's commits, which a mailmap gives the other vendor's identity", g, [], { stray: { kind: "mailmap", from: mine, to: theirs } });
     chain("a Pass 1.7 record checked for the builder's vendor with a capital letter", g, ["chain-arguments"], { vendor: build === "claude" ? "Claude" : "Codex" });
     // Three records again: every earlier comment is checked, and every record that stands, not only the first or the last.
     const also = (text, change) => text.replace(/```json\n([^]*?)\n```\n$/, (_, block) => {

@@ -168,6 +168,19 @@ export function buildCases() {
     r.post("1.7", { set: fixed("F1") });
     add("13", "Codex's commit under a Claude 1.7 record", finish(r), { fail: ["authors"] });
   }
+  // Who wrote a commit and who committed it are two things. Elenchus and the validator both hold the first to the vendor's authors.
+  {
+    const r = opened("13b");
+    r.commit("claude", { committer: r.identities.codex });
+    r.post("1.7", { set: fixed("F1") });
+    add("13b", "a commit Claude wrote and Codex committed, under a Claude 1.7 record", finish(r), PASSES, { readBack: true });
+  }
+  {
+    const r = opened("13c");
+    r.commit("codex", { committer: r.identities.claude });
+    r.post("1.7", { set: fixed("F1") });
+    add("13c", "a commit Codex wrote and Claude committed, under a Claude 1.7 record", finish(r), { fail: ["authors"], refused: ["chain-authors"] });
+  }
   {
     // A pass that does not write pushes a commit and lists it. The commit is by that pass's vendor.
     const pushes = (r, pass, vendor, options = {}) => {
@@ -271,6 +284,16 @@ export function buildCases() {
     r.commit();
     r.post("0", { login: OTHER_LOGIN });
     add("18", "a record posted by another login", r, { notice: ["record_authors"], step: "0" });
+  }
+  {
+    // The other way round: the login is the one that may post, and the record's own `posted_by` names another.
+    const r = review("18b");
+    r.commit();
+    r.post("0", { extra: { posted_by: OTHER_LOGIN } });
+    r.post("1", { open: { F1: "should-fix" } });
+    r.post("1.5");
+    rework(r, "F1");
+    add("18b", "a record whose posted_by names another login, posted by the login that may post", finish(r), { fail: ["posted_by"] });
   }
   {
     const r = opened("19a");

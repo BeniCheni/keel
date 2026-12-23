@@ -1,8 +1,10 @@
 /**
  * The validator with one part changed. Each entry is one exact edit of `validator.mjs` as it
  * ships: a value it accepts taken away or one it refuses let in, a field or a pass left out, a
- * comparison loosened. The replay loads the edited text as a module and runs the validator's own
- * cases on it (replay-validator.mjs); a part that no case holds prints `SURVIVED`.
+ * comparison loosened, or one of two facts read in place of the other where most made-up records
+ * and commits hold the two as one value (the twin facts, near the end). The replay loads the
+ * edited text as a module and runs the validator's own cases on it (replay-validator.mjs); a part
+ * that no case holds prints `SURVIVED`.
  *
  * Some changes are left out, each because no case can tell it from the validator as it ships:
  * - nothing a caller sees moves: `<first>` without `<vendor>` is refused under chain-arguments
@@ -56,6 +58,17 @@ const OWN_CHECK = [["pr", "ctx.record.pr === ctx.args.pr ?"], ["pass", "ctx.reco
 const RECOMMENDED_IS = "return RECOMMENDED_BY.includes(value) ? []";
 const CONFIRMED_IS = "return CONFIRMED_BY.includes(value) ? []";
 const trimmed = "(typeof value === \"string\" ? value.trim() : value)";
+// The lines that the twin-fact edits below share.
+const LOG_FORMAT = '"--format=%H%x09%an <%ae>"';
+const LOG_CALL = 'askGit(ctx, ["log", "--format=%H%x09%an <%ae>", key,';
+const RANGE = "const key = `${record.input_sha}..${record.output_sha}`.toLowerCase();";
+const EARLIER_AS = "const theirs = { ...ctx, record, vendor: vendorOf(ctx.config, record.runtime) };";
+const DOES_NOT_WRITE = 'const doesNotWrite = (ctx) => hasRecord(ctx) && (ctx.pass?.seat_kind === "read-only" || ctx.pass?.seat_kind === "none");';
+const CHAIN_START = "if (!first || sameSha(first.record.input_sha, ctx.args.first)) return [];";
+const CHAIN_LINK = "if (sameSha(entry.record.input_sha, before.record.output_sha)) return [];";
+const CHAIN_END = "if (!last || sameSha(last.record.output_sha, ctx.args.head)) return [];";
+const NEXT_LISTED = "if (listedValues(ctx.config, vendor, table).requested.has(next[field])) continue;";
+const SOURCES = '...wrongSource(ctx, "model"), ...wrongSource(ctx, "effort")],';
 
 export const PARTS = [
   // The comment's block and the record's shape.
@@ -276,6 +289,73 @@ export const PARTS = [
   part("brief-findings", "a brief may hold a finding that is not open", "if (Array.isArray(findings) && findings.length === 0) return [];", 'if (Array.isArray(findings) && findings.every((finding) => finding?.status !== "open")) return [];'),
   part("coverage", "a list will do for a coverage", "isObject(ctx.record.coverage) ? [] : [`pass", "(isObject(ctx.record.coverage) || Array.isArray(ctx.record.coverage)) ? [] : [`pass"),
   part("source", "an observed value that is left out counts as unseen", 'const expected = value.observed === null ? "not reported" : "session";', 'const expected = value.observed == null ? "not reported" : "session";'),
+  // Twin facts: two things that hold one value in most made-up records and commits, so that a validator which
+  // reads the wrong one of the two is told from this one only by the cases that pull them apart.
+  // Who wrote a commit and who committed it; the author as the commit holds it and as a mailmap gives it.
+  part("chain-authors", "the committer is read in place of the author", LOG_FORMAT, '"--format=%H%x09%cn <%ce>"'),
+  part("chain-authors", "the author's name is read with the committer's address", LOG_FORMAT, '"--format=%H%x09%an <%ce>"'),
+  part("chain-authors", "the committer's name is read with the author's address", LOG_FORMAT, '"--format=%H%x09%cn <%ae>"'),
+  part("chain-authors", "the author is read as a mailmap gives it", LOG_FORMAT, '"--format=%H%x09%aN <%aE>"'),
+  // The vendor the command is given, the vendor whose runtime the comment under check names, and the vendor of each record's own runtime.
+  part("chain-runtime", "held to the runtimes of the vendor that the comment under check names", "const runtimes = ctx.config.vendors[ctx.args.vendor].runtimes;", "const runtimes = ctx.vendor?.vendor.runtimes ?? [];"),
+  part("chain-authors", "held to the authors of the vendor that the comment under check names", "const authors = ctx.config.vendors[ctx.args.vendor].authors;", "const authors = ctx.vendor?.vendor.authors ?? [];"),
+  part("earlier-records", "an earlier record's model and effort are held to the vendor that the comment under check names", EARLIER_AS, "const theirs = { ...ctx, record };"),
+  part("earlier-records", "the comment under check is held to the rules again in place of each earlier record", EARLIER_AS, "const theirs = { ...ctx };"),
+  part("model and effort", "held to the vendor the command is given, where it is given one", "vendor: record ? vendorOf(config, record.runtime) : null,",
+    "vendor: record ? (input.vendor && Object.hasOwn(config.vendors, input.vendor) ? { name: input.vendor, vendor: config.vendors[input.vendor] } : vendorOf(config, record.runtime)) : null,"),
+  part("chain-authors", "the authors of every vendor are taken", "const authors = ctx.config.vendors[ctx.args.vendor].authors;", "const authors = Object.values(ctx.config.vendors).flatMap((entry) => entry.authors);"),
+  part("chain-runtime", "the runtimes of every vendor are taken", "const runtimes = ctx.config.vendors[ctx.args.vendor].runtimes;", "const runtimes = Object.values(ctx.config.vendors).flatMap((entry) => entry.runtimes);"),
+  part("briefs", "a brief is told by a pass whose seat kind is none", "const isBrief = (ctx) => hasRecord(ctx) && BRIEF_PASSES.includes(ctx.args.pass);", 'const isBrief = (ctx) => hasRecord(ctx) && ctx.pass?.seat_kind === "none";'),
+  // The pass a record is checked as and the pass it names.
+  part("pass", "the pass's configuration is looked up by the pass the record names", "pass: config.passes.find(({ id }) => id === input.pass) ?? null,", "pass: config.passes.find(({ id }) => id === (record?.pass ?? input.pass)) ?? null,"),
+  part("briefs", "a brief is told by the pass the record names", "const isBrief = (ctx) => hasRecord(ctx) && BRIEF_PASSES.includes(ctx.args.pass);", "const isBrief = (ctx) => hasRecord(ctx) && BRIEF_PASSES.includes(ctx.record.pass);"),
+  part("chain-arguments", "a Pass 1.7 record is told by the pass the record names", "const isRework = (ctx) => hasRecord(ctx) && ctx.args.pass === REWORK_PASS;", "const isRework = (ctx) => hasRecord(ctx) && ctx.record.pass === REWORK_PASS;"),
+  part("no-commits and same-sha", "not asked of a record that names Pass 1.7", DOES_NOT_WRITE, DOES_NOT_WRITE.replace("hasRecord(ctx) &&", "hasRecord(ctx) && ctx.record.pass !== REWORK_PASS &&")),
+  // The order the earlier comments are given in, which is the order they were posted in.
+  part("standing", "the earlier comments are read last first", "const earlier = ctx.earlier.map((item, index) => ({", "const earlier = [...ctx.earlier].reverse().map((item, index) => ({"),
+  // The PR given and the PR that the comment under check names.
+  part("earlier-records", "an earlier comment's PR is compared with the record's pr, not with the PR given", "if (entry.record && entry.record.pr !== ctx.args.pr)", "if (entry.record && entry.record.pr !== ctx.record.pr)"),
+  // A record's two SHAs, the head, <first>, and the other records' SHAs.
+  part("output-sha", "output_sha is compared with <first> where one is given", "sameSha(ctx.record.output_sha, ctx.args.head) ? [] : [`output_sha", "sameSha(ctx.record.output_sha, ctx.args.first ?? ctx.args.head) ? [] : [`output_sha"),
+  part("same-sha", "input_sha is compared with the head, not with output_sha", "sameSha(ctx.record.input_sha, ctx.record.output_sha)\n          ? []", "sameSha(ctx.record.input_sha, ctx.args.head)\n          ? []"),
+  part("chain-start", "the first record's output_sha is compared", CHAIN_START, "if (!first || sameSha(first.record.output_sha, ctx.args.first)) return [];"),
+  part("chain-start", "compared with the head, not with <first>", CHAIN_START, "if (!first || sameSha(first.record.input_sha, ctx.args.head)) return [];"),
+  part("chain-start", "the last record is taken as the first", "const first = chainOf(ctx).standing[0];", "const first = chainOf(ctx).standing.at(-1);"),
+  part("chain-link", "compared with where the record before started", CHAIN_LINK, "if (sameSha(entry.record.input_sha, before.record.input_sha)) return [];"),
+  part("chain-link", "the record's own end is compared", CHAIN_LINK, "if (sameSha(entry.record.output_sha, before.record.output_sha)) return [];"),
+  part("chain-link", "each record is compared with the first, not with the one before", "const before = standing[index];", "const before = standing[0];"),
+  part("chain-end", "the last record's input_sha is compared", CHAIN_END, "if (!last || sameSha(last.record.input_sha, ctx.args.head)) return [];"),
+  part("chain-end", "the first record is taken as the last", "const last = chainOf(ctx).standing.at(-1);", "const last = chainOf(ctx).standing[0];"),
+  part("chain-end", "the head is compared with where the comment under check ends, whichever record is last", CHAIN_END, "if (!last || sameSha(ctx.record.output_sha, ctx.args.head)) return [];"),
+  part("chain-start", "<first> is compared with where the comment under check starts", CHAIN_START, "if (!first || sameSha(ctx.record.input_sha, ctx.args.first)) return [];"),
+  part("chain-commits", "three dots in the range, which also print what the start has and the end lacks", LOG_CALL, LOG_CALL.replace("key,", 'key.replace("..", "..."),')),
+  part("chain-commits", "every record's range starts at <first>", RANGE, "const key = `${ctx.args.first}..${record.output_sha}`.toLowerCase();"),
+  part("chain-commits", "every record's range ends at <head>", RANGE, "const key = `${record.input_sha}..${ctx.args.head}`.toLowerCase();"),
+  part("chain-commits", "what is on main is what <first> holds, not origin/main", 'key, "--not", originMain(ctx).sha]);', 'key, "--not", ctx.args.first]);'),
+  part("chain-commits", "only first parents are followed", LOG_CALL, LOG_CALL.replace('"log",', '"log", "--first-parent",')),
+  part("chain-commits", "merges are not counted", LOG_CALL, LOG_CALL.replace('"log",', '"log", "--no-merges",')),
+  part("chain-commits", "every earlier record is held to the list of the comment under check", "const counted = listed(entry).map(", "const counted = (entry.own ? listed(entry) : ctx.record.commits).map("),
+  part("chain-commits", "every record is held to the range of the comment under check", "const owed = owedBy(ctx, entry.record);\n          if (owed.error)", "const owed = owedBy(ctx, ctx.record);\n          if (owed.error)"),
+  part("chain-authors", "every record's authors are read from the range of the comment under check", "owedBy(ctx, entry.record).commits\n            .filter(({ author })", "owedBy(ctx, ctx.record).commits\n            .filter(({ author })"),
+  // A record's own route and the route it proposes; the record's runtime, model and effort and the proposed route's.
+  part("next-route", "its runtime is read from the record", "const vendor = vendorOf(ctx.config, next.runtime);", "const vendor = vendorOf(ctx.config, ctx.record.runtime);"),
+  part("next-route", "its model and effort are held to the record's vendor", NEXT_LISTED, "if (listedValues(ctx.config, ctx.vendor, table).requested.has(next[field])) continue;"),
+  part("next-route", "the record's requested model and effort are read in its place", NEXT_LISTED, "if (listedValues(ctx.config, vendor, table).requested.has(ctx.record[field]?.requested)) continue;"),
+  part("next-route", "the route's recommended_by is read in its place", '...wrongRecommendedBy(next, "next_route"),', '...wrongRecommendedBy(ctx.record.route, "next_route"),'),
+  part("next-route", "the route's confirmed_by is read in its place", '...wrongConfirmedBy(next, "next_route")];', '...wrongConfirmedBy(ctx.record.route, "next_route")];'),
+  part("recommended-by", "next_route's is read in place of the route's", '"recommended-by": (ctx) => wrongRecommendedBy(ctx.record.route, "route"),', '"recommended-by": (ctx) => wrongRecommendedBy(ctx.record.next_route ?? ctx.record.route, "route"),'),
+  part("confirmed-by", "next_route's is read in place of the route's", '"confirmed-by": (ctx) => wrongConfirmedBy(ctx.record.route, "route"),', '"confirmed-by": (ctx) => wrongConfirmedBy(ctx.record.next_route ?? ctx.record.route, "route"),'),
+  part("posted-by", "a route that BeniCheni confirmed stands in for it", "ctx.record.posted_by === POSTED_BY ? []", "(ctx.record.posted_by === POSTED_BY || ctx.record.route?.confirmed_by === POSTED_BY) ? []"),
+  // What was asked for and what the session reported; a model and an effort.
+  part("model and effort", "the requested value is read where the observed one is checked", OBSERVED, "if (value.observed !== null && !listed.observed.has(value.requested)) {"),
+  part("model and effort", "the observed value is read where the requested one is checked", REQUESTED, "if (!listed.requested.has(value.observed ?? value.requested)) {"),
+  part("effort", "the model's lists are read for it", 'effort: (ctx) => unlisted(ctx, "effort", "efforts"),', 'effort: (ctx) => unlisted(ctx, "effort", "models"),'),
+  part("effort", "the model is read in its place", 'effort: (ctx) => unlisted(ctx, "effort", "efforts"),', 'effort: (ctx) => unlisted(ctx, "model", "models"),'),
+  part("source", "the effort's source is read from the model", SOURCES, '...wrongSource(ctx, "model"), ...wrongSource(ctx, "model")],'),
+  part("source", "the model's source is read from the effort", SOURCES, '...wrongSource(ctx, "effort"), ...wrongSource(ctx, "effort")],'),
+  part("source", "told by the requested value, not the observed one", 'const expected = value.observed === null ? "not reported" : "session";', 'const expected = value.requested === null ? "not reported" : "session";'),
+  // Whether a clone is shallow, and another fact about it that Git answers with the same two words.
+  part("git", "the clone is asked whether it has a work tree, not whether it is shallow", '["rev-parse", "--is-shallow-repository"]', '["rev-parse", "--is-inside-work-tree"]'),
   part("arguments", "only the first earlier comment file is taken", "const [file, pr, pass, head, first, vendor, ...earlier] = argv;", "const [file, pr, pass, head, first, vendor, ...rest] = argv;\n  const earlier = rest.slice(0, 1);"),
 
   // A Git call that fails, and SHAs that are not full.

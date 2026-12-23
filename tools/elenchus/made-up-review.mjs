@@ -68,19 +68,20 @@ export class MadeUpReview {
     this.start = { head: this.head, main: this.main, comments: 0 };
   }
 
-  newCommit(vendor, parents, files, who = this.identities[vendor]) {
+  /** A commit object. Its committer is its author unless one is given: Git keeps the two apart, and so do a rebase and a merge on GitHub. */
+  newCommit(vendor, parents, files, who = this.identities[vendor], committer = who) {
     const at = EPOCH + this.order.length;
     const body = [
       `tree ${EMPTY_TREE}`,
       ...parents.map((parent) => `parent ${parent}`),
       `author ${who} ${at} +0000`,
-      `committer ${who} ${at} +0000`,
+      `committer ${committer} ${at} +0000`,
       "",
       `made-up commit ${this.order.length} of ${this.name}`,
       "",
     ].join("\n");
     const sha = createHash("sha1").update(`commit ${Buffer.byteLength(body)}\0${body}`).digest("hex");
-    this.commits.set(sha, { sha, parents, author: who, files, body });
+    this.commits.set(sha, { sha, parents, author: who, committer, files, body });
     this.order.push(sha);
     return sha;
   }
@@ -93,9 +94,9 @@ export class MadeUpReview {
     return event;
   }
 
-  /** A commit on the PR branch, by the builder unless a vendor is named, or `author` gives a whole identity. */
-  commit(vendor = this.build, { files, author } = {}) {
-    this.head = this.newCommit(vendor, [this.head], files ?? [`src/made-up-${this.order.length}.js`], author);
+  /** A commit on the PR branch, by the builder unless a vendor is named, or `author` gives a whole identity. `committer` gives another one for who committed it. */
+  commit(vendor = this.build, { files, author, committer } = {}) {
+    this.head = this.newCommit(vendor, [this.head], files ?? [`src/made-up-${this.order.length}.js`], author, committer);
     this.newEvent("commit");
     return this.head;
   }
@@ -255,7 +256,11 @@ function compare(review, base, tip) {
     commits: commits.map((commit) => ({
       sha: commit.sha,
       parents: commit.parents.map((sha) => ({ sha })),
-      commit: { author: { name: commit.author.match(identity)[1], email: commit.author.match(identity)[2] } },
+      // As GitHub gives a commit: who wrote it and who committed it, each as a name and an address.
+      commit: {
+        author: { name: commit.author.match(identity)[1], email: commit.author.match(identity)[2] },
+        committer: { name: commit.committer.match(identity)[1], email: commit.committer.match(identity)[2] },
+      },
     })),
     files: [...new Set(commits.flatMap((commit) => commit.files))].map((filename) => ({ filename, status: "modified" })),
   };

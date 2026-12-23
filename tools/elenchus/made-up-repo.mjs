@@ -12,7 +12,9 @@
  * print fewer commits than the branch holds, or reach for the network: a ref that Git would read
  * as `origin/main`, a replacement object or a grafts file that gives a commit another parent, the
  * mark of a shallow clone, or a promisor remote. A grafts file and a shallow mark can also sit
- * outside the repository, named by an environment variable.
+ * outside the repository, named by an environment variable. One more kind hides no commit: a
+ * mailmap, under which Git gives an author another name and address where it is asked for the
+ * mapped ones.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -109,6 +111,17 @@ export function makeRepo() {
       },
       drop: () => must(["config", "--remove-section", "remote.origin"]),
       env: () => ({ GIT_TRACE2_EVENT: trace }),
+    },
+    // `from` and `to` are whole identities. Git then prints `to` for a commit by `from`, but only where the mapped name is asked for.
+    mailmap: {
+      put: ({ from, to }) => {
+        writeFileSync(join(root, "mailmap"), `${to} ${from}\n`);
+        must(["config", "mailmap.file", join(root, "mailmap")]);
+      },
+      drop: () => {
+        must(["config", "--unset", "mailmap.file"]);
+        rmSync(join(root, "mailmap"));
+      },
     },
   };
   const environment = () => ({ ...env, ...(stray ? strays[stray.kind].env?.(stray) : {}) });
