@@ -164,7 +164,7 @@ record of them.
 
 **Pass 1 reviewer**:
 A fresh session from the vendor that did not build the PR, giving the first **cold read**, with
-findings only, in one PR comment; on a spec PR it is the plan challenge. Elenchus:
+findings only, in one review comment; on a spec PR it is the plan challenge. Elenchus:
 [**Reviewer**][elenchus], whose pass is the [**Opener**][elenchus].
 
 **Cold read**:
