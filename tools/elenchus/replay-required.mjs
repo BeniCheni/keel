@@ -302,3 +302,71 @@ export function caseEdits(cases) {
   }
   return edits;
 }
+
+/**
+ * The built cases with one part of what they expect made wrong, one at a time: a FAIL, a NOTICE
+ * or an UNVERIFIED that the case does not print, another step for `status` to name, another
+ * reason for the validator, another rule on a stop, and the mark that says whether a replay one
+ * record at a time meets the FAIL that Read-back allows, turned over. Where `caseEdits` asks
+ * whether the list reads each part of a case, this asks whether the judge does: each edited case
+ * is judged, and has to differ. Each edit is { kind, name, how, item }, where `how` names the
+ * judge: "case", "stops" or "readBack". No built case is changed, only copied.
+ */
+export function wrongEdits(cases) {
+  const edits = [];
+  const other = (held, ...from) => from.find((value) => !(held ?? []).includes(value));
+  for (const item of cases) {
+    const { expect } = item;
+    const wrong = (kind, name, to) => edits.push({ kind, name: `case ${item.id}, ${name}`, how: "case", item: { ...item, expect: to } });
+    const rule = other([...(expect.fail ?? []), ...(expect.also ?? [])], "schema", "sequence");
+    wrong("a FAIL that the case does not print", `expecting FAIL ${rule} too`, { ...expect, fail: [...(expect.fail ?? []), rule] });
+    for (const index of (expect.fail ?? []).keys()) {
+      wrong("a FAIL of the case left out of its result", `without FAIL ${expect.fail[index]}`, { ...expect, fail: expect.fail.filter((_, at) => at !== index) });
+    }
+    const notice = other(expect.notice, "merged", "config");
+    wrong("a NOTICE that the case does not print", `expecting NOTICE ${notice} too`, { ...expect, notice: [...(expect.notice ?? []), notice] });
+    const unverified = other(expect.unverified, "route", "commits");
+    wrong("an UNVERIFIED that the case does not print", `expecting UNVERIFIED ${unverified} too`, { ...expect, unverified: [...(expect.unverified ?? []), unverified] });
+    wrong("another step for status to name", "expecting status to name a step that no configuration has", { ...expect, step: "no such step" });
+    const reason = other(expect.refused, "pr", "pass");
+    wrong("another reason for the validator", `expecting the validator to refuse for ${reason} too`, { ...expect, refused: [...(expect.refused ?? []), reason] });
+    if (expect.failOn) {
+      const named = other([expect.failOn.rule], "schema", "sequence");
+      wrong("another rule to the end", `expecting FAIL ${named} on its record to the end`, { ...expect, failOn: { ...expect.failOn, rule: named } });
+    }
+    for (const [index, entry] of (expect.after ?? []).entries()) {
+      const more = other(entry.fail, "schema", "sequence");
+      const rest = expect.after.filter((_, at) => at !== index);
+      wrong("a FAIL that is not printed right after a record", `expecting FAIL ${more} too right after its record ${index + 1}`, { ...expect, after: [...rest, { ...entry, fail: [...entry.fail, more] }] });
+    }
+    for (const [index, stop] of (item.stops ?? []).entries()) {
+      const rest = item.stops.filter((one) => one !== stop);
+      const here = `its stop before Pass ${stop.before.pass}${item.stops.length > 1 ? ` (${index + 1} of ${item.stops.length})` : ""}`;
+      const named = other([stop.rule], "schema", "sequence");
+      edits.push({ kind: "another rule on a stop", name: `case ${item.id}, ${here} on FAIL ${named}`, how: "stops", item: { ...item, stops: [...rest, { ...stop, rule: named }] } });
+      const refused = other(stop.refused, "pr", "pass");
+      edits.push({ kind: "another reason for the validator on a stop", name: `case ${item.id}, ${here} with the validator refusing for ${refused} too`, how: "stops", item: { ...item, stops: [...rest, { ...stop, refused: [...(stop.refused ?? []), refused] }] } });
+    }
+    if (item.readBack) {
+      edits.push({ kind: "the mark for the FAIL that Read-back allows, turned over", name: `case ${item.id}, ${item.allowed ? "not " : ""}marked as meeting it`, how: "readBack", item: { ...item, allowed: !item.allowed } });
+    }
+  }
+  return edits;
+}
+
+/**
+ * Three steps of the run, each left out in turn: the judging of one case, the replay of one case
+ * one record at a time, and the stops of one case. `leftOut(step, item)` says whether the run
+ * skips that step for that case. The line that counts what the run judged has to name each.
+ */
+export function stepsLeftOut(cases, list = REQUIRED) {
+  const last = (wanted) => list.filter(wanted).at(-1).id;
+  const only = (step, id) => (at, item) => at === step && item.id === id;
+  const [judged, replayed, stopped] = [last(() => true), last(({ readBack }) => readBack), last(({ stops }) => stops.length)];
+  if (![judged, replayed, stopped].every((id) => cases.some((item) => item.id === id))) throw new Error("stepsLeftOut: the cases lack one that the list names");
+  return [
+    { name: `case ${judged} is not judged`, leftOut: only("case", judged) },
+    { name: `case ${replayed} is not replayed one record at a time`, leftOut: only("readBack", replayed) },
+    { name: `the stops of case ${stopped} are not run`, leftOut: only("stops", stopped) },
+  ];
+}

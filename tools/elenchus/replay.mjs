@@ -16,8 +16,9 @@
  * With --mutants it repeats the run under each configuration mutant of the spec's Mutation floor,
  * and the validator's cases with each condition dropped in turn, then with each condition that
  * needs no Git skipped wherever another field has one value, and then with each part of the
- * validator changed in turn (replay-parts.mjs), and the cases with one thing taken out or made
- * weaker in turn, set against the spec's list. Each has to make a difference:
+ * validator changed in turn (replay-parts.mjs), the cases with one thing taken out or made
+ * weaker in turn, set against the spec's list, the cases with one part of what they expect made
+ * wrong in turn, each judged, and the run with one step left out. Each has to make a difference:
  * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
  * its cases anew, so none reads a case that another has touched, and a line of the plain run walks
@@ -44,7 +45,7 @@ import { isolationLine, spoil } from "./replay-isolation.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
-import { caseEdits, differences as againstSpec, judgedLine, requiredLine } from "./replay-required.mjs";
+import { caseEdits, judgedLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
 import { PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS, GIT_LOCAL_NAMES } from "./validator.mjs";
 
@@ -102,16 +103,24 @@ function held(using) {
   }];
 }
 
-async function reviews(using) {
+/**
+ * One run of the reviews under a configuration. The mutants run also uses it on cases of its
+ * own making, up to the first comparison (`run: false`), and with one step left out for one
+ * case (`leftOut`), so that what it then judges is this run's own comparison and count, not a
+ * call beside them.
+ */
+async function reviews(using, { cases = buildCases(), run = true, leftOut = () => false } = {}) {
+  // What the spec requires is compared first, with the cases as they are built and before any is run.
+  const parts = { spec: [requiredLine(cases)], cases: [], readBack: [], stops: [], held: [], ids: new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size };
+  if (!run) return parts;
   // Every review run starts from a repository with nothing stray in it, and from cases of its own.
   repo.setStray(null);
-  const cases = (built.cases = buildCases());
+  built.cases = cases;
   const context = { config: using, repo };
-  // What the spec requires is compared first, with the cases as they are built and before any is run.
-  const parts = { spec: [requiredLine(cases)], cases: [], readBack: [], stops: [], held: held(using), ids: new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size };
-  for (const item of cases) parts.cases.push(...(await judgeCase(item, context)));
-  for (const item of cases.filter(({ readBack }) => readBack)) parts.readBack.push(...(await judgeReadBack(item, context)));
-  for (const item of cases) parts.stops.push(...(await judgeStops(item, context)));
+  parts.held = held(using);
+  for (const item of cases) if (!leftOut("case", item)) parts.cases.push(...(await judgeCase(item, context)));
+  for (const item of cases.filter(({ readBack }) => readBack)) if (!leftOut("readBack", item)) parts.readBack.push(...(await judgeReadBack(item, context)));
+  for (const item of cases) if (!leftOut("stops", item)) parts.stops.push(...(await judgeStops(item, context)));
   parts.spec.push(judgedLine(parts));
   return parts;
 }
@@ -334,20 +343,31 @@ async function mutants() {
     report(`validator, one part changed, ${item.name}`, lines);
   }
   // The cases with one thing taken out or made weaker, set against the spec's list. Nothing is run:
-  // the comparison that the plain replay makes first has to name each.
+  // the comparison that every run of the reviews makes first has to name each, so each edit goes
+  // through that run and no further.
+  const tallied = async (edits, named, said) => {
+    const kinds = new Map();
+    for (const edit of edits) {
+      const found = await named(edit);
+      const [killed, tried] = kinds.get(edit.kind) ?? [0, 0];
+      kinds.set(edit.kind, [killed + (found ? 1 : 0), tried + 1]);
+      if (found) continue;
+      survived += 1;
+      console.log(`SURVIVED  cases, ${edit.kind}: ${edit.name}`);
+    }
+    for (const [kind, [killed, tried]] of kinds) if (killed) console.log(`killed    cases, ${kind}: ${killed} of ${tried} such edits ${said}`);
+  };
   const edits = caseEdits(buildCases());
-  const kinds = new Map();
-  for (const edit of edits) {
-    const named = againstSpec(edit.cases).length > 0;
-    const [killed, tried] = kinds.get(edit.kind) ?? [0, 0];
-    kinds.set(edit.kind, [killed + (named ? 1 : 0), tried + 1]);
-    if (named) continue;
-    survived += 1;
-    console.log(`SURVIVED  cases, ${edit.kind}: ${edit.name}`);
-  }
-  for (const [kind, [killed, tried]] of kinds) {
-    if (killed) console.log(`killed    cases, ${kind}: ${killed} of ${tried} such edits are differences against the spec's list`);
-  }
+  await tallied(edits, async (edit) => differing((await reviews(config, { cases: edit.cases, run: false })).spec).length > 0, "are differences against the spec's list");
+  // The cases with one part of what they expect made wrong. Each is judged, by the judge every
+  // run uses, and has to differ: a part of a result that the judge did not read would not.
+  const judges = { case: judgeCase, stops: judgeStops, readBack: judgeReadBack };
+  const wrong = wrongEdits(buildCases());
+  repo.setStray(null);
+  await tallied(wrong, async (edit) => differing(await judges[edit.how](edit.item, { config, repo })).length > 0, "differ when the case is judged");
+  // The run with one step left out for one case: the line that counts what it judged has to name it.
+  const steps = stepsLeftOut(buildCases());
+  for (const { name, leftOut } of steps) report(`run, ${name}`, linesOf(await reviews(config, { leftOut })));
   for (const build of ["claude", "codex"]) {
     const planted = sequences(config, repo, build, PLANTED);
     const name = `validator, also count a replaced record's commits, on a ${build === "claude" ? "Claude" : "Codex"} build`;
@@ -364,7 +384,7 @@ async function mutants() {
   spoil(built.cases, built.comments);
   if (!(await control("after every mutant and with the last run's own cases spoiled, inside each expectation and as a whole, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
   return survived === 0;
 }
 
