@@ -3,10 +3,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
-// One commit of elenchus is pinned in five places (docs/specs/s00.3-seat-records.md, Scope 8), and the
-// manifest and the lockfile install that commit and nothing in its place: each field of the two that
-// decides what an install puts in place is read here. This test reads files only, so `pnpm verify`
-// runs it without the pin installed.
+// One commit of elenchus is pinned in five places (docs/specs/s00.3-seat-records.md, Scope 8). The
+// manifest and the lockfile are held to what is written here beyond that: elenchus is the one
+// dependency, taken from that commit's tarball, and it runs on five packages, each at the version
+// the spec's Dependencies section names, with the integrity pnpm recorded for it and the packages
+// it needs of the others. Neither file has a field or a section that this test does not know.
+// Some values it does not read. In the manifest: `name`, `private`, `description` and
+// `packageManager`. In the lockfile: `lockfileVersion`, the values under `settings`, and what an
+// entry of `packages` holds beside its `resolution`, such as elenchus's `version`, `engines` and
+// `hasBin`. This test reads files only, so `pnpm verify` runs it without the pin installed.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -38,6 +43,24 @@ const tarballOf = (commit) => `https://codeload.github.com/BeniCheni/elenchus/ta
 const specOf = (commit) => `github:BeniCheni/elenchus#${commit}`;
 // Every other package comes from the registry, held to its content by its integrity alone.
 const REGISTRY_ENTRY = /^\{integrity: sha512-[0-9A-Za-z+/]+={0,2}\}$/;
+// The packages elenchus runs on. The spec's Dependencies section names the five with their versions. The integrity
+// of each is the one pnpm recorded, and `needs` is what each takes of the others. A lockfile with another version,
+// another integrity, a package more or a package less installs something else, so each is a problem. A bump of the
+// pin that changes one of them changes the spec's sentence and this list (tools/elenchus/README.md, Bumping the pin).
+const RUNS_ON = {
+  ajv: {
+    version: "8.20.0",
+    integrity: "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==",
+    needs: ["fast-deep-equal", "fast-uri", "json-schema-traverse", "require-from-string"],
+  },
+  "fast-deep-equal": { version: "3.1.3", integrity: "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==", needs: [] },
+  "fast-uri": { version: "3.1.9", integrity: "sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ==", needs: [] },
+  "json-schema-traverse": { version: "1.0.0", integrity: "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==", needs: [] },
+  "require-from-string": { version: "2.0.2", integrity: "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==", needs: [] },
+};
+// What elenchus itself takes of them.
+const ELENCHUS_NEEDS = ["ajv"];
+const keyOf = (name) => `${name}@${RUNS_ON[name].version}`;
 // What the manifest and the lockfile hold today. Anything else in them is a problem until this check reads it:
 // a field such as `overrides`, `patchedDependencies` or `scripts` changes what an install puts in place or runs.
 const MANIFEST_FIELDS = ["name", "private", "description", "packageManager", "dependencies", "pnpm"];
@@ -122,7 +145,9 @@ const only = (keys, wanted) => keys !== null && keys.length === wanted.length &&
  * the manifest's `specifier` and the pinned tarball as its `version`. `packages` and `snapshots`
  * hold the same packages, elenchus once and under that address. Every other package is a registry
  * entry. Each dependency of a snapshot is another snapshot under its own name, so no name stands
- * for another package or for a folder. And the file has no section but the five pnpm wrote.
+ * for another package or for a folder. The packages beside elenchus are the five it runs on, each
+ * at its version and with its integrity, and elenchus and each of the five need what `RUNS_ON`
+ * says and nothing else. And the file has no section but the five pnpm wrote.
  */
 function lockProblems(text, commit) {
   const problems = [];
@@ -172,6 +197,29 @@ function lockProblems(text, commit) {
     for (const [dependency, version] of needs instanceof Map ? needs : []) {
       if (typeof version !== "string" || !snapshots.has(`${dependency}@${version}`)) say(`the snapshot ${name} takes ${version instanceof Map ? "a map" : version} for ${dependency}, which is no snapshot of ${dependency}`);
     }
+  }
+
+  // The five packages elenchus runs on, and no other: in both sections, each at its version.
+  const wanted = Object.keys(RUNS_ON).map(keyOf);
+  for (const [name, section] of [["packages", packages], ["snapshots", snapshots]].filter(([, held]) => held instanceof Map)) {
+    const others = keysOf(section).filter((key) => !/elenchus/i.test(key));
+    for (const key of wanted.filter((one) => !others.includes(one))) say(`${name} holds no ${key}, which elenchus runs on`);
+    for (const key of others.filter((one) => !wanted.includes(one))) say(`${name} holds ${key}, which is not one of the five packages elenchus runs on`);
+  }
+  // Each with the integrity pnpm recorded for it.
+  for (const [name, { integrity }] of Object.entries(RUNS_ON)) {
+    const fields = packages instanceof Map ? packages.get(keyOf(name)) : undefined;
+    if (fields === undefined) continue;
+    const resolution = fields instanceof Map ? fields.get("resolution") : undefined;
+    if (resolution !== `{integrity: ${integrity}}`) say(`${keyOf(name)} resolves to ${resolution instanceof Map ? "a map" : resolution}, not to the integrity recorded for it, ${integrity}`);
+  }
+  // And each snapshot, elenchus's too, needs what it needs today and nothing else.
+  for (const [key, needs] of [[entry, ELENCHUS_NEEDS], ...Object.entries(RUNS_ON).map(([name, { needs: theirs }]) => [keyOf(name), theirs])]) {
+    const fields = snapshots instanceof Map ? snapshots.get(key) : undefined;
+    if (!(fields instanceof Map)) continue;
+    const taken = fields.get("dependencies");
+    const got = taken instanceof Map ? [...taken].map(([dependency, version]) => `${dependency}@${version instanceof Map ? "a map" : version}`) : [];
+    if (!only(got, needs.map(keyOf))) say(`the snapshot ${key} needs ${listed(got)}, not ${listed(needs.map(keyOf))}`);
   }
   return problems;
 }
@@ -472,6 +520,127 @@ describe("the check fails when one field of the lockfile that decides what is in
     const problems = pinProblems({ ...texts, lockfile });
     expect(filesNamed(problems)).toEqual(["lockfile"]);
     expect(problems.some((problem) => / is not one this check reads$|importers holds no map|has a section was/.test(problem)), problems.join(" | ")).toBe(true);
+  });
+});
+
+// The packages elenchus runs on (RUNS_ON). A lockfile can name another version of one, with that version's own
+// integrity, in every place that names it: it agrees with itself, pnpm installs it, and elenchus then checks a
+// record with another package than the one that was reviewed. Each test below changes the lockfile that way, or
+// adds or drops a package, and has to find exactly the problems written beside it.
+describe("the check fails when the packages elenchus runs on are not the five, each as it was recorded", () => {
+  const NAMES = Object.keys(RUNS_ON);
+  const LEAVES = NAMES.filter((name) => name !== "ajv");
+  const elenchusKey = () => `elenchus@${tarballOf(pinned())}`;
+  // The integrity that the registry gives for ajv 8.17.1, and the one for left-pad 1.3.0: each of the right form, for another package.
+  const AJV_8_17_1 = "sha512-B/gBuNg5SiMTrPkC+A2+cW0RszwxYmn6VYxB/inlBStS5nx6xHIt/ehKRhIMhqusl7a8LjQoZnjCs5vhwxOQ1g==";
+  const LEFT_PAD = "sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA==";
+  const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const lines = (...parts) => parts.join("\n");
+  const problemsOf = (change) => {
+    const texts = read();
+    const lockfile = change(texts.lockfile);
+    expect(lockfile).not.toBe(texts.lockfile);
+    return pinProblems({ ...texts, lockfile }).sort();
+  };
+  const sorted = (...problems) => problems.sort();
+  const noSuch = (section, key) => `lockfile: ${section} holds no ${key}, which elenchus runs on`;
+  const notOne = (section, key) => `lockfile: ${section} holds ${key}, which is not one of the five packages elenchus runs on`;
+  const needsNot = (key, got, wanted) => `lockfile: the snapshot ${key} needs ${got.join(", ") || "nothing"}, not ${wanted.join(", ") || "nothing"}`;
+  // Who needs a package, and what that snapshot needs as the lockfile lists it.
+  const neededBy = (name) => (name === "ajv" ? [elenchusKey(), ELENCHUS_NEEDS] : [keyOf("ajv"), RUNS_ON.ajv.needs]);
+  // Another version of a package in the three places that name it: its two entries and the line of the snapshot that needs it.
+  const atVersion = (name, to, integrity = RUNS_ON[name].integrity) => (text) =>
+    text.replaceAll(keyOf(name), `${name}@${to}`).replace(`      ${name}: ${RUNS_ON[name].version}\n`, `      ${name}: ${to}\n`).replace(RUNS_ON[name].integrity, integrity);
+  // A package's two entries, with every line under them, and the line of the snapshot that needs it.
+  const entries = (name) => new RegExp(`\\n {2}${escaped(keyOf(name))}:(?: \\{\\})?\\n(?: {4,}[^\\n]*\\n)*`, "g");
+  const without = (name) => (text) => text.replace(entries(name), "").replace(`      ${name}: ${RUNS_ON[name].version}\n`, "");
+  // A sixth package with entries of its own, which `under` takes as a dependency.
+  const added = (under) => (text) =>
+    text
+      .replace(under, (line) => `${line}\n      left-pad: 1.3.0`)
+      .replace("\nsnapshots:", `\n  left-pad@1.3.0:\n    resolution: {integrity: ${LEFT_PAD}}\n\nsnapshots:`)
+      .concat("\n  left-pad@1.3.0: {}\n");
+
+  test("the lockfile as pnpm wrote it names each of the five in three places: its two entries and the snapshot that needs it", () => {
+    const { lockfile } = read();
+    for (const name of NAMES) {
+      expect(lockfile.split(`  ${keyOf(name)}:`).length - 1, name).toBe(2);
+      expect(lockfile.split(`      ${name}: ${RUNS_ON[name].version}\n`).length - 1, name).toBe(1);
+      expect(lockfile.split(`  ${keyOf(name)}:\n    resolution: {integrity: ${RUNS_ON[name].integrity}}\n`).length - 1, name).toBe(1);
+      expect(lockfile.match(entries(name))?.length, name).toBe(2);
+    }
+    expect(without("fast-uri")(lockfile)).not.toContain("fast-uri");
+  });
+
+  test("ajv at 8.17.1 in all three places, with that version's own integrity", () => {
+    expect(problemsOf(atVersion("ajv", "8.17.1", AJV_8_17_1))).toEqual(
+      sorted(noSuch("packages", "ajv@8.20.0"), notOne("packages", "ajv@8.17.1"), noSuch("snapshots", "ajv@8.20.0"), notOne("snapshots", "ajv@8.17.1"), needsNot(elenchusKey(), ["ajv@8.17.1"], ["ajv@8.20.0"])),
+    );
+  });
+  test.each(NAMES)("%s at another version in all three places, with the integrity as it was", (name) => {
+    const [key, needs] = neededBy(name);
+    expect(problemsOf(atVersion(name, "9.9.9"))).toEqual(
+      sorted(
+        noSuch("packages", keyOf(name)),
+        notOne("packages", `${name}@9.9.9`),
+        noSuch("snapshots", keyOf(name)),
+        notOne("snapshots", `${name}@9.9.9`),
+        needsNot(key, needs.map((one) => (one === name ? `${name}@9.9.9` : keyOf(one))), needs.map(keyOf)),
+      ),
+    );
+  });
+  test.each(NAMES)("the integrity of %s alone, to another of the right form", (name) => {
+    expect(problemsOf((text) => text.replace(RUNS_ON[name].integrity, AJV_8_17_1))).toEqual([
+      `lockfile: ${keyOf(name)} resolves to {integrity: ${AJV_8_17_1}}, not to the integrity recorded for it, ${RUNS_ON[name].integrity}`,
+    ]);
+  });
+
+  test("a sixth package under elenchus's snapshot, with entries of its own", () => {
+    expect(problemsOf(added("      ajv: 8.20.0"))).toEqual(
+      sorted(notOne("packages", "left-pad@1.3.0"), notOne("snapshots", "left-pad@1.3.0"), needsNot(elenchusKey(), ["ajv@8.20.0", "left-pad@1.3.0"], ["ajv@8.20.0"])),
+    );
+  });
+  test("a sixth package under ajv's snapshot, with entries of its own", () => {
+    expect(problemsOf(added("      require-from-string: 2.0.2"))).toEqual(
+      sorted(notOne("packages", "left-pad@1.3.0"), notOne("snapshots", "left-pad@1.3.0"), needsNot(keyOf("ajv"), [...RUNS_ON.ajv.needs.map(keyOf), "left-pad@1.3.0"], RUNS_ON.ajv.needs.map(keyOf))),
+    );
+  });
+  test("a sixth package that nothing needs, with entries of its own", () => {
+    const alone = (text) => text.replace("\nsnapshots:", `\n  left-pad@1.3.0:\n    resolution: {integrity: ${LEFT_PAD}}\n\nsnapshots:`).concat("\n  left-pad@1.3.0: {}\n");
+    expect(problemsOf(alone)).toEqual(sorted(notOne("packages", "left-pad@1.3.0"), notOne("snapshots", "left-pad@1.3.0")));
+  });
+
+  test("ajv taken away from elenchus's snapshot, with its entries left", () => {
+    expect(problemsOf((text) => text.replace("      ajv: 8.20.0\n", ""))).toEqual([needsNot(elenchusKey(), [], ["ajv@8.20.0"])]);
+  });
+  test("elenchus's snapshot written as one that needs nothing", () => {
+    expect(problemsOf((text) => text.replace(`  ${elenchusKey()}:\n    dependencies:\n      ajv: 8.20.0\n`, `  ${elenchusKey()}: {}\n`))).toEqual([needsNot(elenchusKey(), [], ["ajv@8.20.0"])]);
+  });
+  test.each(LEAVES)("%s taken away from ajv's snapshot, with its entries left", (name) => {
+    const left = RUNS_ON.ajv.needs.filter((one) => one !== name).map(keyOf);
+    expect(problemsOf((text) => text.replace(`      ${name}: ${RUNS_ON[name].version}\n`, ""))).toEqual([needsNot(keyOf("ajv"), left, RUNS_ON.ajv.needs.map(keyOf))]);
+  });
+  test.each(NAMES)("%s dropped from all three places", (name) => {
+    const [key, needs] = neededBy(name);
+    expect(problemsOf(without(name))).toEqual(
+      sorted(noSuch("packages", keyOf(name)), noSuch("snapshots", keyOf(name)), needsNot(key, needs.filter((one) => one !== name).map(keyOf), needs.map(keyOf))),
+    );
+  });
+  test("one of the four that ajv needs, needed by elenchus as well", () => {
+    expect(problemsOf((text) => text.replace("      ajv: 8.20.0\n", "      ajv: 8.20.0\n      fast-uri: 3.1.9\n"))).toEqual([needsNot(elenchusKey(), ["ajv@8.20.0", "fast-uri@3.1.9"], ["ajv@8.20.0"])]);
+  });
+  test("one of the four that needs another of them", () => {
+    expect(problemsOf((text) => text.replace("  fast-uri@3.1.9: {}\n", lines("  fast-uri@3.1.9:", "    dependencies:", "      fast-deep-equal: 3.1.3", "")))).toEqual([needsNot("fast-uri@3.1.9", ["fast-deep-equal@3.1.3"], [])]);
+  });
+  // The older rule, that a snapshot's dependency is a snapshot under that dependency's own name, finds this beside the new one.
+  test("another package under ajv's name in elenchus's snapshot is named twice: as no snapshot of ajv, and as not what elenchus needs", () => {
+    expect(problemsOf((text) => text.replace("      ajv: 8.20.0\n", "      ajv: fast-deep-equal@3.1.3\n"))).toEqual(
+      sorted(`lockfile: the snapshot ${elenchusKey()} takes fast-deep-equal@3.1.3 for ajv, which is no snapshot of ajv`, needsNot(elenchusKey(), ["ajv@fast-deep-equal@3.1.3"], ["ajv@8.20.0"])),
+    );
+  });
+  test("the list holds the five packages and versions that the spec's Dependencies section names", () => {
+    expect(NAMES.map((name) => `${name} ${RUNS_ON[name].version}`).sort()).toEqual(["ajv 8.20.0", "fast-deep-equal 3.1.3", "fast-uri 3.1.9", "json-schema-traverse 1.0.0", "require-from-string 2.0.2"]);
+    for (const name of NAMES) expect(`{integrity: ${RUNS_ON[name].integrity}}`, name).toMatch(REGISTRY_ENTRY);
   });
 });
 
