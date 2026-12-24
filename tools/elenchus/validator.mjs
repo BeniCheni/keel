@@ -15,7 +15,9 @@
  * refused. It believes that repository's commits and its one ref `refs/remotes/origin/main`, the
  * commit that the ref itself holds and never what another ref of a like name holds. It believes
  * nothing that stands in for them: Git's replacement objects, grafts and commit-graph files are
- * not read, and a shallow clone is refused, since its Git cannot list every commit.
+ * not read, and a shallow clone is refused, since its Git cannot list every commit. No name of
+ * the caller's environment that starts with `GIT_` reaches that Git but two, named below with
+ * their reasons, so none says where the refs or the objects are, or what Git reads in their place.
  */
 import { spawnSync } from "node:child_process";
 import { devNull } from "node:os";
@@ -110,33 +112,25 @@ const GIT_OPTIONS = ["--no-replace-objects", "-c", "core.commitGraph=false", "-c
 const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_FETCH: "1" };
 
 /**
- * The names by which a caller's environment sends Git to another repository, another object
- * store or other configuration than the clone's own: the ones `git rev-parse --local-env-vars`
- * lists (Git 2.54), and the numbered pairs that go with the count of them. None reaches the Git
- * started here. The replay compares this list with the one the machine's Git prints, so a name
- * that a later Git adds shows there as a difference.
+ * Of the names in the caller's environment that start with `GIT_`, the ones that reach the Git
+ * started here, each with its reason. No other does, in capital letters or small. Git reads many
+ * such names, and some send it to another repository, to another store of objects or of refs, or
+ * to other configuration than the clone's own: `GIT_DIR`, `GIT_COMMON_DIR`,
+ * `GIT_OBJECT_DIRECTORY`, `GIT_CONFIG_COUNT` with its numbered pairs, `GIT_REFERENCE_BACKEND`,
+ * which says where the refs are, and `GIT_TEST_COMMIT_GRAPH`, which makes Git read a commit-graph
+ * file whatever its configuration says. `git rev-parse --local-env-vars` lists some of them and
+ * not the last two (Git 2.54), and a later Git can read a name that none knows today, so a name
+ * is kept out unless it is named here.
+ *
+ * - `GIT_CONFIG_NOSYSTEM` keeps Git from reading the machine's system-wide configuration file
+ *   and does nothing else. The replay sets it, so that no machine's configuration decides a case.
+ * - `GIT_TRACE2_EVENT` says where Git writes a trace of what it starts, and changes nothing that
+ *   Git answers. The replay counts by it the fetches that Git starts.
  */
-export const GIT_LOCAL_NAMES = [
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_CONFIG",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_COUNT",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_GRAFT_FILE",
-  "GIT_INDEX_FILE",
-  "GIT_NO_REPLACE_OBJECTS",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_PREFIX",
-  "GIT_SHALLOW_FILE",
-  "GIT_COMMON_DIR",
-];
-const GIT_NUMBERED_NAME = /^GIT_CONFIG_(?:KEY|VALUE)_[0-9]+$/;
+const GIT_NAMES_LET_THROUGH = ["GIT_CONFIG_NOSYSTEM", "GIT_TRACE2_EVENT"];
 
 function ownEnvironment(env) {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !GIT_LOCAL_NAMES.includes(name) && !GIT_NUMBERED_NAME.test(name)));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.toUpperCase().startsWith("GIT_") || GIT_NAMES_LET_THROUGH.includes(name)));
 }
 
 const saidBy = (result) => {
@@ -146,9 +140,9 @@ const saidBy = (result) => {
 
 /**
  * One Git call. `ctx.git` says in which clone: by default the one this script sits in, with the
- * caller's environment less the names above. The repository is the one that the clone's own
- * `.git` holds or names, as in a linked worktree, and Git is given its path, so it looks for no
- * other: where the folder has no `.git`, the call fails.
+ * caller's environment less every name that starts with `GIT_` but the two above. The repository
+ * is the one that the clone's own `.git` holds or names, as in a linked worktree, and Git is
+ * given its path, so it looks for no other: where the folder has no `.git`, the call fails.
  */
 function askGit(ctx, args) {
   const { root = repoRoot, env = process.env, spawn = spawnSync } = ctx.git;

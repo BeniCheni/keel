@@ -46,8 +46,8 @@ import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
 import { caseEdits, judgedLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
-import { PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
-import { CONDITIONS, GIT_LOCAL_NAMES } from "./validator.mjs";
+import { GIT_LOCAL_NAMES, GIT_NAMES_LET_THROUGH, GIT_NAMES_SET, PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
+import { CONDITIONS, validate } from "./validator.mjs";
 
 const args = process.argv.slice(2);
 if (args.some((arg) => arg !== "--mutants")) {
@@ -155,22 +155,38 @@ function exhaustive() {
 }
 
 /**
- * The names the validator takes out of the environment of the Git it starts, beside the ones this
- * machine's Git lists as saying where a repository is or how it is configured. A name that a
- * later Git adds to its list is a difference here until the validator takes it out too.
+ * What the Git that the validator starts is given of the names that start with `GIT_`. The
+ * caller's environment here holds every name this machine's Git lists as saying where a
+ * repository is or how it is configured, a numbered pair, two that Git reads and does not list,
+ * the names of the machine's configuration files, a made-up name in capital letters and in small
+ * ones, the two names the validator lets through and the two it sets itself. Only the two it lets
+ * through arrive as the caller set them, beside its own two, whatever the caller gave those.
  */
-function names() {
+function names(own) {
   repo.setStray(null);
   const ask = (args) => spawnSync("git", args, { cwd: repo.root, env: repo.env, encoding: "utf8" });
   const [listing, version] = [ask(["rev-parse", "--local-env-vars"]), ask(["--version"])];
   const listed = listing.status === 0 ? listing.stdout.split("\n").filter(Boolean) : [];
-  const left = listed.filter((name) => !GIT_LOCAL_NAMES.includes(name));
-  const more = GIT_LOCAL_NAMES.filter((name) => !listed.includes(name));
+  const beside = ["GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_REFERENCE_BACKEND", "GIT_TEST_COMMIT_GRAPH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_NAMESPACE", "GIT_KEEL_MADE_UP_NAME", "git_keel_made_up_name"];
+  const CALLER = "the caller's";
+  const given = Object.fromEntries([...new Set([...listed, ...GIT_LOCAL_NAMES, ...beside, ...GIT_NAMES_SET, ...GIT_NAMES_LET_THROUGH])].map((name) => [name, CALLER]));
+  // A good Pass 1.7 comment, for which the validator starts Git. The Git here is a stand-in that keeps what it was given and answers nothing.
+  const item = own.find(({ git, expect }) => git && expect.length === 0);
+  const seen = [];
+  item.prepare();
+  validate(item.input, {
+    config,
+    conditions: CONDITIONS,
+    git: { root: repo.root, env: { ...repo.env, ...given }, spawn: (file, args, options) => (seen.push(options.env), { status: 128, stdout: "", stderr: "" }) },
+  });
+  const arrived = seen.flatMap((env) => Object.entries(env).filter(([name]) => name.toUpperCase().startsWith("GIT_")));
+  const namesOf = (theirs) => [...new Set(arrived.filter(([, value]) => (value === CALLER) === theirs).map(([name]) => name))].sort().join(" and ") || "none";
+  const said = (callers, its) => `${callers} as the caller set them, ${its} as it sets them itself, and no other`;
   return [{
-    ok: listed.length > 0 && left.length === 0,
-    label: `validator: the names it takes out of the environment of the Git it starts, beside the ${listed.length} that git rev-parse --local-env-vars prints here (${version.stdout?.trim() || "a Git that does not say its version"})`,
-    expected: `it takes out every one of them, and ${more.length ? `${more.length} that this Git does not list (${more.join(", ")})` : "none that this Git does not list"}, beside the numbered GIT_CONFIG_KEY_ and GIT_CONFIG_VALUE_ names`,
-    got: listed.length ? `it leaves ${left.join(", ")}` : `Git printed no names: ${(listing.error?.message ?? listing.stderr ?? "").trim()}`,
+    ok: listed.length > 0 && seen.length > 0 && said(namesOf(true), namesOf(false)) === said([...GIT_NAMES_LET_THROUGH].sort().join(" and "), [...GIT_NAMES_SET].sort().join(" and ")),
+    label: `validator: of ${Object.keys(given).length} names that start with GIT_ in the caller's environment, the ${listed.length} that git rev-parse --local-env-vars prints here among them (${version.stdout?.trim() || "a Git that does not say its version"}), the ones that reach the Git it starts`,
+    expected: said([...GIT_NAMES_LET_THROUGH].sort().join(" and "), [...GIT_NAMES_SET].sort().join(" and ")),
+    got: !listed.length ? `Git printed no names: ${(listing.error?.message ?? listing.stderr ?? "").trim()}` : seen.length ? said(namesOf(true), namesOf(false)) : "it started no Git",
     output: "",
   }];
 }
@@ -219,7 +235,7 @@ const isolation = () => [isolationLine(() => ({ cases: buildCases(), comments: v
 async function replay() {
   const parts = await reviews(config);
   const own = comments();
-  const validator = [...judgeValidator(own), ...exhaustive(), ...names()];
+  const validator = [...judgeValidator(own), ...exhaustive(), ...names(own)];
   const all = [...linesOf(parts), ...validator, ...(await command()), ...isolation()];
   for (const line of all) show(line);
   const differences = differing(all).length;

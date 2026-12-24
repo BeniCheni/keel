@@ -17,7 +17,7 @@
  */
 import { join } from "node:path";
 import { MadeUpReview, MODELS, OTHER_LOGIN, POSTED_BY, commentBody } from "./made-up-review.mjs";
-import { CONDITIONS, GIT_LOCAL_NAMES, conditions, readArguments, validate } from "./validator.mjs";
+import { CONDITIONS, conditions, readArguments, validate } from "./validator.mjs";
 
 // The validator as it ships. A case runs under another one only where the replay hands it one:
 // the same file with one part changed (replay-parts.mjs).
@@ -110,6 +110,32 @@ function rounds(build, { otherFix = false, otherFirstFix = false, otherMiddleFix
   const later = review.commit();
   return { review, build, first: read.record.output_sha, stale, f1, merge, f2, f3, one, two, later };
 }
+
+/** The names that `git rev-parse --local-env-vars` lists (Git 2.54): each says where a repository is or how it is configured. */
+export const GIT_LOCAL_NAMES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
+];
+/**
+ * What the validator's Git is given of the names that start with `GIT_`, whatever the caller's
+ * environment holds: the two names it sets itself, and of the caller's the two it lets through.
+ * Written here and not read from `validator.mjs`, so that a name let through there is a difference.
+ */
+export const GIT_NAMES_SET = ["GIT_GRAFT_FILE", "GIT_NO_LAZY_FETCH"];
+export const GIT_NAMES_LET_THROUGH = ["GIT_CONFIG_NOSYSTEM", "GIT_TRACE2_EVENT"];
 
 export function validatorCases(config, repo) {
   const cases = [];
@@ -516,6 +542,7 @@ export function validatorCases(config, repo) {
         repo.setMain(main);
         repo.setStray(options.stray ?? null);
         repo.traced();
+        repo.reached();
       };
       cases.push({
         label: `${label}, on a ${build === "claude" ? "Claude" : "Codex"} build`,
@@ -531,7 +558,8 @@ export function validatorCases(config, repo) {
         // Through the command, the copy of the tool that is run sits in that folder.
         ...(options.at ? { at: options.at } : {}),
         // A case whose Git fails by the replay's own doing is run here and not through the command, which starts the real Git.
-        ...(options.fails ? { inProcess: true } : {}),
+        // So is a case that reads what the replay's own stand-in saw of a call.
+        ...(options.fails || options.inProcess ? { inProcess: true } : {}),
         // What a case requires beyond its reasons, read right after a run or after the command: text for each thing wrong.
         ...(options.after ? { after: options.after } : {}),
       });
@@ -835,6 +863,26 @@ export function validatorCases(config, repo) {
     }
     chain("a head that the clone lacks, in a store that GIT_ALTERNATE_OBJECT_DIRECTORIES names", g, ["chain-commits"], {
       stray: { kind: "names", set: { GIT_ALTERNATE_OBJECT_DIRECTORIES: "<second>/objects" }, lacks: g.f3 },
+    });
+    // Two names that Git reads and does not list among those that say where a repository is. The first says where
+    // the refs are: the second repository's `origin/main` is at the head, so a Git that reads its refs finds that
+    // nothing is owed. The second makes Git read a commit-graph file whatever its configuration says.
+    const refsOf = (path) => ({ kind: "names", set: { GIT_REFERENCE_BACKEND: `files://${path}` }, main: g.f3 });
+    chain("GIT_REFERENCE_BACKEND naming a second repository's refs, where nothing is owed, and records that list nothing", g, ["chain-commits"], { one: commits(), two: commits(), stray: refsOf("<second>") });
+    chain("GIT_REFERENCE_BACKEND naming a second repository's refs, where nothing is owed, and good records", g, [], { stray: refsOf("<second>") });
+    chain("GIT_REFERENCE_BACKEND naming a store of refs that does not exist, and good records", g, [], { stray: refsOf("<second>/absent/path") });
+    const graphRead = { ...graph, set: { GIT_TEST_COMMIT_GRAPH: "1" } };
+    chain("GIT_TEST_COMMIT_GRAPH set, and a commit-graph file that hides a commit, which the record leaves out", g, ["chain-commits"], { comments: [span(g.one, g.first, g.f3, g.f1, g.f2, g.f3)], stray: graphRead });
+    chain("good Pass 1.7 comments with GIT_TEST_COMMIT_GRAPH set, in a clone whose commit-graph file hides a commit", g, [], { stray: graphRead });
+    // A name is kept out unless the validator names it: two that no Git knows, one of them in small letters, do not
+    // reach the Git that is started, and neither does anything else of the caller's but what is let through.
+    chain("two made-up names that start with GIT_ and git_, which do not reach Git, and good records", g, [], {
+      stray: { kind: "names", set: { GIT_KEEL_MADE_UP_NAME: "1", git_keel_made_up_name: "1" } },
+      inProcess: true,
+      after: () => {
+        const [got, wanted] = [repo.reached(), [...GIT_NAMES_SET, ...GIT_NAMES_LET_THROUGH.filter((name) => name in repo.env)].sort()];
+        return same(got, wanted) ? [] : [`Git was given ${got.join(", ") || "no name that starts with GIT_"}, not ${wanted.join(", ")}`];
+      },
     });
     // No name that Git lists as one that says where a repository is, or how it is configured, reaches the Git that is started.
     for (const name of GIT_LOCAL_NAMES) {

@@ -18,13 +18,14 @@
  * - the record is refused under the same condition either way: a `for-each-ref` that fails read
  *   as one that found no ref, and a `schema_version` written as the number 1.2 read as the text;
  * - the made-up commits are not signed, so `log.showSignature` left on changes no answer;
- * - Git reads nothing else for it: of the names taken out of its environment, `GIT_DIR` left in,
- *   since the repository is named on the command line, which Git takes first; `GIT_GRAFT_FILE`
- *   and `GIT_NO_REPLACE_OBJECTS`, which are set anew on every call; `GIT_REPLACE_REF_BASE`, which
- *   is read only with replacement objects; `GIT_CONFIG`, `GIT_INDEX_FILE`, `GIT_PREFIX` and
- *   `GIT_IMPLICIT_WORK_TREE`, which none of the three calls reads; and the numbered
- *   `GIT_CONFIG_KEY_` and `GIT_CONFIG_VALUE_` names, which Git reads only up to a count that is
- *   taken out.
+ * - Git reads nothing else for it: of the names kept out of its environment, `GIT_DIR` let
+ *   through, since the repository is named on the command line, which Git takes first;
+ *   `GIT_GRAFT_FILE`, which is set anew on every call, and `GIT_NO_REPLACE_OBJECTS`, which the
+ *   option on every call sets; `GIT_REPLACE_REF_BASE`, which is read only with replacement
+ *   objects; `GIT_CONFIG`, `GIT_INDEX_FILE`, `GIT_PREFIX` and `GIT_IMPLICIT_WORK_TREE`, which none
+ *   of the three calls reads; the numbered `GIT_CONFIG_KEY_` and `GIT_CONFIG_VALUE_` names, which
+ *   Git reads only up to a count that is kept out; and any other name, one by one, since no case
+ *   sets it: only the nine below, whose arrival a case notices, have a part of their own.
  *
  * A part that no case in process notices is tried once more through the command, on a copy of the
  * tool with that part changed (replay.mjs), since some parts decide only what the command does.
@@ -71,8 +72,13 @@ const REPLACED_BY = "!all.slice(index + 1).some";
 const FINDINGS = ".filter((finding) => typeof finding?.id";
 const FIELDS = "const extra = Object.keys(ctx.record).filter(";
 const GIT_ENV = 'const GIT_ENVIRONMENT = { GIT_GRAFT_FILE: devNull, GIT_NO_LAZY_FETCH: "1" };';
-// The names whose loss from the list a case notices. The others are among the changes left out (the header).
-const NAMES_HELD = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
+// The names that start with `GIT_` and reach Git, and the rule that keeps every other out.
+const LET_THROUGH = 'const GIT_NAMES_LET_THROUGH = ["GIT_CONFIG_NOSYSTEM", "GIT_TRACE2_EVENT"];';
+const KEPT_OUT = '!name.toUpperCase().startsWith("GIT_") || GIT_NAMES_LET_THROUGH.includes(name)';
+// The names whose arrival at Git a case notices. The others are among the changes left out (the header).
+const NAMES_HELD = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR", "GIT_REFERENCE_BACKEND", "GIT_TEST_COMMIT_GRAPH"];
+// The rule as it was: only the names that `git rev-parse --local-env-vars` lists are kept out (Git 2.54), and the numbered pairs.
+const LISTED_ONLY = '!["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"].includes(name) && !/^GIT_CONFIG_(?:KEY|VALUE)_[0-9]+$/.test(name)';
 const BRIEF_OPTIONAL = ["runtime_version", "session", "mode", "next_route", "coverage", "not_verified", "retries"];
 const NOT_WRITING = [["Pass 0", '"0"'], ["Pass 1", '"1"'], ["Pass 1.5", '"1.5"'], ["Pass 2", '"2"'], ["Pass 2.5", '"2.5"'], ["Pass 3", '"3"']];
 const ALONE_RULES = ["posted-by", "recommended-by", "confirmed-by", "runtime", "model", "effort", "source", "finding-ids", "next-route"];
@@ -235,7 +241,11 @@ export const PARTS = [
   // Which repository is asked, and under which environment.
   part("git", "the repository is not named, so Git looks for one from the clone's folder upward", '[`--git-dir=${join(root, ".git")}`, ...GIT_OPTIONS, ...args]', "[...GIT_OPTIONS, ...args]"),
   part("git", "the caller's environment reaches Git whole", "env: { ...ownEnvironment(env), ...GIT_ENVIRONMENT }", "env: { ...env, ...GIT_ENVIRONMENT }"),
-  ...NAMES_HELD.map((name) => part("git", `${name} is left in Git's environment`, `  "${name}",\n`, "")),
+  ...NAMES_HELD.map((name) => part("git", `${name} reaches Git`, LET_THROUGH, LET_THROUGH.replace("];", `, "${name}"];`))),
+  part("git", "a name that starts with GIT_ reaches Git unless Git lists it among those that say where a repository is", KEPT_OUT, LISTED_ONLY),
+  part("git", "a name in small letters reaches Git", 'name.toUpperCase().startsWith("GIT_")', 'name.startsWith("GIT_")'),
+  part("git", "GIT_CONFIG_NOSYSTEM does not reach Git, so the machine's system-wide configuration is read", LET_THROUGH, 'const GIT_NAMES_LET_THROUGH = ["GIT_TRACE2_EVENT"];'),
+  part("git", "GIT_TRACE2_EVENT does not reach Git, so no fetch can be counted", LET_THROUGH, 'const GIT_NAMES_LET_THROUGH = ["GIT_CONFIG_NOSYSTEM"];'),
   // No case in process notices this one: there the replay always says which clone. The command's cases do (replay.mjs).
   part("git", "the folder the command is run from is asked, not the clone the script sits in", "const { root = repoRoot, env = process.env", "const { root = process.cwd(), env = process.env"),
   part("git", "a shallow clone is taken for a whole one", "const answer = result.error || result.status !== 0 ? null : result.stdout.trim();", 'const answer = result.error || result.status !== 0 ? null : result.stdout.trim().replace("true", "false");'),

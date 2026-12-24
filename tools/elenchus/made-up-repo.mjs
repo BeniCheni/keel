@@ -20,7 +20,8 @@
  * and an encoding for what `git log` writes that has no letter for one of the author's.
  *
  * Beside the clone is a second repository with every commit of the first. A case can set names
- * in the environment that send Git there (the kind `names`), give that repository an
+ * in the environment that send Git there (the kind `names`, and any other kind beside what it
+ * leaves in the repository), give that repository an
  * `origin/main` of its own, and make its store say that a commit has one more parent, or leave
  * the first without a commit that the second keeps. `elsewhere` is a clone of the second
  * repository, the folder a command is run from, and `elsewhere/inside` is a folder in it that
@@ -214,8 +215,11 @@ export function makeRepo() {
   // What a stray thing adds to the caller's environment: what its kind needs, and any names the case sets beside it.
   const named = ({ set = {} }) => Object.fromEntries(Object.entries(set).map(([name, value]) => [name, value.replaceAll("<second>", second)]));
   const environment = () => ({ ...quiet, ...(stray ? { ...strays[stray.kind].env?.(stray), ...named(stray) } : {}) });
+  // The names that start with `GIT_`, in capital letters or small, in the environment of each Git the validator started.
+  const reached = new Set();
   /** What starts Git for the validator: Git itself, with each answer kept per state of the repository and per call. */
   const spawn = (file, args, options) => {
+    for (const name of Object.keys(options.env)) if (name.toUpperCase().startsWith("GIT_")) reached.add(name);
     if (options.env.GIT_TRACE2_EVENT) return spawnSync(file, args, options);
     const key = JSON.stringify([main, stray, file, args, options.cwd, Object.entries(options.env).sort()]);
     if (!answers.has(key)) answers.set(key, spawnSync(file, args, options));
@@ -266,6 +270,12 @@ export function makeRepo() {
         calls: events.filter(({ event }) => event === "start").length,
         fetches: events.filter(({ event, argv }) => event === "child_start" && argv?.includes("fetch")).length,
       };
+    },
+    /** The names that start with `GIT_` which the Git calls started in process were given since the last count, in order. */
+    reached() {
+      const names = [...reached].sort();
+      reached.clear();
+      return names;
     },
     remove,
   };
