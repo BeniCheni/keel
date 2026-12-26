@@ -18,6 +18,14 @@ import { describe, expect, test } from "vitest";
 // another ref in the address. An address in any other form is a problem, with the pinned commit in
 // it or not: this test cannot say what such an address names. That includes the API's
 // `/contents/<file>?ref=<commit>`, which holds its ref in the query and which no file uses.
+//
+// A browser and `curl` resolve a path before they ask for it: `/blob/<commit>/../main/x` is asked
+// for as `/blob/main/x`. So an address whose path such a client would rewrite is a problem too,
+// whatever stands where its form holds the ref: a `.` or `..` part, written out or as `%2e`, a
+// backslash, or a character the client would encode. GitHub also serves the repository with more
+// than one slash between the owner's name and its own, so that is read as an address of elenchus.
+// Anything else written between the two names, such as `/./` or `%2F`, is not: this test does not
+// see such an address at all.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -29,8 +37,11 @@ const FILES = {
 const FULL_SHA = /^[0-9a-f]{40}$/;
 // An address of the elenchus repository: the host before it where that host reads the rest in its own way (raw
 // files, the API), and whatever follows the repository's name up to the address's end.
-// GitHub reads the owner's and the repository's names in any case, so this does too.
-const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// GitHub reads the owner's and the repository's names in any case, and with one slash or more between them, so this does too.
+const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// The path a browser asks for where this one is written: with its `.` and `..` parts resolved, a backslash read as
+// a slash, and what it would encode encoded.
+const asked = (path) => new URL(`https://host.invalid${path}`).pathname;
 // The forms that name a ref, each with the one place that holds it. First the forms that hold it right after the
 // repository's name: after `#` in a dependency or a Git address, and after an at sign.
 const REF_AFTER_NAME = /^[#@]([0-9A-Za-z._-]+)$/;
@@ -100,13 +111,17 @@ function refs(text, pattern) {
  * number. One of the known forms names the ref in the one place where that form holds it: a
  * query or a fragment after it is not read. Any other address names all that follows the
  * repository's name, which is never the pinned commit, so it is a problem whatever it holds.
+ * So is an address whose path a browser would rewrite before asking for it, in a known form or
+ * not. A sentence's closing punctuation is cut off the address, but never dots that are a part
+ * of the path by themselves, as in `/tree/<commit>/..`.
  */
 function addressed(text) {
   return [...text.matchAll(ADDRESS)].flatMap(([, host, found]) => {
-    const rest = found.replace(/[.:;]+$/, "");
+    const rest = found.replace(/(?<![/.:;])[.:;]+$/, "");
     const after = rest.match(REF_AFTER_NAME);
     if (after) return [after[1]];
     const path = /^[#@]/.test(rest) ? rest : rest.replace(/[?#].*$/, "");
+    if (path.startsWith("/") && asked(path) !== path) return [path];
     if (path === "" || NO_REF_FORM.test(path)) return [];
     const forms = REF_FORMS[host === undefined ? "site" : host.toLowerCase().startsWith("raw.") ? "raw" : "api"];
     const known = forms.map((form) => path.match(form)).find(Boolean);
@@ -801,6 +816,7 @@ describe("the check fails when an address of elenchus names another ref, whateve
     ["a Git address with .git", (ref) => `git+https://github.com/BeniCheni/elenchus.git#${ref}`],
     ["an at sign", (ref) => `BeniCheni/elenchus@${ref}`],
     ["a commit of a pull request", (ref) => `https://github.com/BeniCheni/elenchus/pull/18/commits/${ref}`],
+    ["a blob with two slashes between the owner's name and the repository's", (ref) => `https://github.com/BeniCheni//elenchus/blob/${ref}/GLOSSARY.md`],
   ];
   test.each(FORMS.flatMap(([what, form]) => Object.keys(FILES).map((name) => [what, name, form])))("%s, in the %s", (_, name, form) => {
     for (const ref of [OTHER, LETTERS, pinned().toUpperCase(), pinned().slice(0, 12), "main"]) {
@@ -848,12 +864,21 @@ describe("the check fails when an address of elenchus names another ref, whateve
     ["an archive of the pinned commit with a path after it", (pin) => `${SITE}/archive/${pin}.zip/main`, (pin) => `/archive/${pin}.zip/main`],
     ["a commit of a pull request, the one before the pinned one", (pin) => `${SITE}/pull/18/commits/${pin}~1`, (pin) => `/pull/18/commits/${pin}~1`],
     ["the other host at the pinned commit with no file", (pin) => `${RAW}/${pin}`, (pin) => `/${pin}`],
+    // The pinned commit where the form holds its ref, in a path that a browser resolves to another before it asks:
+    // each is asked for as an address of main, or of the folder above the commit.
+    ["a blob at the pinned commit, then up and into main", (pin) => `${SITE}/blob/${pin}/../main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`],
+    ["a tree at the pinned commit, then up and into main", (pin) => `${SITE}/tree/${pin}/../main`, (pin) => `/tree/${pin}/../main`],
+    ["a blob at the pinned commit, then up as %2e%2e and into main", (pin) => `${SITE}/blob/${pin}/%2e%2e/main/GLOSSARY.md`, (pin) => `/blob/${pin}/%2e%2e/main/GLOSSARY.md`],
+    ["a raw file from the other host at the pinned commit, then up and into main", (pin) => `${RAW}/${pin}/../main/a.md`, (pin) => `/${pin}/../main/a.md`],
+    ["a tarball at the pinned commit, then up and into main", (pin) => `https://codeload.github.com/BeniCheni/elenchus/tar.gz/${pin}/../main`, (pin) => `/tar.gz/${pin}/../main`],
+    ["a commit at the pinned commit, then up twice and into a blob of main", (pin) => `${SITE}/commit/${pin}/../../blob/main/a.md`, (pin) => `/commit/${pin}/../../blob/main/a.md`],
+    ["a tree at the pinned commit, then up, at the end of the address", (pin) => `${SITE}/tree/${pin}/..`, (pin) => `/tree/${pin}/..`],
   ];
   test.each(ELSEWHERE.flatMap(([what, address, names]) => Object.keys(FILES).map((name) => [what, name, address, names])))("%s, in the %s", (_, name, address, names) => {
     expect(pinProblems(withAddress(name, address(pinned())))).toEqual([`${name}: names ${names(pinned())}, not ${pinned()}`]);
   });
   test.each(Object.keys(FILES))("a query or a fragment after an address at the pinned commit is not read, in the %s", (name) => {
-    for (const rest of [`/blob/${pinned()}/GLOSSARY.md#seat-record`, `/blob/${pinned()}/GLOSSARY.md?plain=1`, `/tree/${pinned()}?x=main`, `/archive/${pinned()}.zip`, "?tab=readme-ov-file"]) {
+    for (const rest of [`/blob/${pinned()}/GLOSSARY.md#seat-record`, `/blob/${pinned()}/GLOSSARY.md?plain=1`, `/tree/${pinned()}?x=main`, `/tree/${pinned()}?x=/../main`, `/archive/${pinned()}.zip`, "?tab=readme-ov-file"]) {
       expect(pinProblems(withAddress(name, `${SITE}${rest}`)), rest).toEqual([]);
     }
     expect(pinProblems(withAddress(name, `${API}/zipball/${pinned()}`))).toEqual([]);
