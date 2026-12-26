@@ -6,8 +6,11 @@
  * comments (docs/specs/s00.3-seat-records.md, Scope 3 and Records). It reads the comment with the
  * pinned elenchus package's own extractor and schema, reads `.elenchus.json`, and asks the clone's
  * own Git which commits a Pass 1.7 record owes: the repository of the clone this file sits in,
- * wherever the command is run from and whatever its environment names. It makes no request, so
- * run `git fetch origin` right before it. It prints every reason it finds and exits 1, or prints
+ * wherever the command is run from and whatever a name of its environment that starts with
+ * `GIT_` says. It trusts what it does not check: the `git` that `PATH` finds, the seat's own Git
+ * settings, which `HOME` and `XDG_CONFIG_HOME` lead to, `origin/main` as last fetched, and the
+ * clone's own objects (validator.mjs). It makes no request, so run `git fetch origin` right
+ * before it. It prints every reason it finds and exits 1, or prints
  * `ok` and exits 0. Exit 2 means nothing was checked: the arguments, or `.elenchus.json`, could
  * not be used. The rules, and the reading of the arguments, are in validator.mjs.
  *

@@ -18,6 +18,14 @@
  * not read, and a shallow clone is refused, since its Git cannot list every commit. No name of
  * the caller's environment that starts with `GIT_` reaches that Git but two, named below with
  * their reasons, so none says where the refs or the objects are, or what Git reads in their place.
+ *
+ * That is what it guarantees, and no more. The other names of the caller's environment reach that
+ * Git, and it trusts what they lead to without a check: `PATH`, which says which `git` runs, and
+ * `HOME` and `XDG_CONFIG_HOME`, which say where the seat's own Git settings are. So it trusts
+ * that `git`; those settings, and the system-wide ones unless `GIT_CONFIG_NOSYSTEM` is set, but
+ * for the few that every call here sets itself (GIT_OPTIONS); `origin/main` as last fetched; and
+ * the clone's own objects as Git reads them. A program named `git` that stands before the real
+ * one on `PATH` answers in its place, and a setting that Git cannot read makes every call fail.
  */
 import { spawnSync } from "node:child_process";
 import { devNull } from "node:os";
@@ -140,7 +148,8 @@ const saidBy = (result) => {
 
 /**
  * One Git call. `ctx.git` says in which clone: by default the one this script sits in, with the
- * caller's environment less every name that starts with `GIT_` but the two above. The repository
+ * caller's environment less every name that starts with `GIT_` but the two above. What is left of
+ * it is trusted: `PATH` finds the `git` that runs, and `HOME` and `XDG_CONFIG_HOME` its settings. The repository
  * is the one that the clone's own `.git` holds or names, as in a linked worktree, and Git is
  * given its path, so it looks for no other: where the folder has no `.git`, the call fails.
  */
