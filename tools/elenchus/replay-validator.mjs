@@ -11,8 +11,9 @@
  *
  * Two things hold for the rules, and each has its own cases. A rule that reads a list finds the
  * bad item wherever it stands: at each of the four places among four records and among the four
- * commits that Git prints for one record, at each of the three links between them and of three
- * earlier comments, and first, in the middle and last among the findings or fields of one record.
+ * commits that Git prints for one record, at each of the three where there are three of either,
+ * at each of the three links between four records and of three earlier comments, and first, in
+ * the middle and last among the findings or fields of one record.
  * And a rule about one field does not depend on the value of another: every comment that needs no
  * Git is judged again with one other field moved to another good value (GOOD_VALUES), and has to
  * be judged as it was. The comments on made-up commits are not judged again that way: for them
@@ -787,6 +788,26 @@ export function validatorCases(config, repo) {
     chain("one record of four commits, the merge of main by the other vendor third of those Git prints", merged, ["chain-authors"], {
       comments: whole(merged, merged.f1, merged.merge, merged.f2, merged.f3),
     });
+    // Any place again, where the list has three items: three records of one commit each, which end one commit
+    // before the others do, and one record of those three commits. A rule that held every place among four and
+    // skipped one among three would pass every case above. Git prints the second fix first of the three.
+    const thirds = (graph) => [
+      span(graph.one, graph.first, graph.f1, graph.f1),
+      span(graph.one, graph.f1, graph.merge, graph.merge),
+      span(graph.two, graph.merge, graph.f2, graph.f2),
+    ];
+    const three3 = thirds(g);
+    chain("good Pass 1.7 comments in three records of one commit each", g, [], { comments: three3, head: g.f2 });
+    chain("good Pass 1.7 comments in one record of three commits", g, [], { comments: [span(g.two, g.first, g.f2, g.f1, g.merge, g.f2)], head: g.f2 });
+    for (const [index, [place, option, read]] of [["first", "otherFirstFix", "last"], ["second", "otherMerge", "second"], ["last", "otherMiddleFix", "first"]].entries()) {
+      chain(`three records, the ${place} under the other vendor's runtime, model and effort`, g, ["chain-runtime"], { comments: put(three3, index, also(three3[index], otherSeat)), head: g.f2 });
+      chain(`three records, the ${place} without its commit`, g, ["chain-commits"], { comments: put(three3, index, also(three3[index], commits())), head: g.f2 });
+      const graph = rounds(build, { [option]: true });
+      chain(`three records, a commit by the other vendor under the ${place}`, graph, ["chain-authors"], { comments: thirds(graph), head: graph.f2 });
+      chain(`one record of three commits, a commit by the other vendor ${read} of those Git prints`, graph, ["chain-authors"], {
+        comments: [span(graph.two, graph.first, graph.f2, graph.f1, graph.merge, graph.f2)], head: graph.f2,
+      });
+    }
     // chain-commits within one record: each owed commit left out alone, and a commit that is not owed listed first, in the middle and last.
     const owed = [["f3", "first"], ["f2", "second"], ["merge", "third"], ["f1", "last"]];
     for (const [name, place] of owed) {

@@ -448,12 +448,20 @@ export const PARTS = [
 
   // Every place. Where four records stand, each rule that reads them reads each of the four: an
   // edit here skips one record alone, one of the three links between them, one of the three
-  // earlier comments, or one of the four commits that Git prints for one record.
+  // earlier comments, or one of the four commits that Git prints for one record. An edit that
+  // skips a place only where the list has three items is a part of its own, after these.
   ...NTH.flatMap((nth, index) => [
     part("chain-authors", `the ${nth} of four records is skipped`, AUTHORS_OF, AUTHORS_OF.replace(".flatMap", `${skipped(4, index)}.flatMap`)),
     part("chain-runtime", `the ${nth} of four records is skipped`, RUNTIME_OF, `${skipped(4, index)}${RUNTIME_OF}`),
     part("chain-commits", `the ${nth} of four records is skipped`, COMMITS_EACH, COMMITS_EACH.replace(".flatMap", `${skipped(4, index)}.flatMap`)),
     part("chain-authors", `the ${nth} of the four commits that Git prints for one record is skipped`, AUTHOR_OF, `${skipped(4, index)}${AUTHOR_OF}`),
+  ]),
+  // The same where three records stand, and where Git prints three commits for one record.
+  ...["first", "second", "last"].flatMap((nth, index) => [
+    part("chain-authors", `the ${nth} of three records is skipped`, AUTHORS_OF, AUTHORS_OF.replace(".flatMap", `${skipped(3, index)}.flatMap`)),
+    part("chain-runtime", `the ${nth} of three records is skipped`, RUNTIME_OF, `${skipped(3, index)}${RUNTIME_OF}`),
+    part("chain-commits", `the ${nth} of three records is skipped`, COMMITS_EACH, COMMITS_EACH.replace(".flatMap", `${skipped(3, index)}.flatMap`)),
+    part("chain-authors", `the ${nth} of the three commits that Git prints for one record is skipped`, AUTHOR_OF, `${skipped(3, index)}${AUTHOR_OF}`),
   ]),
   ...["first", "second", "last"].flatMap((nth, index) => [
     part("chain-link", `the ${nth} of three links is skipped`, LINKS_EACH, `${LINKS_EACH} if (standing.length === 4 && index === ${index}) return [];`),

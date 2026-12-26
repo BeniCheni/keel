@@ -24,10 +24,11 @@
  * catch prints "THREW", and the run then exits 1 as well. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
  * its cases anew, so none reads a case that another has touched, and a line of the plain run walks
- * two builds and names any object that both hold and that is not frozen; the temporary repository is
- * shared, so two controls repeat the plain run, one after the validator's cases and one after
- * every mutant: a line that differs there is state that one run left for the next, and the
- * command exits 1.
+ * two builds and names any object that both hold and that can be changed in place. That is every
+ * object but a frozen plain object and a frozen list: a frozen Map or Set can still be changed,
+ * and a second line shows that the walk names one. The temporary repository is shared, so two
+ * controls repeat the plain run, one after the validator's cases and one after every mutant: a
+ * line that differs there is state that one run left for the next, and the command exits 1.
  *
  * The made-up commits' authors and the one login that posts records are written in the replay
  * (made-up-review.mjs), not read from `.elenchus.json`, and two lines hold the configuration under
