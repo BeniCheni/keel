@@ -207,7 +207,9 @@ export async function judgeStops(item, context) {
     } catch (error) {
       wrong.push(`error: ${error.message}`);
     }
-    lines.push({ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output });
+    // `stop` says which stop this line judged, as the things themselves and not as text: the line
+    // that holds the run to the list reads it, since a count of a case's lines cannot tell one stop from another.
+    lines.push({ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output, stop: { id: item.id, review: item.review, before: event, rule, refused } });
   }
   return lines;
 }

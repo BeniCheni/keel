@@ -109,7 +109,7 @@ function held(using) {
  * case (`leftOut`), so that what it then judges is this run's own comparison and count, not a
  * call beside them.
  */
-async function reviews(using, { cases = buildCases(), run = true, leftOut = () => false } = {}) {
+async function reviews(using, { cases = buildCases(), run = true, leftOut = () => false, stopsOf = (item) => item } = {}) {
   // What the spec requires is compared first, with the cases as they are built and before any is run.
   const parts = { spec: [requiredLine(cases)], cases: [], readBack: [], stops: [], held: [], ids: new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size };
   if (!run) return parts;
@@ -120,7 +120,7 @@ async function reviews(using, { cases = buildCases(), run = true, leftOut = () =
   parts.held = held(using);
   for (const item of cases) if (!leftOut("case", item)) parts.cases.push(...(await judgeCase(item, context)));
   for (const item of cases.filter(({ readBack }) => readBack)) if (!leftOut("readBack", item)) parts.readBack.push(...(await judgeReadBack(item, context)));
-  for (const item of cases) if (!leftOut("stops", item)) parts.stops.push(...(await judgeStops(item, context)));
+  for (const item of cases) if (!leftOut("stops", item)) parts.stops.push(...(await judgeStops(stopsOf(item), context)));
   parts.spec.push(judgedLine(parts));
   return parts;
 }
@@ -381,9 +381,9 @@ async function mutants() {
   const wrong = wrongEdits(buildCases());
   repo.setStray(null);
   await tallied(wrong, async (edit) => differing(await judges[edit.how](edit.item, { config, repo })).length > 0, "differ when the case is judged");
-  // The run with one step left out for one case: the line that counts what it judged has to name it.
+  // The run with one step left out for one case, or with one stop judged twice in place of another: the line that holds what it judged to the list has to name it.
   const steps = stepsLeftOut(buildCases());
-  for (const { name, leftOut } of steps) report(`run, ${name}`, linesOf(await reviews(config, { leftOut })));
+  for (const { name, leftOut, stopsOf } of steps) report(`run, ${name}`, linesOf(await reviews(config, { leftOut, stopsOf })));
   for (const build of ["claude", "codex"]) {
     const planted = sequences(config, repo, build, PLANTED);
     const name = `validator, also count a replaced record's commits, on a ${build === "claude" ? "Claude" : "Codex"} build`;
