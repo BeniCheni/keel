@@ -10,10 +10,15 @@
  * validator one part at a time, and these cases have to notice each change.
  *
  * Two things hold for the rules, and each has its own cases. A rule that reads a list finds the
- * bad item wherever it stands: at each of the four places among four records and among the four
- * commits that Git prints for one record, at each of the three where there are three of either,
- * at each of the three links between four records and of three earlier comments, and first, in
- * the middle and last among the findings or fields of one record.
+ * bad item wherever it stands. Among four records each rule that reads them finds it at each of
+ * the four places, and among three at each of the three. Among the commits that Git prints for
+ * one record, `chain-authors` finds the other vendor's at each of four places and at each of
+ * three. `chain-commits` reads three lists for one record, and is held at every place of each
+ * where the record owes one, two, three or four commits: each owed commit left out alone, a
+ * commit that is not owed listed at each place, and the record's first commit listed again at
+ * each later place. Each of the three links between four records and each of three earlier
+ * comments is held alone, and among the findings or fields of one record the bad one is first,
+ * in the middle and last.
  * And a rule about one field does not depend on the value of another: every comment that needs no
  * Git is judged again with one other field moved to another good value (GOOD_VALUES), and has to
  * be judged as it was. The comments on made-up commits are not judged again that way: for them
@@ -808,7 +813,22 @@ export function validatorCases(config, repo) {
         comments: [span(graph.two, graph.first, graph.f2, graph.f1, graph.merge, graph.f2)], head: graph.f2,
       });
     }
-    // chain-commits within one record: each owed commit left out alone, and a commit that is not owed listed first, in the middle and last.
+    // chain-commits within one record, at every place of the three lists it reads there: the commits the record
+    // owes, the ones it lists and does not owe, and the ones it lists more than once. For a record that owes
+    // one, two, three and four commits: each owed commit left out alone, main's own commit listed at each
+    // place, and the record's first commit listed again at each later place. A rule that skipped one place
+    // where a list has exactly that many items would pass the cases after these, which are for four alone.
+    const line = [g.f1, g.merge, g.f2, g.f3];
+    for (const count of [1, 2, 3, 4]) {
+      const mine = line.slice(0, count);
+      const record = (...shas) => ({ comments: [span(g.two, g.first, mine.at(-1), ...shas)], head: mine.at(-1) });
+      const withOne = (sha, at) => record(...mine.slice(0, at), sha, ...mine.slice(at));
+      if (count === 1) chain("good Pass 1.7 comments in one record of one commit", g, [], record(...mine));
+      for (let at = 0; at < count; at += 1) chain(`one record of ${count}, without its commit ${at + 1}`, g, ["chain-commits"], record(...mine.filter((_, index) => index !== at)));
+      for (let at = 0; at <= count; at += 1) chain(`one record of ${count}, main's own commit listed at place ${at + 1}`, g, ["chain-commits"], withOne(g.review.main, at));
+      for (let at = 1; at <= count; at += 1) chain(`one record of ${count}, its first commit listed again at place ${at + 1}`, g, ["chain-commits"], withOne(g.f1, at));
+    }
+    // The same for four commits, by the place of the commit among those Git prints, and main's own commit first, in the middle and last.
     const owed = [["f3", "first"], ["f2", "second"], ["merge", "third"], ["f1", "last"]];
     for (const [name, place] of owed) {
       chain(`one record of four commits that leaves out the ${place} of those Git prints`, g, ["chain-commits"], {

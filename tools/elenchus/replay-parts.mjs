@@ -4,7 +4,8 @@
  * comparison loosened, or one of two facts read in place of the other where most made-up records
  * and commits hold the two as one value (the twin facts, near the end), or a list read at its
  * ends alone where a rule has to read all of it (any place, near the end), or with one place
- * skipped where the list has four, or three, items (every place, at the end). The last parts
+ * skipped where the list has four, or three, items, or where one record owes one to four commits
+ * (every place, at the end). The last parts
  * leave one side of a model or an effort unchecked on one pass at a time, and make the result's
  * `ok` say something else than its reasons. The replay loads the edited text as a module and runs
  * the validator's own cases on it (replay-validator.mjs); a part that no case holds prints
@@ -71,6 +72,7 @@ const COMMITS_OF = "owedBy(ctx, entry.record).commits\n            .filter(";
 const RUNTIME_OF = ".filter(({ record }) => !runtimes";
 const MISSING = "const missing = expected.filter(";
 const LISTED_EXTRA = "counted.filter((sha) => !expected.includes(sha))";
+const LISTED_TWICE = "counted.filter((sha, index) => counted.indexOf(sha) !== index)";
 const REPLACED_BY = "!all.slice(index + 1).some";
 const FINDINGS = ".filter((finding) => typeof finding?.id";
 const FIELDS = "const extra = Object.keys(ctx.record).filter(";
@@ -106,6 +108,7 @@ const SOURCES = '...wrongSource(ctx, "model"), ...wrongSource(ctx, "effort")],';
 // One place of a list skipped, where the list has that many items: what the edits of every place put in.
 const skipped = (count, index) => `.filter((item, index, all) => !(all.length === ${count} && index === ${index}))`;
 const NTH = ["first", "second", "third", "last"];
+const EACH_OF = (count) => Array.from({ length: count }, (_, index) => index);
 const COMMITS_EACH = "chainOf(ctx).standing.flatMap((entry) => {";
 const LINKS_EACH = "return standing.slice(1).flatMap((entry, index) => {";
 const AUTHOR_OF = ".filter(({ author }) => !authors.includes(author))";
@@ -337,7 +340,7 @@ export const PARTS = [
 
   // Records that overlap, a commit listed twice, a first record that ends at <first>, and what the command passes on.
   part("chain-link", "a record may start where the one before it started", "if (sameSha(entry.record.input_sha, before.record.output_sha)) return [];", "if (sameSha(entry.record.input_sha, before.record.output_sha) || sameSha(entry.record.input_sha, before.record.input_sha)) return [];"),
-  part("chain-commits", "a commit listed twice is found only where the two stand side by side", "counted.filter((sha, index) => counted.indexOf(sha) !== index)", "counted.filter((sha, index) => index > 0 && counted[index - 1] === sha)"),
+  part("chain-commits", "a commit listed twice is found only where the two stand side by side", LISTED_TWICE, "counted.filter((sha, index) => index > 0 && counted[index - 1] === sha)"),
   part("chain-start", "the first record's end will do for <first> where it lists nothing", "if (!first || sameSha(first.record.input_sha, ctx.args.first)) return [];", "if (!first || sameSha(first.record.input_sha, ctx.args.first) || (first.record.commits.length === 0 && sameSha(first.record.output_sha, ctx.args.first))) return [];"),
   part("same-sha", "two SHAs that are both left out count as the same", 'return typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();', "return String(left).toLowerCase() === String(right).toLowerCase();"),
   part("model", "a requested model or effort is not checked where none was observed", REQUESTED, REQUESTED.replace("(!", "(value.observed !== null && !")),
@@ -467,6 +470,15 @@ export const PARTS = [
     part("chain-link", `the ${nth} of three links is skipped`, LINKS_EACH, `${LINKS_EACH} if (standing.length === 4 && index === ${index}) return [];`),
     part("earlier-records", `the ${nth} of three earlier comments is skipped`, EACH_EARLIER, `const each = earlier.flatMap((entry, index) => { if (earlier.length === 3 && index === ${index}) return [];`),
     part("earlier-records", `the ${nth} of three earlier records that stand is not held to the rules a record can break by itself`, EACH_STANDING, EACH_STANDING.replace(".flatMap(", `${skipped(3, index)}.flatMap(`)),
+  ]),
+  // chain-commits reads three lists for one record: the commits it owes, as Git prints them, the ones it lists
+  // and does not owe, and the ones it lists more than once. An edit here skips one place of one of the three,
+  // only where the list has exactly that many items: one to four commits owed, and two to five listed, where the
+  // record lists one commit more than it owes. The second listing of a commit is never at the first place.
+  ...[1, 2, 3, 4].flatMap((count) => [
+    ...EACH_OF(count).map((index) => part("chain-commits", `a commit left out is not found where it is commit ${index + 1} of the ${count} that Git prints for one record`, MISSING, `const missing = expected${skipped(count, index)}.filter(`)),
+    ...EACH_OF(count + 1).map((index) => part("chain-commits", `a commit that is not owed is not found at place ${index + 1} of a list of ${count + 1}`, LISTED_EXTRA, `counted${skipped(count + 1, index)}.filter((sha) => !expected.includes(sha))`)),
+    ...EACH_OF(count + 1).slice(1).map((index) => part("chain-commits", `a commit listed twice is not found where its second listing is at place ${index + 1} of a list of ${count + 1}`, LISTED_TWICE, LISTED_TWICE.replace("=> counted", `=> !(counted.length === ${count + 1} && index === ${index}) && counted`))),
   ]),
 
   // Every pass, each side. What was asked for and what the session reported are each checked on
