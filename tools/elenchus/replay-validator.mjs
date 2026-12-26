@@ -9,11 +9,18 @@
  * and the command's arguments, each misuse and each form it takes. `replay-parts.mjs` changes the
  * validator one part at a time, and these cases have to notice each change.
  *
- * Two things hold for every rule, and each has its own cases. A rule that reads a list finds the
- * bad item wherever it stands: first, in the middle and last, among four records, or among three
- * or more commits, findings or fields of one record. And a rule about one field does not depend
- * on the value of another: every comment that needs no Git is judged again with one other field
- * moved to another good value (GOOD_VALUES), and has to be judged as it was.
+ * Two things hold for the rules, and each has its own cases. A rule that reads a list finds the
+ * bad item wherever it stands: at each of the four places among four records and among the four
+ * commits that Git prints for one record, at each of the three links between them and of three
+ * earlier comments, and first, in the middle and last among the findings or fields of one record.
+ * And a rule about one field does not depend on the value of another: every comment that needs no
+ * Git is judged again with one other field moved to another good value (GOOD_VALUES), and has to
+ * be judged as it was. The comments on made-up commits are not judged again that way: for them
+ * the model and the effort have cases of their own, each side wrong alone with the other field
+ * reported and not, as every pass has.
+ *
+ * A result is held to more than its reasons: its `ok`, which is all the command reads before it
+ * prints `ok`, is true where it names no reason and nowhere else, for every comment.
  */
 import { join } from "node:path";
 import { MadeUpReview, MODELS, OTHER_LOGIN, POSTED_BY, commentBody } from "./made-up-review.mjs";
@@ -88,10 +95,11 @@ function bent(event, change = () => {}) {
 /**
  * Two rounds of rework with `main` merged in during the first:
  * first Pass 1 at `first`; then f1, the merge of `main`, and round one's record; then f2, f3 and
- * round two's record; then one more commit that no record has.
+ * round two's record; then one more commit that no record has. Each of the four commits can be
+ * given to the other vendor, the merge among them.
  */
-function rounds(build, { otherFix = false, otherFirstFix = false, otherMiddleFix = false, otherSeat = false, fixBy, committedBy } = {}) {
-  const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherFirstFix ? ", a first fix by the other vendor" : ""}${otherMiddleFix ? ", a middle fix by the other vendor" : ""}${
+function rounds(build, { otherFix = false, otherFirstFix = false, otherMerge = false, otherMiddleFix = false, otherSeat = false, fixBy, committedBy } = {}) {
+  const name = `validator, ${build} build${otherFix ? ", a fix by the other vendor" : ""}${otherFirstFix ? ", a first fix by the other vendor" : ""}${otherMerge ? ", a merge of main by the other vendor" : ""}${otherMiddleFix ? ", a middle fix by the other vendor" : ""}${
     otherSeat ? ", a record by the other vendor" : ""}${fixBy ? `, a fix by ${fixBy}` : ""}${committedBy ? `, a fix committed by ${committedBy}` : ""}`;
   const review = new MadeUpReview({ name, build });
   review.commit();
@@ -101,7 +109,7 @@ function rounds(build, { otherFix = false, otherFirstFix = false, otherMiddleFix
   const stale = review.main;
   review.mainMoves();
   const f1 = review.commit(otherFirstFix ? review.other : build);
-  const merge = review.mergeMain();
+  const merge = review.mergeMain(otherMerge ? review.other : build);
   const one = review.post(REWORK, { set: fixed("F1") });
   review.post("2", { open: { F2: "should-fix" } });
   const f2 = review.commit(otherMiddleFix ? review.other : build);
@@ -257,6 +265,20 @@ export function validatorCases(config, repo) {
   const firstId = (id) => (record) => {
     record.findings[0].id = id;
   };
+  // A model and an effort that no vendor's list holds, as the requested value alone or as the observed one alone,
+  // and each of those with the other field not reported: [what, the reasons, the change].
+  const NOT_LISTED = { model: "claude-haiku-5-5", effort: "low" };
+  const oneSide = Object.entries(NOT_LISTED).flatMap(([field, value]) => {
+    const other = field === "model" ? "effort" : "model";
+    return ["requested", "observed"].flatMap((side) => {
+      const wrong = set(`${field}.${side}`, value);
+      const said = `${side === "requested" ? "a requested" : "an observed"} ${field} .elenchus.json does not list, ${side === "requested" ? "observed" : "requested"} as one it lists`;
+      return [
+        [said, [field], wrong],
+        [`${said}, with the ${other} not reported`, [field], (record) => { wrong(record); notReported(other)(record); }],
+      ];
+    });
+  });
 
   // one-block and schema
   single("a comment with no json block", two, ["one-block"], { body: "Made-up comment without a record.\n" });
@@ -420,6 +442,15 @@ export function validatorCases(config, repo) {
   for (const [what, expect, options] of everyPass) {
     if (expect[0] === "pass") continue;
     single(`Pass ${REWORK}, checked with no more arguments: ${what}`, posted[REWORK], ["chain-arguments", ...expect], options(posted[REWORK]));
+  }
+  // Every pass again: what was asked for and what the session reported, each wrong alone, for the
+  // model and for the effort, and each once more with the other of the two fields not reported.
+  // The cases of every pass above have both sides wrong at once, which a rule that reads one side sees too.
+  for (const pass of [...Object.keys(given), REWORK]) {
+    const name = pass === REWORK ? `Pass ${REWORK}, checked with no more arguments` : `Pass ${pass}`;
+    for (const [what, expect, change] of oneSide) {
+      single(`${name}: ${what}`, posted[pass], pass === REWORK ? ["chain-arguments", ...expect] : expect, { change });
+    }
   }
   single(`Pass ${REWORK}, checked with no more arguments: a next_route with a model .elenchus.json does not list`, posted[REWORK], ["chain-arguments", "next-route"], {
     change: set("next_route", nextRoute({ model: "claude-haiku-5-5" })),
@@ -615,6 +646,8 @@ export function validatorCases(config, repo) {
       ["the other vendor's model", "model", set("model", seen(seatOf(other).model))],
       ["a requested effort .elenchus.json does not list", "effort", set("effort.requested", "low")],
       ["an observed effort .elenchus.json does not list", "effort", set("effort.observed", "low")],
+      // Each side wrong alone once more, with the other of the two fields not reported.
+      ...oneSide.filter(([what]) => what.endsWith("not reported")).map(([what, [rule], change]) => [what, rule, change]),
       ["a seen model with the source not reported", "source", set("model.source", "not reported")],
       ["an effort with another source", "source", set("effort.source", "cli")],
       ["the finding id H1", "finding-ids", (record) => { record.findings[0].id = "H1"; }],
@@ -747,6 +780,13 @@ export function validatorCases(config, repo) {
         comments: whole(graph, graph.f1, graph.merge, graph.f2, graph.f3),
       });
     }
+    // The fourth place: the merge of `main`, made by the other vendor. It is the one commit of the second of
+    // the four records, and the third of the four that Git prints for one record.
+    const merged = rounds(build, { otherMerge: true });
+    chain("four records, the merge of main by the other vendor under the second", merged, ["chain-authors"], { comments: quarters(merged) });
+    chain("one record of four commits, the merge of main by the other vendor third of those Git prints", merged, ["chain-authors"], {
+      comments: whole(merged, merged.f1, merged.merge, merged.f2, merged.f3),
+    });
     // chain-commits within one record: each owed commit left out alone, and a commit that is not owed listed first, in the middle and last.
     const owed = [["f3", "first"], ["f2", "second"], ["merge", "third"], ["f1", "last"]];
     for (const [name, place] of owed) {
@@ -1034,7 +1074,16 @@ export function pairs(config, all = CONDITIONS) {
   })));
 }
 
-/** Run the validator's cases under a list of conditions, and compare each with the reasons it has to name. */
+/**
+ * What a result says in `ok` beside its reasons, as text for each thing wrong. The command prints
+ * `ok` and exits 0 by that field alone, so it has to be true where no reason is named and nowhere else.
+ */
+const okBesideReasons = (result) => (result.ok === (result.reasons.length === 0) ? [] : [`ok is ${JSON.stringify(result.ok)} beside ${result.reasons.length} reasons`]);
+
+/**
+ * Run the validator's cases under a list of conditions, and compare each with the reasons it has
+ * to name. Every result's `ok` is held to its reasons, for the comments judged again as well.
+ */
 export function judgeValidator(cases, using, validator = shipped, only = () => true, { untilFirst = false } = {}) {
   // Another validator's conditions are its own: the shipped ones would run the shipped code.
   using ??= validator.CONDITIONS;
@@ -1044,7 +1093,7 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
     try {
       const result = run(using, validator);
       const got = unique(result.reasons.map(({ id }) => id));
-      const also = after ? after() : [];
+      const also = [...(after ? after() : []), ...okBesideReasons(result)];
       return {
         ok: same(got, wanted) && also.length === 0,
         label: `validator: ${label}`,
@@ -1072,17 +1121,21 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
     for (const { label, expect, run } of moved) {
       const wanted = unique(expect);
       let got;
+      let said = [];
       try {
-        got = unique(run(using, validator).reasons.map(({ id }) => id));
+        const result = run(using, validator);
+        got = unique(result.reasons.map(({ id }) => id));
+        said = okBesideReasons(result);
       } catch (error) {
         got = [`error: ${error.message}`];
       }
       if (!same(got, wanted)) wrong.push(`${label}: ${got.length ? `refused for ${got.join(", ")}` : "accepted"}, not ${wanted.length ? `refused for ${wanted.join(", ")}` : "accepted"}`);
+      for (const text of said) wrong.push(`${label}: ${text}`);
     }
     lines.push({
       ok: moved.length > 0 && wrong.length === 0,
       label: `validator: the comments that need no Git, each judged again with ${name}, where that moves a field its own case leaves alone`,
-      expected: `${moved.length} comments, each accepted or refused for the same reasons as before`,
+      expected: `${moved.length} comments, each accepted or refused for the same reasons as before, with ok true only where it names no reason`,
       got: moved.length ? `${wrong.length} differ` : "no comment takes this value",
       output: wrong.join("\n"),
     });

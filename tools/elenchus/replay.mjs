@@ -46,7 +46,7 @@ import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
 import { caseEdits, judgedLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
-import { GIT_LOCAL_NAMES, GIT_NAMES_LET_THROUGH, GIT_NAMES_SET, PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
+import { GIT_LOCAL_NAMES, GIT_NAMES_LET_THROUGH, GIT_NAMES_SET, GOOD_VALUES, PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS, validate } from "./validator.mjs";
 
 const args = process.argv.slice(2);
@@ -209,7 +209,7 @@ async function command() {
     output: wrong.join("\n"),
   }, {
     ok: refused.length === 0,
-    label: `command: validate.mjs in a clone of its own, run from another clone's folder with no name in its environment that says where a repository is but the ones a case sets, given each of ${own.filter(({ inProcess }) => !inProcess).length} validator comments as a file, all but the ones whose Git the replay makes fail`,
+    label: `command: validate.mjs in a clone of its own, run from another clone's folder with no name in its environment that says where a repository is but the ones a case sets, given each of ${own.filter(({ inProcess }) => !inProcess).length} validator comments as a file, all but the ones whose Git the replay makes fail, and ${2 * GOOD_VALUES.length} of those judged again with one other field moved, one accepted and one refused for each of the ${GOOD_VALUES.length} good values`,
     expected: "exits 0 or 1 and names the reasons the replay's own run named, by its own clone's commits; exits 2 with its usage line when misused",
     got: `${refused.length} differ`,
     output: refused.join("\n"),

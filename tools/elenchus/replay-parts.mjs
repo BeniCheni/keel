@@ -3,9 +3,12 @@
  * ships: a value it accepts taken away or one it refuses let in, a field or a pass left out, a
  * comparison loosened, or one of two facts read in place of the other where most made-up records
  * and commits hold the two as one value (the twin facts, near the end), or a list read at its
- * ends alone where a rule has to read all of it (any place, near the end). The replay loads the
- * edited text as a module and runs the validator's own cases on it (replay-validator.mjs); a part
- * that no case holds prints `SURVIVED`.
+ * ends alone where a rule has to read all of it (any place, near the end), or with one place
+ * skipped where the list has four, or three, items (every place, at the end). The last parts
+ * leave one side of a model or an effort unchecked on one pass at a time, and make the result's
+ * `ok` say something else than its reasons. The replay loads the edited text as a module and runs
+ * the validator's own cases on it (replay-validator.mjs); a part that no case holds prints
+ * `SURVIVED`.
  *
  * Some changes are left out, each because no case can tell it from the validator as it ships:
  * - nothing a caller sees moves: `<first>` without `<vendor>` is refused under chain-arguments
@@ -100,6 +103,15 @@ const CHAIN_LINK = "if (sameSha(entry.record.input_sha, before.record.output_sha
 const CHAIN_END = "if (!last || sameSha(last.record.output_sha, ctx.args.head)) return [];";
 const NEXT_LISTED = "if (listedValues(ctx.config, vendor, table).requested.has(next[field])) continue;";
 const SOURCES = '...wrongSource(ctx, "model"), ...wrongSource(ctx, "effort")],';
+// One place of a list skipped, where the list has that many items: what the edits of every place put in.
+const skipped = (count, index) => `.filter((item, index, all) => !(all.length === ${count} && index === ${index}))`;
+const NTH = ["first", "second", "third", "last"];
+const COMMITS_EACH = "chainOf(ctx).standing.flatMap((entry) => {";
+const LINKS_EACH = "return standing.slice(1).flatMap((entry, index) => {";
+const AUTHOR_OF = ".filter(({ author }) => !authors.includes(author))";
+const RESULT = "return { ok: reasons.length === 0, reasons };";
+// One side of a model or of an effort left unchecked on one pass, with `more` for what else has to hold.
+const unchecked = (line, field, id, more = "") => line.replace("if (", `if (!(field === "${field}" && ctx.args.pass === ${id}${more}) && `);
 
 export const PARTS = [
   // The comment's block and the record's shape.
@@ -433,6 +445,35 @@ export const PARTS = [
   part("git", "two SHAs that are not full are handed to Git as they are", "if (!FULL_SHA.test(record.input_sha) || !FULL_SHA.test(record.output_sha)) {", "if (false) {"),
   part("git", "a Git that does not say whether the clone is shallow is taken for a whole clone", 'else if (answer !== "false") chain.unreadable =', "else if (false) chain.unreadable ="),
   part("git", "a git log that fails reads as no commits", 'originMain(ctx).sha]);\n    if (result.error || result.status !== 0) {', 'originMain(ctx).sha]);\n    if (false) {'),
+
+  // Every place. Where four records stand, each rule that reads them reads each of the four: an
+  // edit here skips one record alone, one of the three links between them, one of the three
+  // earlier comments, or one of the four commits that Git prints for one record.
+  ...NTH.flatMap((nth, index) => [
+    part("chain-authors", `the ${nth} of four records is skipped`, AUTHORS_OF, AUTHORS_OF.replace(".flatMap", `${skipped(4, index)}.flatMap`)),
+    part("chain-runtime", `the ${nth} of four records is skipped`, RUNTIME_OF, `${skipped(4, index)}${RUNTIME_OF}`),
+    part("chain-commits", `the ${nth} of four records is skipped`, COMMITS_EACH, COMMITS_EACH.replace(".flatMap", `${skipped(4, index)}.flatMap`)),
+    part("chain-authors", `the ${nth} of the four commits that Git prints for one record is skipped`, AUTHOR_OF, `${skipped(4, index)}${AUTHOR_OF}`),
+  ]),
+  ...["first", "second", "last"].flatMap((nth, index) => [
+    part("chain-link", `the ${nth} of three links is skipped`, LINKS_EACH, `${LINKS_EACH} if (standing.length === 4 && index === ${index}) return [];`),
+    part("earlier-records", `the ${nth} of three earlier comments is skipped`, EACH_EARLIER, `const each = earlier.flatMap((entry, index) => { if (earlier.length === 3 && index === ${index}) return [];`),
+    part("earlier-records", `the ${nth} of three earlier records that stand is not held to the rules a record can break by itself`, EACH_STANDING, EACH_STANDING.replace(".flatMap(", `${skipped(3, index)}.flatMap(`)),
+  ]),
+
+  // Every pass, each side. What was asked for and what the session reported are each checked on
+  // every pass, for the model and for the effort, whether or not the other of the two is reported.
+  ...EVERY_PASS.flatMap(([name, id]) => [["model", "effort"], ["effort", "model"]].flatMap(([field, other]) => [
+    part(field, `the requested ${field} is not checked on ${name}`, REQUESTED, unchecked(REQUESTED, field, id)),
+    part(field, `the observed ${field} is not checked on ${name}`, OBSERVED, unchecked(OBSERVED, field, id)),
+    part(field, `the requested ${field} is not checked on ${name} where the ${other} is not reported`, REQUESTED, unchecked(REQUESTED, field, id, ` && ctx.record.${other}?.observed === null`)),
+    part(field, `the observed ${field} is not checked on ${name} where the ${other} is not reported`, OBSERVED, unchecked(OBSERVED, field, id, ` && ctx.record.${other}?.observed === null`)),
+  ])),
+
+  // The result's `ok`, which is all the command reads before it prints `ok` and exits 0.
+  part("ok", "a Pass 2 comment that reports neither its model nor its effort is refused with no reason", RESULT,
+    'return { ok: reasons.length === 0 && !(input.pass === "2" && record?.model?.observed === null && record?.effort?.observed === null), reasons };'),
+  part("ok", "every comment is accepted, whatever reasons are named", RESULT, "return { ok: true, reasons };"),
 ];
 
 /** The text of `validator.mjs` with one part changed. */

@@ -13,7 +13,10 @@
  * machine's Git configuration and no name that says where a repository is, but for the names a
  * case sets itself. A few cases run another copy: one in a linked worktree of the made-up
  * repository, and one in a folder of that other clone which holds no repository of its own. The few cases whose Git the replay makes fail are left out here: the
- * command starts the real Git, which does not fail on request.
+ * command starts the real Git, which does not fail on request. Of the comments that are judged
+ * again with one other field moved to another good value, two go through the command for each
+ * such value, one that is accepted and one that is refused: the command prints `ok` and exits 0
+ * by the result's `ok` alone, so its exit code is held on those comments too.
  *
  * `validate.mjs` itself, named through a symlinked folder, has to do the same on a comment that
  * needs no Git. A clone under a temporary folder that is a symlink is named that way, and a
@@ -30,7 +33,7 @@ import { join } from "node:path";
 import { REPO } from "./made-up-review.mjs";
 import { cliPath, repoRoot } from "./pinned.mjs";
 import { runCheck, runStatus } from "./replay-run.mjs";
-import { argumentCases } from "./replay-validator.mjs";
+import { GOOD_VALUES, argumentCases } from "./replay-validator.mjs";
 import { CONDITIONS } from "./validator.mjs";
 
 const source = join(repoRoot, "tools", "elenchus");
@@ -123,6 +126,16 @@ export function crossCheckValidator(cases, repo, changed = null) {
     writeFileSync(path, text);
     return path;
   };
+  /** What a run of the command says other than the reasons named in process, as text lines: its exit code, the reasons it prints, and its `ok` line. */
+  const told = (label, ran, named, input) => {
+    const refused = sorted(ran.stdout?.split("\n").filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))) ?? []);
+    const exit = named.length ? 1 : 0;
+    if (ran.error) return [`${label}: ${ran.error.message}`];
+    if (ran.status !== exit) return [`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`];
+    if (refused.join(" ") !== named.join(" ")) return [`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`];
+    if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) return [`${label}: prints something else:\n${ran.stdout}`];
+    return [];
+  };
   for (const [index, { label, input, prepare, run, after, inProcess, at }] of cases.entries()) {
     // A case whose Git is made to fail has no command to give: the command starts the real Git.
     if (inProcess || (changed && at)) continue;
@@ -136,19 +149,27 @@ export function crossCheckValidator(cases, repo, changed = null) {
     else if (input.first !== undefined) argv.push(input.first, input.vendor, ...(input.earlier ?? []).map(({ text }, at) => save(`${index}-earlier-${at + 1}`, text)));
     const named = sorted(run(CONDITIONS).reasons.map(({ id }) => id));
     prepare();
-    const ran = command(argv, at);
-    const refused = sorted(ran.stdout?.split("\n").filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))) ?? []);
-    const exit = named.length ? 1 : 0;
-    if (ran.error) wrong.push(`${label}: ${ran.error.message}`);
-    else if (ran.status !== exit) wrong.push(`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`);
-    else if (refused.join(" ") !== named.join(" ")) wrong.push(`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`);
-    else if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) wrong.push(`${label}: prints something else:\n${ran.stdout}`);
+    wrong.push(...told(label, command(argv, at), named, input));
     for (const text of after ? after() : []) wrong.push(`${label}: ${text}`);
     if (changed && wrong.length) break;
   }
   // The last case leaves its stray thing behind. Nothing after this loop should meet it.
   repo.setStray(null);
   if (changed) return wrong;
+  // The comments judged again with one other field moved: for each good value, the first that is accepted and the first that is refused.
+  const crossed = cases.flatMap((item) => item.cross?.() ?? []);
+  for (const [index, { name }] of GOOD_VALUES.entries()) {
+    for (const [what, wanted] of [["accepted", (one) => one.expect.length === 0], ["refused", (one) => one.expect.length > 0]]) {
+      const one = crossed.find((item) => item.value === name && wanted(item));
+      if (!one) {
+        wrong.push(`no comment judged again with ${name} is ${what}, so none went through the command`);
+        continue;
+      }
+      const { label, input, run } = one;
+      const named = sorted(run(CONDITIONS).reasons.map(({ id }) => id));
+      wrong.push(...told(label, command([save(`crossed-${index}-${what}`, input.text), String(input.pr), input.pass, input.head]), named, input));
+    }
+  }
   // Each misuse of the arguments, beside files that are there to read, so that the arguments alone stop the command.
   const [file, earlier] = [save("usage", cases[0].input.text), save("usage-earlier", cases[0].input.text)];
   for (const { what, argv } of argumentCases(cases).filter(({ taken }) => !taken)) {
