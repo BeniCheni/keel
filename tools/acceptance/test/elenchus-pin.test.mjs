@@ -841,6 +841,13 @@ describe("the check fails when an address of elenchus names another ref, whateve
     ["a dependency on main, the pinned commit in a query after it", (pin) => `github:BeniCheni/elenchus#main?x=${pin}`, (pin) => `#main?x=${pin}`],
     ["another repository whose name starts the same, at the pinned commit", (pin) => `${SITE}-fork/blob/${pin}/GLOSSARY.md`, (pin) => `-fork/blob/${pin}/GLOSSARY.md`],
     ["a file from the API with the pinned commit as its ref, a form this check does not read", (pin) => `${API}/contents/a.md?ref=${pin}`, (pin) => `/contents/a.md?ref=${pin}`],
+    // The pinned commit where the form holds its ref, with more after it than the form allows: the commit before it,
+    // a path after an archive's name, and the other host with no file. Each is a form this check does not know.
+    ["a tree at the commit before the pinned one", (pin) => `${SITE}/tree/${pin}~1`, (pin) => `/tree/${pin}~1`],
+    ["a tarball from the API at the commit before the pinned one", (pin) => `${API}/tarball/${pin}~1`, (pin) => `/tarball/${pin}~1`],
+    ["an archive of the pinned commit with a path after it", (pin) => `${SITE}/archive/${pin}.zip/main`, (pin) => `/archive/${pin}.zip/main`],
+    ["a commit of a pull request, the one before the pinned one", (pin) => `${SITE}/pull/18/commits/${pin}~1`, (pin) => `/pull/18/commits/${pin}~1`],
+    ["the other host at the pinned commit with no file", (pin) => `${RAW}/${pin}`, (pin) => `/${pin}`],
   ];
   test.each(ELSEWHERE.flatMap(([what, address, names]) => Object.keys(FILES).map((name) => [what, name, address, names])))("%s, in the %s", (_, name, address, names) => {
     expect(pinProblems(withAddress(name, address(pinned())))).toEqual([`${name}: names ${names(pinned())}, not ${pinned()}`]);
@@ -851,6 +858,11 @@ describe("the check fails when an address of elenchus names another ref, whateve
     }
     expect(pinProblems(withAddress(name, `${API}/zipball/${pinned()}`))).toEqual([]);
     expect(pinProblems(withAddress(name, `${RAW}/${pinned()}/schema/seat-record-1.2.json?x=main`))).toEqual([]);
+  });
+  test.each(Object.keys(FILES))("a host written in capitals is read as that host, in the %s", (name) => {
+    const raw = (ref) => `https://RAW.GITHUBUSERCONTENT.COM/BeniCheni/elenchus/${ref}/GLOSSARY.md`;
+    expect(pinProblems(withAddress(name, raw(pinned())))).toEqual([]);
+    expect(pinProblems(withAddress(name, raw("main")))).toEqual([`${name}: names main, not ${pinned()}`]);
   });
 });
 
