@@ -4,7 +4,10 @@ Verdict: <mergeable | mergeable after fixes | not mergeable>. An open High makes
 
 - Head SHA reviewed: `<sha>`; date: <YYYY-MM-DD, America/New_York>
 - Seat: <Claude Code | Codex>, model <name and effort>, fallback used: <no | yes, why>
+- This session holds no other seat on this PR: <yes>
 - Fresh clone: <yes>; `KEEL_DATA_DIR` pointed at an empty temp directory: <yes>
+- Before reading (Pass 2 and Pass 2.5): the validator on the PR's Pass 1.7 comments at this head <accepted | refused only for a reason Beni ruled on, quoted here>; `check` <printed no `FAIL` | printed only the `finding-carry` that Records allows | printed a `FAIL` Beni ruled on, quoted here>
+- Commits given their cold read here (Pass 2): <full SHAs | none>. They go here, never in the seat record's `commits`
 - Baseline: <tests run / passed / failed> on Node <floor> and <current>; `pnpm verify` <green | red>
 - Diff: <files changed, insertions, deletions> against `origin/main`; `verify` run: <link and result>
 - Sensitive paths touched: <none | list>
@@ -13,7 +16,7 @@ Keep the prose short: one or two lines per finding plus the as-run list. Long ev
 
 ## Findings
 
-Two groups, the spec group first. Neither group is ranked against the other: severity stays per finding. One numbered sequence runs through both groups of the comment, and it is the seat record's numbering; the seat record records no group. A later pass keeps the number of each finding it carries, and numbers its own findings from the next unused number, across both groups. Where a Pass 1.5 brief is written, it keeps Pass 1's numbers. "The spec" means the requirement lines a seat can quote: the PR's slice spec in `docs/specs/` and its build prompt, or the build prompt alone on a PR without a slice spec, and Beni's rulings on the PR. A seat quotes such a line from its source: the slice spec itself, a tracked record, or a PM brief (Pass 0 or Pass 1.5) that quotes it word for word. The PM's own summary of scope is not a spec line. On a spec PR the draft under review is not a spec line either, so the PR counts as one without a slice spec; where it amends an approved spec, the approved text still in force is a spec line. A finding that rests on a line of the spec goes under "Against the spec": it names its kind (missing or partial, scope creep, or built wrong) and quotes that line; for scope creep, that is the scope line or non-goal the change goes beyond. Every other finding goes under "Against the standards", which are `AGENTS.md` and the skill's checks; on a PR with no line of the spec to quote, as on a records PR, that is every finding. Write "none" under a group with no findings.
+Two groups, the spec group first. Neither group is ranked against the other: severity stays per finding. One numbered sequence runs through both groups of the comment, and it is the seat record's numbering, where finding 3 is `F3`; the seat record records no group. A later pass keeps the number of each finding it carries, and numbers its own findings from the next unused number, across both groups. Where a Pass 1.5 brief is written, it keeps Pass 1's numbers. "The spec" means the requirement lines a seat can quote: the PR's slice spec in `docs/specs/` and its build prompt, or the build prompt alone on a PR without a slice spec, and Beni's rulings on the PR. A seat quotes such a line from its source: the slice spec itself, a tracked record, or a PM brief (Pass 0 or Pass 1.5) that quotes it word for word. The PM's own summary of scope is not a spec line. On a spec PR the draft under review is not a spec line either, so the PR counts as one without a slice spec; where it amends an approved spec, the approved text still in force is a spec line. A finding that rests on a line of the spec goes under "Against the spec": it names its kind (missing or partial, scope creep, or built wrong) and quotes that line; for scope creep, that is the scope line or non-goal the change goes beyond. Every other finding goes under "Against the standards", which are `AGENTS.md` and the skill's checks; on a PR with no line of the spec to quote, as on a records PR, that is every finding. Write "none" under a group with no findings.
 
 ### Against the spec
 
@@ -83,6 +86,8 @@ Mark each lesson in these two lines *check* or *standard*. A mechanical lesson b
 
 ## Seat record
 
+The rules are in `SKILL.md`, section 7, Records: what goes in the record, then validate, post and read back. The comment holds this one `json` block and no other.
+
 ```json
-<the seat record, valid against schema/seat-record-1.1.json in BeniCheni/elenchus; nothing follows this block>
+<the seat record, valid under schema v1.2 and accepted by tools/elenchus/validate.mjs before posting; nothing follows this block>
 ```
