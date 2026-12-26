@@ -103,12 +103,17 @@ export function toolCopy(root, { configuration = readFileSync(join(repoRoot, ".e
 
 /**
  * Returns what differs between `validate.mjs` run as a command and the in-process run, as text
- * lines. With `changed`, `{ root, validator }`, the copy that is run is one in a clone of its own
- * with that text for `validator.mjs`, on the cases that need no second copy and only up to the
- * first that differs, and the misuses of the arguments are left out.
+ * lines (`wrong`), and how many of those lines are there because the command died (`died`): it
+ * did not start, a signal ended it, it left with a code that is none of its three, or it left
+ * with 1, named no reason and wrote to its error stream, which is how Node ends a script that
+ * throws. With `changed`,
+ * `{ root, validator }`, the copy that is run is one in a clone of its own with that text for
+ * `validator.mjs`, on the cases that need no second copy and only up to the first that differs,
+ * and the misuses of the arguments are left out.
  */
 export function crossCheckValidator(cases, repo, changed = null) {
   const wrong = [];
+  let died = 0;
   const dir = join(repo.root, "comments");
   mkdirSync(dir, { recursive: true });
   const copies = new Map();
@@ -130,6 +135,7 @@ export function crossCheckValidator(cases, repo, changed = null) {
   const told = (label, ran, named, input) => {
     const refused = sorted(ran.stdout?.split("\n").filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))) ?? []);
     const exit = named.length ? 1 : 0;
+    if (ran.error || ![0, 1, 2].includes(ran.status) || (ran.status === 1 && refused.length === 0 && ran.stderr.trim() !== "")) died += 1;
     if (ran.error) return [`${label}: ${ran.error.message}`];
     if (ran.status !== exit) return [`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`];
     if (refused.join(" ") !== named.join(" ")) return [`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`];
@@ -155,7 +161,7 @@ export function crossCheckValidator(cases, repo, changed = null) {
   }
   // The last case leaves its stray thing behind. Nothing after this loop should meet it.
   repo.setStray(null);
-  if (changed) return wrong;
+  if (changed) return { wrong, died };
   // The comments judged again with one other field moved: for each good value, the first that is accepted and the first that is refused.
   const crossed = cases.flatMap((item) => item.cross?.() ?? []);
   for (const [index, { name }] of GOOD_VALUES.entries()) {
@@ -178,7 +184,7 @@ export function crossCheckValidator(cases, repo, changed = null) {
     else if (ran.status !== 2 || !ran.stderr.includes("usage: ")) wrong.push(`${what}: exits ${ran.status}, not 2 with the usage line`);
     else if (ran.stdout !== "") wrong.push(`${what}: exits 2 but prints ${ran.stdout.trim()}`);
   }
-  return wrong;
+  return { wrong, died };
 }
 
 /** Returns what `validate.mjs` gets wrong when it is named through a symlinked folder, as text lines. */

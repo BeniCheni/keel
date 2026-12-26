@@ -140,7 +140,9 @@ export async function judgeCase(item, context) {
     }
     return [{ ok: wrong.length === 0, label, expected: describe(expect, item.gap), got: wrong.join("; "), output: `${check.text}${status.text}` }];
   } catch (error) {
-    return [{ ok: false, label, expected: describe(expect, item.gap), got: `error: ${error.message}`, output: "" }];
+    // `threw` marks a line that differs only because the run threw. It is a field and not the text:
+    // a right refusal can quote an "error:" of Git's own. Such a line shows no answer, so it kills no mutant.
+    return [{ ok: false, label, expected: describe(expect, item.gap), got: `error: ${error.message}`, output: "", threw: true }];
   }
 }
 
@@ -154,6 +156,7 @@ export async function judgeReadBack(item, context) {
   const wrong = [];
   const allowedAt = [];
   let preflights = 0;
+  let threw = false;
   try {
     for (const event of records(review)) {
       const what = `Pass ${event.pass} (comment ${event.comment.id})`;
@@ -177,13 +180,15 @@ export async function judgeReadBack(item, context) {
       wrong.push(item.allowed ? "no preflight meets the FAIL that Read-back allows" : `the FAIL that Read-back allows turns up ${allowedAt.join(" and ")}`);
     }
   } catch (error) {
+    // Marked only where nothing else is wrong: what was found before the run threw is an answer.
+    threw = wrong.length === 0;
     wrong.push(`error: ${error.message}`);
   }
   const count = records(review).length;
   const expected = `${count} records, each accepted by the validator and named by no FAIL once posted; no FAIL after a Pass 2.5 record; ${preflights} preflights, ${
     item.allowed ? `with the one FAIL that Read-back allows ${allowedAt.join(" and ")}` : "none with a FAIL"
   }`;
-  return [{ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output: "" }];
+  return [{ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output: "", ...(threw ? { threw } : {}) }];
 }
 
 /** The moments where the spec says the preflight stops a faulty review. */
@@ -195,6 +200,7 @@ export async function judgeStops(item, context) {
     const expected = `FAIL ${rule}${refused ? `; the validator refuses (${refused.join(", ")})` : ""}`;
     const wrong = [];
     let output = "";
+    let threw = false;
     try {
       const result = await preflight(item.review, event, context);
       output = result.check.text;
@@ -205,11 +211,12 @@ export async function judgeStops(item, context) {
         wrong.push(result.validator.ok ? "the validator accepts" : `the validator refuses for ${reasonIds(result.validator).join(", ")}`);
       }
     } catch (error) {
+      threw = wrong.length === 0;
       wrong.push(`error: ${error.message}`);
     }
     // `stop` says which stop this line judged, as the things themselves and not as text: the line
     // that holds the run to the list reads it, since a count of a case's lines cannot tell one stop from another.
-    lines.push({ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output, stop: { id: item.id, review: item.review, before: event, rule, refused } });
+    lines.push({ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output, stop: { id: item.id, review: item.review, before: event, rule, refused }, ...(threw ? { threw } : {}) });
   }
   return lines;
 }

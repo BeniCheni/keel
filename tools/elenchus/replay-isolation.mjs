@@ -5,11 +5,17 @@
  * finished run's cases before the mutants run's last control.
  *
  * An object here is anything that can be changed in place: a plain object, a list, a Map, a Set
- * or an instance of a class. A frozen one cannot be changed, so two builds may share it, but what
- * it holds is walked all the same. Functions are code, and what a function closes over cannot be
- * walked, which is why the spoiling below is there too.
+ * or an instance of a class. A frozen plain object or a frozen list cannot be changed, so two
+ * builds may share one, but what it holds is walked all the same. Freezing does not hold a Map, a
+ * Set or any other instance of a class: `set`, `add` and `delete` still change what a frozen Map
+ * or Set holds, and a class can keep state outside its own fields. So none of those counts as
+ * unchangeable, frozen or not, and a line of the replay shows a shared frozen Map and a shared
+ * frozen Set both named. Functions are code, and what a function closes over cannot be walked,
+ * which is why the spoiling below is there too.
  */
 const isObject = (value) => value !== null && typeof value === "object";
+/** Whether nothing can change the value in place: a frozen list, or a frozen object that is of no class. */
+const unchangeable = (value) => Object.isFrozen(value) && (Array.isArray(value) || [Object.prototype, null].includes(Object.getPrototypeOf(value)));
 
 function children(value) {
   if (value instanceof Map) return [...value].flatMap(([key, held], index) => [[`<key ${index}>`, key], [`<value ${index}>`, held]]);
@@ -29,19 +35,19 @@ function reach(root, name) {
   return found;
 }
 
-/** The objects that two builds both hold and that are not frozen, each as the path to it in the first build. */
+/** The objects that two builds both hold and that can be changed, each as the path to it in the first build. */
 export function sharedBetween(first, second, name) {
   const [one, two] = [reach(first, name), reach(second, name)];
-  return [...one].filter(([value]) => two.has(value) && !Object.isFrozen(value)).map(([, path]) => path);
+  return [...one].filter(([value]) => two.has(value) && !unchangeable(value)).map(([, path]) => path);
 }
 
-/** The objects that two items of one build both hold under `key` and that are not frozen, each as the path to it. */
+/** The objects that two items of one build both hold under `key` and that can be changed, each as the path to it. */
 export function sharedWithin(items, key, name) {
   const held = new Map();
   const found = [];
   for (const [index, item] of items.entries()) {
     for (const [value, path] of reach(item[key], `${name}[${index}].${key}`)) {
-      if (Object.isFrozen(value)) continue;
+      if (unchangeable(value)) continue;
       if (held.has(value) && held.get(value).index !== index) found.push(`${path} is also ${held.get(value).path}`);
       else if (!held.has(value)) held.set(value, { index, path });
     }
@@ -67,9 +73,41 @@ export function isolationLine(build) {
   return {
     ok: between.length === 0 && within.length === 0,
     label: `isolation: two builds of the ${first.cases.length} cases and of the ${first.comments.length} validator comments, those judged again with one other field moved among them, walked through every object they hold (${count(first.cases) + count(first.comments)} in one build)`,
-    expected: "no object that is not frozen is held by both builds, and no two cases of one build hold one expectation or a part of one",
+    expected: "no object that can be changed is held by both builds, and no two cases of one build hold one expectation or a part of one",
     got: `${between.length} are held by both builds, and ${within.length} by two cases of one build`,
     output: [...between.map((path) => `both builds hold ${path}`), ...within].join("\n"),
+  };
+}
+
+/**
+ * The line that shows what the walk takes for unchangeable. Two made-up builds, and two items of
+ * one, hold one frozen plain object, one frozen list, one frozen Map, one frozen Set and one frozen
+ * instance of a class: the walk has to name the last three, and those alone.
+ */
+export function frozenLine() {
+  class Held {
+    #state = 0;
+    touch() {
+      this.#state += 1;
+      return this.#state;
+    }
+  }
+  const shared = { plain: Object.freeze({ a: 1 }), list: Object.freeze([1]), map: Object.freeze(new Map([["a", 1]])), set: Object.freeze(new Set([1])), instance: Object.freeze(new Held()) };
+  const build = () => [{ expect: { ...shared } }, { expect: { ...shared } }];
+  const [first, second] = [build(), build()];
+  const names = (paths) => [...new Set(paths.map((path) => path.match(/\.(plain|list|map|set|instance)\b/)?.[1] ?? path))].sort().join(", ");
+  const [between, within] = [names(sharedBetween(first, second, "made-up")), names(sharedWithin(first, "expect", "made-up"))];
+  const wanted = "instance, map, set";
+  // Each of the three can still be changed where it is, which is why it has to be named.
+  shared.map.set("b", 2);
+  shared.set.add(2);
+  const changed = shared.map.size === 2 && shared.set.size === 2 && shared.instance.touch() === 1;
+  return {
+    ok: between === wanted && within === wanted && changed,
+    label: "isolation: a frozen plain object, a frozen list, a frozen Map, a frozen Set and a frozen instance of a class, each held by two made-up builds and by two items of one",
+    expected: "the Map, the Set and the instance are named, each still changed in place though frozen, and the plain object and the list are not",
+    got: `between the builds: ${between || "none"}; within one: ${within || "none"}${changed ? "" : "; one of the three could not be changed"}`,
+    output: "",
   };
 }
 

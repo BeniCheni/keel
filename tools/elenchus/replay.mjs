@@ -19,7 +19,9 @@
  * validator changed in turn (replay-parts.mjs), the cases with one thing taken out or made
  * weaker in turn, set against the spec's list, the cases with one part of what they expect made
  * wrong in turn, each judged, and the run with one step left out. Each has to make a difference:
- * it prints "killed" for each and exits 1 if one survives. A mutant's difference counts only if
+ * it prints "killed" for each and exits 1 if one survives. A line that differs because the run
+ * threw is no such difference: it says so in a field of its own, a mutant that only such lines
+ * catch prints "THREW", and the run then exits 1 as well. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
  * its cases anew, so none reads a case that another has touched, and a line of the plain run walks
  * two builds and names any object that both hold and that is not frozen; the temporary repository is
@@ -41,7 +43,7 @@ import { makeRepo } from "./made-up-repo.mjs";
 import { parseConfig, repoRoot } from "./pinned.mjs";
 import { buildCases } from "./replay-cases.mjs";
 import { crossCheck, crossCheckConfig, crossCheckLinked, crossCheckValidator } from "./replay-command.mjs";
-import { isolationLine, spoil } from "./replay-isolation.mjs";
+import { frozenLine, isolationLine, spoil } from "./replay-isolation.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
@@ -198,7 +200,7 @@ async function command() {
   for (const [index, item] of cases.entries()) {
     for (const text of await crossCheck(item, context, index)) wrong.push(`case ${item.id}: ${text}`);
   }
-  const refused = crossCheckValidator(own, repo);
+  const { wrong: refused } = crossCheckValidator(own, repo);
   const linked = crossCheckLinked(own, repo);
   const unusable = crossCheckConfig(own, repo);
   return [{
@@ -229,8 +231,14 @@ async function command() {
 }
 
 const differing = (lines) => lines.filter((line) => !line.ok);
+/**
+ * Whether lines kill a mutant: one of them differs, and not because the run threw. A line that
+ * differs because the run threw says so in a field of its own (`threw`), never by its text, and
+ * shows no answer of the thing under test: a mutant that only such lines catch is not killed.
+ */
+const kills = (lines) => differing(lines).some((line) => !line.threw);
 /** Two builds of the cases and of the validator's comments, walked for an object that both hold. Nothing is run on them. */
-const isolation = () => [isolationLine(() => ({ cases: buildCases(), comments: validatorCases(config, repo) }))];
+const isolation = () => [isolationLine(() => ({ cases: buildCases(), comments: validatorCases(config, repo) })), frozenLine()];
 
 async function replay() {
   const parts = await reviews(config);
@@ -272,7 +280,15 @@ async function mutants() {
   };
   if (!(await control("after the validator's cases", false))) return false;
   let survived = 0;
+  // Mutants that only a run that threw catches. Each prints THREW and not killed, and the run then exits 1.
+  let threw = 0;
+  let thrownControls = 0;
   const changed = new Set();
+  const thrown = (name, lines) => {
+    const differences = differing(lines);
+    threw += 1;
+    console.log(`THREW     ${name}: ${differences.length} of ${lines.length} lines differ, each because the run threw, so nothing judged it; first ${differences[0].label}: ${differences[0].got}`);
+  };
   const report = (name, lines) => {
     const differences = differing(lines);
     if (differences.length === 0) {
@@ -280,8 +296,26 @@ async function mutants() {
       console.log(`SURVIVED  ${name}`);
       return;
     }
-    console.log(`killed    ${name}: ${differences.length} of ${lines.length} lines differ, first ${differences[0].label}`);
+    if (!kills(lines)) return thrown(name, lines);
+    console.log(`killed    ${name}: ${differences.length} of ${lines.length} lines differ, first ${differences.find((line) => !line.threw).label}`);
   };
+  // The control of that: a validator that throws for every comment, and cases whose review throws
+  // when asked for its state. Every line that differs has to say that the run threw, and so none kills.
+  const throws = () => {
+    throw new Error("a made-up failure");
+  };
+  for (const [what, lines] of [
+    ["a validator that throws for every comment", judgeValidator(comments(), undefined, { CONDITIONS, readArguments: throws, validate: throws })],
+    ["cases whose review throws when asked for its state", linesOf(await reviews(config, { cases: buildCases().map((item) => ({ ...item, review: Object.create(item.review, { at: { value: throws } }) })) }))],
+  ]) {
+    const differences = differing(lines);
+    if (differences.length === 0 || kills(lines)) {
+      console.log(`CONTROL FAILED  ${what}: ${differences.length} of ${lines.length} lines differ, ${differences.filter((line) => !line.threw).length} of them not marked as a run that threw, so a run that throws would count as a kill`);
+      return false;
+    }
+    thrownControls += 1;
+    console.log(`control   ${what}: ${differences.length} of ${lines.length} lines differ, each marked as a run that threw, so it kills nothing`);
+  }
   for (const { name, change } of CONFIG_MUTANTS) {
     const mutated = structuredClone(raw);
     change(mutated);
@@ -290,7 +324,13 @@ async function mutants() {
     try {
       using = parseConfig(mutated);
     } catch (error) {
-      console.log(`killed    configuration, ${name}: elenchus refuses the configuration (${error.message})`);
+      // elenchus refuses a configuration by throwing a plain Error that names the field of `config` at fault.
+      // That is its answer, and the kill. Anything else thrown here is no answer.
+      if (error.constructor === Error && error.message.startsWith("config.")) console.log(`killed    configuration, ${name}: elenchus refuses the configuration (${error.message})`);
+      else {
+        threw += 1;
+        console.log(`THREW     configuration, ${name}: reading the configuration threw, so nothing judged it (${error.message})`);
+      }
       continue;
     }
     const lines = linesOf(await reviews(using));
@@ -305,7 +345,7 @@ async function mutants() {
   const noGit = (one) => !one.git;
   const moved = (own, using, validator) => {
     const quick = judgeValidator(own, using, validator, noGit);
-    return differing(quick).length ? quick : judgeValidator(own, using, validator, undefined, { untilFirst: true });
+    return kills(quick) ? quick : judgeValidator(own, using, validator, undefined, { untilFirst: true });
   };
   for (const { id } of CONDITIONS) {
     report(`validator, drop the condition ${id}`, moved(comments(), CONDITIONS.filter((condition) => condition.id !== id)));
@@ -326,9 +366,14 @@ async function mutants() {
       console.log(`SURVIVED  validator, ${pair.name}: a case moves, though the pair is listed as one that cannot apply (${pair.cannot})`);
       continue;
     }
-    const kills = differing(moved(own, pair.using)).length > 0;
-    tally.set(pair.condition, [killed + (kills ? 1 : 0), tried + 1]);
-    if (kills) continue;
+    const lines = moved(own, pair.using);
+    const kill = kills(lines);
+    tally.set(pair.condition, [killed + (kill ? 1 : 0), tried + 1]);
+    if (kill) continue;
+    if (differing(lines).length) {
+      thrown(`validator, ${pair.name}`, lines);
+      continue;
+    }
     survived += 1;
     console.log(`SURVIVED  validator, ${pair.name}`);
   }
@@ -344,12 +389,13 @@ async function mutants() {
     const validator = await changedValidator(join(repo.root, "parts"), index, item);
     const own = comments();
     let lines = moved(own, undefined, validator);
-    if (differing(lines).length === 0) {
+    if (!kills(lines)) {
       // No case in process notices it. Some parts decide only what the command does, so the cases on made-up commits run through it too.
       const onCommits = own.filter((one) => one.git);
-      const wrong = crossCheckValidator(onCommits, repo, { root: join(repo.root, "parts", `clone-${index}`), validator: changedText(item) });
+      const { wrong, died } = crossCheckValidator(onCommits, repo, { root: join(repo.root, "parts", `clone-${index}`), validator: changedText(item) });
       lines = [...lines, {
         ok: wrong.length === 0,
+        ...(died > 0 && died === wrong.length ? { threw: true } : {}),
         label: `command: validate.mjs with this part changed, in a clone of its own, on the ${onCommits.filter(({ inProcess, at }) => !inProcess && !at).length} comments on made-up commits, up to the first that differs`,
         expected: "names the reasons the replay's own run named",
         got: "one differs",
@@ -361,26 +407,31 @@ async function mutants() {
   // The cases with one thing taken out or made weaker, set against the spec's list. Nothing is run:
   // the comparison that every run of the reviews makes first has to name each, so each edit goes
   // through that run and no further.
-  const tallied = async (edits, named, said) => {
+  const tallied = async (edits, judged, said) => {
     const kinds = new Map();
     for (const edit of edits) {
-      const found = await named(edit);
+      const lines = await judged(edit);
+      const found = kills(lines);
       const [killed, tried] = kinds.get(edit.kind) ?? [0, 0];
       kinds.set(edit.kind, [killed + (found ? 1 : 0), tried + 1]);
       if (found) continue;
+      if (differing(lines).length) {
+        thrown(`cases, ${edit.kind}: ${edit.name}`, lines);
+        continue;
+      }
       survived += 1;
       console.log(`SURVIVED  cases, ${edit.kind}: ${edit.name}`);
     }
     for (const [kind, [killed, tried]] of kinds) if (killed) console.log(`killed    cases, ${kind}: ${killed} of ${tried} such edits ${said}`);
   };
   const edits = caseEdits(buildCases());
-  await tallied(edits, async (edit) => differing((await reviews(config, { cases: edit.cases, run: false })).spec).length > 0, "are differences against the spec's list");
+  await tallied(edits, async (edit) => (await reviews(config, { cases: edit.cases, run: false })).spec, "are differences against the spec's list");
   // The cases with one part of what they expect made wrong. Each is judged, by the judge every
   // run uses, and has to differ: a part of a result that the judge did not read would not.
   const judges = { case: judgeCase, stops: judgeStops, readBack: judgeReadBack };
   const wrong = wrongEdits(buildCases());
   repo.setStray(null);
-  await tallied(wrong, async (edit) => differing(await judges[edit.how](edit.item, { config, repo })).length > 0, "differ when the case is judged");
+  await tallied(wrong, (edit) => judges[edit.how](edit.item, { config, repo }), "differ when the case is judged");
   // The run with one step left out for one case, or with one stop judged twice in place of another: the line that holds what it judged to the list has to name it.
   const steps = stepsLeftOut(buildCases());
   for (const { name, leftOut, stopsOf } of steps) report(`run, ${name}`, linesOf(await reviews(config, { leftOut, stopsOf })));
@@ -400,8 +451,8 @@ async function mutants() {
   spoil(built.cases, built.comments);
   if (!(await control("after every mutant and with the last run's own cases spoiled, inside each expectation and as a whole, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${controls} controls, no line differs`);
-  return survived === 0;
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked`);
+  return survived === 0 && threw === 0;
 }
 
 const passed = args.includes("--mutants") ? await mutants() : await replay();

@@ -1102,7 +1102,8 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
         output: result.reasons.map(({ id, message }) => `refused ${id}: ${message}`).join("\n"),
       };
     } catch (error) {
-      return { ok: false, label: `validator: ${label}`, expected, got: `error: ${error.message}`, output: "" };
+      // `threw` marks a line that differs only because the run threw: no answer, so no kill of a mutant (replay.mjs).
+      return { ok: false, label: `validator: ${label}`, expected, got: `error: ${error.message}`, output: "", threw: true };
     }
   };
   // `only` picks the cases to run. The lines after them are about all the cases, whichever run.
@@ -1111,13 +1112,14 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
   const lines = [];
   for (const item of cases.filter(only)) {
     lines.push(judge(item));
-    if (untilFirst && !lines.at(-1).ok) return lines;
+    if (untilFirst && !lines.at(-1).ok && !lines.at(-1).threw) return lines;
   }
   // Each comment that needs no Git, judged again with one other field moved to another good value.
   const crossed = cases.filter(only).flatMap((item) => item.cross?.() ?? []);
   for (const { name } of cases.filter(only).some((item) => item.cross) ? GOOD_VALUES : []) {
     const moved = crossed.filter(({ value }) => value === name);
     const wrong = [];
+    let thrown = 0;
     for (const { label, expect, run } of moved) {
       const wanted = unique(expect);
       let got;
@@ -1127,7 +1129,9 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
         got = unique(result.reasons.map(({ id }) => id));
         said = okBesideReasons(result);
       } catch (error) {
-        got = [`error: ${error.message}`];
+        thrown += 1;
+        wrong.push(`${label}: error: ${error.message}`);
+        continue;
       }
       if (!same(got, wanted)) wrong.push(`${label}: ${got.length ? `refused for ${got.join(", ")}` : "accepted"}, not ${wanted.length ? `refused for ${wanted.join(", ")}` : "accepted"}`);
       for (const text of said) wrong.push(`${label}: ${text}`);
@@ -1138,6 +1142,8 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
       expected: `${moved.length} comments, each accepted or refused for the same reasons as before, with ok true only where it names no reason`,
       got: moved.length ? `${wrong.length} differ` : "no comment takes this value",
       output: wrong.join("\n"),
+      // Marked only where every comment that differs does so because the run threw.
+      ...(thrown > 0 && thrown === wrong.length ? { threw: true } : {}),
     });
   }
   for (const { what, argv, taken } of argumentCases(cases)) {
@@ -1155,7 +1161,7 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
         output: "",
       });
     } catch (error) {
-      lines.push({ ok: false, label, expected, got: `error: ${error.message}`, output: "" });
+      lines.push({ ok: false, label, expected, got: `error: ${error.message}`, output: "", threw: true });
     }
   }
   const named = new Set(cases.flatMap(({ expect }) => expect));
