@@ -12,6 +12,12 @@ import { describe, expect, test } from "vitest";
 // `packageManager`. In the lockfile: `lockfileVersion`, the values under `settings`, and what an
 // entry of `packages` holds beside its `resolution`, such as elenchus's `version`, `engines` and
 // `hasBin`. This test reads files only, so `pnpm verify` runs it without the pin installed.
+//
+// An address of elenchus names its ref only where its form holds one (REF_FORMS below). A query
+// or a fragment is no part of that place, so the pinned commit in one of them does not make up for
+// another ref in the address. An address in any other form is a problem, with the pinned commit in
+// it or not: this test cannot say what such an address names. That includes the API's
+// `/contents/<file>?ref=<commit>`, which holds its ref in the query and which no file uses.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -21,11 +27,27 @@ const FILES = {
   skill: ".claude/skills/keel-pr-review/SKILL.md",
 };
 const FULL_SHA = /^[0-9a-f]{40}$/;
-// An address of the elenchus repository, with whatever follows the repository's name up to the address's end.
+// An address of the elenchus repository: the host before it where that host reads the rest in its own way (raw
+// files, the API), and whatever follows the repository's name up to the address's end.
 // GitHub reads the owner's and the repository's names in any case, so this does too.
-const ADDRESS = /BeniCheni\/elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
-// The forms in which the five files name a ref: after `#` in a dependency, or in a tarball, blob, tree or commit address.
-const REF_FORM = /^(?:#|\/tar\.gz\/|\/blob\/|\/tree\/|\/commit\/)([0-9A-Za-z._-]+)(?:\/.*)?$/;
+const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// The forms that name a ref, each with the one place that holds it. First the forms that hold it right after the
+// repository's name: after `#` in a dependency or a Git address, and after an at sign.
+const REF_AFTER_NAME = /^[#@]([0-9A-Za-z._-]+)$/;
+// Then the forms that hold it in the path, by the host: read with the query and the fragment cut off.
+const REF_FORMS = {
+  // github.com, codeload.github.com, or no host: a tarball, a blob, tree, raw, blame or history view, a commit,
+  // an archive, and a commit of a pull request. The five files use the first two of these, and the form after `#`.
+  site: [
+    /^\/(?:tar\.gz|blob|tree|commit|raw|blame|commits)\/([0-9A-Za-z._-]+)(?:\/.*)?$/,
+    /^\/archive\/([0-9A-Za-z._-]+?)\.(?:tar\.gz|zip)$/,
+    /^\/pull\/[0-9]+\/commits\/([0-9A-Za-z._-]+)$/,
+  ],
+  // raw.githubusercontent.com: the ref is the first part of the path, before the file's.
+  raw: [/^\/([0-9A-Za-z._-]+)\/.+$/],
+  // api.github.com/repos: a tarball or a zipball.
+  api: [/^\/(?:tarball|zipball)\/([0-9A-Za-z._-]+)$/],
+};
 // An address of an issue or a pull request by its number, which names no ref.
 const NO_REF_FORM = /^\/(?:issues|pull)\/[0-9]+$/;
 // A commit written out by itself, in full or shortened: seven or more hex digits, in either case, with a numeral or without.
@@ -74,17 +96,21 @@ function refs(text, pattern) {
 
 /**
  * What each address of the elenchus repository in a text names. An address that stops at the
- * repository's name names nothing. One of the known forms names its ref. Any other address has
- * to hold the full pinned commit as one of its parts: if it does not, all that follows the
- * repository's name is what it names.
+ * repository's name names nothing, and neither does one of an issue or a pull request by its
+ * number. One of the known forms names the ref in the one place where that form holds it: a
+ * query or a fragment after it is not read. Any other address names all that follows the
+ * repository's name, which is never the pinned commit, so it is a problem whatever it holds.
  */
-function addressed(text, commit) {
-  return refs(text, ADDRESS).flatMap((found) => {
+function addressed(text) {
+  return [...text.matchAll(ADDRESS)].flatMap(([, host, found]) => {
     const rest = found.replace(/[.:;]+$/, "");
-    if (rest === "" || NO_REF_FORM.test(rest)) return [];
-    const known = rest.match(REF_FORM);
-    if (known) return [known[1]];
-    return rest.split(/[/#@.?&=:]/).includes(commit) ? [commit] : [rest];
+    const after = rest.match(REF_AFTER_NAME);
+    if (after) return [after[1]];
+    const path = /^[#@]/.test(rest) ? rest : rest.replace(/[?#].*$/, "");
+    if (path === "" || NO_REF_FORM.test(path)) return [];
+    const forms = REF_FORMS[host === undefined ? "site" : host.toLowerCase().startsWith("raw.") ? "raw" : "api"];
+    const known = forms.map((form) => path.match(form)).find(Boolean);
+    return known ? [known[1]] : [rest];
   });
 }
 
@@ -252,7 +278,7 @@ function installFiles(names) {
  */
 function stated(readme, commit) {
   const short = refs(readme, HEX).filter((digits) => digits.length < commit.length && commit.startsWith(digits.toLowerCase()));
-  return [...refs(readme, BARE_COMMIT), ...refs(readme, SHORT_COMMIT), ...refs(readme, AFTER_COMMIT), ...refs(readme, AFTER_COMMIT_WORD), ...addressed(readme, commit), ...short];
+  return [...refs(readme, BARE_COMMIT), ...refs(readme, SHORT_COMMIT), ...refs(readme, AFTER_COMMIT), ...refs(readme, AFTER_COMMIT_WORD), ...addressed(readme), ...short];
 }
 
 /** Everything wrong with the pin, given the text of the five files. An empty list means one commit is pinned everywhere. */
@@ -271,13 +297,13 @@ function pinProblems(texts) {
     problems.push(`manifest: not JSON (${error.message})`);
   }
   if (commit === null) return problems;
-  for (const other of new Set(addressed(texts.manifest, commit).filter((ref) => ref !== commit))) problems.push(`manifest: names ${other}, not ${commit}`);
+  for (const other of new Set(addressed(texts.manifest).filter((ref) => ref !== commit))) problems.push(`manifest: names ${other}, not ${commit}`);
   problems.push(...manifestProblems(manifest));
   const named = {
-    lockfile: addressed(texts.lockfile, commit),
+    lockfile: addressed(texts.lockfile),
     readme: stated(texts.readme, commit),
-    glossary: addressed(texts.glossary, commit),
-    skill: addressed(texts.skill, commit),
+    glossary: addressed(texts.glossary),
+    skill: addressed(texts.skill),
   };
   for (const [file, found] of Object.entries(named)) {
     if (found.length === 0) problems.push(`${file}: names no elenchus commit`);
@@ -793,6 +819,38 @@ describe("the check fails when an address of elenchus names another ref, whateve
     for (const rest of ["/releases/latest", "/issues/20/files", "-fork/blob/main/GLOSSARY.md"]) {
       expect(pinProblems(withAddress(name, `https://github.com/BeniCheni/elenchus${rest}`)), rest).toEqual([`${name}: names ${rest}, not ${pinned()}`]);
     }
+  });
+
+  // Another ref where the form holds its ref, and the pinned commit somewhere else in the address: in a query, in
+  // the file's path, or beside the other ref in a form this check does not know. [what, the address, what it names].
+  const SITE = "https://github.com/BeniCheni/elenchus";
+  const API = "https://api.github.com/repos/BeniCheni/elenchus";
+  const RAW = "https://raw.githubusercontent.com/BeniCheni/elenchus";
+  const ELSEWHERE = [
+    ["a tarball of main from the API, the pinned commit in its query", (pin) => `${API}/tarball/main?x=${pin}`, () => "main"],
+    ["a file of main from the API, the pinned commit in another part of its query", (pin) => `${API}/contents/a.md?ref=main&x=${pin}`, (pin) => `/contents/a.md?ref=main&x=${pin}`],
+    ["an archive of main, the pinned commit in its query", (pin) => `${SITE}/archive/main.tar.gz?x=${pin}`, () => "main"],
+    ["a raw file of main from the other host, in a folder named as the pinned commit", (pin) => `${RAW}/main/${pin}/a.md`, () => "main"],
+    ["a raw file of main from the other host, the pinned commit in its query", (pin) => `${RAW}/main/a.md?x=${pin}`, () => "main"],
+    ["a comparison of main with the pinned commit", (pin) => `${SITE}/compare/main...${pin}`, (pin) => `/compare/main...${pin}`],
+    ["a comparison of the pinned commit with main", (pin) => `${SITE}/compare/${pin}...main`, (pin) => `/compare/${pin}...main`],
+    ["a history of main, after the pinned commit", (pin) => `${SITE}/commits/main?after=${pin}`, () => "main"],
+    ["a blob of main, the pinned commit in its query", (pin) => `${SITE}/blob/main/GLOSSARY.md?x=${pin}`, () => "main"],
+    ["a blob of main, the pinned commit as its fragment", (pin) => `${SITE}/blob/main/GLOSSARY.md#${pin}`, () => "main"],
+    ["a tree of main, in a folder named as the pinned commit", (pin) => `${SITE}/tree/main/${pin}`, () => "main"],
+    ["a dependency on main, the pinned commit in a query after it", (pin) => `github:BeniCheni/elenchus#main?x=${pin}`, (pin) => `#main?x=${pin}`],
+    ["another repository whose name starts the same, at the pinned commit", (pin) => `${SITE}-fork/blob/${pin}/GLOSSARY.md`, (pin) => `-fork/blob/${pin}/GLOSSARY.md`],
+    ["a file from the API with the pinned commit as its ref, a form this check does not read", (pin) => `${API}/contents/a.md?ref=${pin}`, (pin) => `/contents/a.md?ref=${pin}`],
+  ];
+  test.each(ELSEWHERE.flatMap(([what, address, names]) => Object.keys(FILES).map((name) => [what, name, address, names])))("%s, in the %s", (_, name, address, names) => {
+    expect(pinProblems(withAddress(name, address(pinned())))).toEqual([`${name}: names ${names(pinned())}, not ${pinned()}`]);
+  });
+  test.each(Object.keys(FILES))("a query or a fragment after an address at the pinned commit is not read, in the %s", (name) => {
+    for (const rest of [`/blob/${pinned()}/GLOSSARY.md#seat-record`, `/blob/${pinned()}/GLOSSARY.md?plain=1`, `/tree/${pinned()}?x=main`, `/archive/${pinned()}.zip`, "?tab=readme-ov-file"]) {
+      expect(pinProblems(withAddress(name, `${SITE}${rest}`)), rest).toEqual([]);
+    }
+    expect(pinProblems(withAddress(name, `${API}/zipball/${pinned()}`))).toEqual([]);
+    expect(pinProblems(withAddress(name, `${RAW}/${pinned()}/schema/seat-record-1.2.json?x=main`))).toEqual([]);
   });
 });
 
