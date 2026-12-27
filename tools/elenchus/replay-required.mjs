@@ -365,6 +365,67 @@ export function pairsEdits(cases, listed, list = REQUIRED) {
   return edits;
 }
 
+const LISTS = ["models", "efforts"];
+
+/**
+ * The line that holds each model and each effort that a configuration lists to one report: a seat
+ * that asks for it may report that value, and no other. `check` sets what a record reports
+ * against what the configuration accepts for the value it asked for, so a second value there lets
+ * a seat that ran on something else pass. Where that second value is another listed one, the
+ * pair's own case shows it. Where no list holds it, such as a model that the seats have moved off,
+ * no case reports it for a listed request, and this line is what holds the configuration. It reads
+ * the configuration as written, before elenchus parses it.
+ */
+export function observedLine(config) {
+  const found = [];
+  let listed = 0;
+  for (const [vendor, lists] of Object.entries(config.vendors ?? {})) {
+    for (const field of LISTS) {
+      for (const [requested, accepted] of Object.entries(lists[field] ?? {})) {
+        listed += 1;
+        if (!Array.isArray(accepted)) found.push(`${requested}, of ${vendor}'s ${field}: what a seat may report for it is not a list`);
+        else if (accepted.length !== 1 || accepted[0] !== requested) found.push(`${requested}, of ${vendor}'s ${field}: a seat may report ${accepted.join(", or ") || "nothing"}`);
+      }
+    }
+  }
+  if (listed === 0) found.push("the configuration lists no model and no effort");
+  return {
+    ok: found.length === 0,
+    label: "configuration: what a seat may report for each model and each effort that it may ask for",
+    expected: "that value itself, and no other",
+    got: `${found.length} differ`,
+    output: found.join("\n"),
+  };
+}
+
+/**
+ * A configuration with one thing wrong in what a seat may report for one listed value, one at a
+ * time: a second value that the same list holds, a second value that no list holds, another
+ * listed value in its place, and nothing at all. Each has to be a difference on `observedLine`.
+ * Each edit is { kind, name, config }, a copy: the configuration given is not changed.
+ */
+export function observedEdits(config) {
+  const edits = [];
+  for (const [vendor, lists] of Object.entries(config.vendors ?? {})) {
+    for (const field of LISTS) {
+      const values = Object.keys(lists[field] ?? {});
+      for (const [index, requested] of values.entries()) {
+        const edit = (kind, said, accepted) => {
+          const copy = structuredClone(config);
+          copy.vendors[vendor][field][requested] = accepted;
+          edits.push({ kind, name: `${requested}, of ${vendor}'s ${field}, ${said}`, config: copy });
+        };
+        const next = values[(index + 1) % values.length];
+        for (const other of values.filter((value) => value !== requested)) edit("a second value that the same list holds", `reported as ${other} too`, [requested, other]);
+        edit("a second value that no list holds", "reported as a made-up value too", [requested, "a-made-up-value"]);
+        edit("another listed value in its place", `reported as ${next} alone`, [next]);
+        edit("nothing in its place", "reported as nothing", []);
+      }
+    }
+  }
+  return edits;
+}
+
 // What keel's rules ask of every record, written here and not read from the cases or from `.elenchus.json`.
 const POSTED_BY = "BeniCheni";
 const COVERED = ["1", "2.5"];
