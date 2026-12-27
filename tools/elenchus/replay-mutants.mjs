@@ -1,6 +1,12 @@
 /**
  * The configuration mutants of the spec's Mutation floor. Each changes one thing in a copy of
  * `.elenchus.json`; the replay then has to print at least one difference.
+ *
+ * One kind is not written out here but built from the configuration's own lists: for every ordered
+ * pair of two different values that it lists for one vendor's models, or for one vendor's efforts,
+ * a request of the first observed as the second is accepted. A value that the configuration gains
+ * brings its pairs along. Each such mutant has a case of its own (replay-required.mjs, PAIRS), and
+ * the replay counts it as killed only where that case's line differs and no other line does.
  */
 const pass = (config, id) => config.passes.find((entry) => entry.id === id);
 const without = (values, value) => values.filter((entry) => entry !== value);
@@ -9,7 +15,32 @@ function mutant(name, change) {
   return { name, change };
 }
 
-export const CONFIG_MUTANTS = [
+const LISTS = ["models", "efforts"];
+
+/**
+ * Every ordered pair of two different values that a configuration lists for one vendor's models,
+ * or for one vendor's efforts, in the configuration's own order: { vendor, field, requested, observed }.
+ */
+export function listedPairs(config) {
+  const pairs = [];
+  for (const [vendor, lists] of Object.entries(config.vendors ?? {})) {
+    for (const field of LISTS) {
+      const values = Object.keys(lists[field] ?? {});
+      for (const requested of values) for (const observed of values) if (requested !== observed) pairs.push({ vendor, field, requested, observed });
+    }
+  }
+  return pairs;
+}
+
+const accepted = (pair) => ({
+  ...mutant(`accept a request for ${pair.requested} observed as ${pair.observed}, of ${pair.vendor}'s ${pair.field}`, (config) => {
+    config.vendors[pair.vendor][pair.field][pair.requested].push(pair.observed);
+  }),
+  pair,
+});
+
+/** The mutants for one configuration: the ones written out here, and one for each pair that the configuration's own lists give. */
+export const configMutants = (config) => [
   mutant("remove Pass 1.7", (config) => {
     config.passes = config.passes.filter(({ id }) => id !== "1.7");
   }),
@@ -76,9 +107,7 @@ export const CONFIG_MUTANTS = [
     const { claude, codex } = config.vendors;
     [claude.authors, codex.authors] = [codex.authors, claude.authors];
   }),
-  mutant("accept an Opus request observed as Sonnet", (config) => {
-    config.vendors.claude.models["claude-opus-5-6"].push("claude-sonnet-5-6");
-  }),
+  ...listedPairs(config).map(accepted),
   mutant("accept a second record author", (config) => {
     config.record_authors.push("another-login");
   }),

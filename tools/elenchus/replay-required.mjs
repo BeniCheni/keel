@@ -23,8 +23,10 @@
  *                                        meets the one FAIL that Read-back allows
  *   stops                                the records before which the preflight has to stop, each
  *                                        with its FAIL rule and what the validator refuses for
- * The table's 36 rows are here as 78 cases and parts. Case 13b is replayed one record at a time
+ * The table's 36 rows are here as 93 cases and parts. Case 13b is replayed one record at a time
  * though the spec's paragraph does not name it: it is a review that passes, added beside case 13.
+ * Row 17's first half is 16 of them, 17a and 17c to 17q: one for each ordered pair of two different
+ * values that `.elenchus.json` lists for one vendor's models or efforts (PAIRS below).
  *
  * What a review holds is written as its story: who builds, and then every commit, move of `main`,
  * note and record in the order they come. `told` reads the same from the built review, from its
@@ -45,7 +47,8 @@
  *   on Codex gpt-6.2-sol high            the record's runtime, requested model and effort, where
  *                                        they are not what AGENTS.md pins for that pass on an
  *                                        ordinary PR of that build (PINNED below)
- *   model not reported, model observed x what the session saw, where it is not what was asked for
+ *   model not reported, model observed x what the session saw, where it is not what was asked for;
+ *   effort observed x                    the same of the effort
  *   opens F1 should-fix, F1 fixed,       what the record's findings say that the last record to
  *   F1 to should-fix, leaves out F1      list them did not; a brief leaves none out
  *   no coverage, skips 1 of 1 files      on Pass 1 and Pass 2.5, where the record does not hold a
@@ -83,6 +86,8 @@ const OPUS_XHIGH = "on Claude Code claude-opus-5-6 xhigh";
 const FABLE_HIGH = "on Claude Code claude-fable-5-2 high";
 const FABLE_XHIGH = "on Claude Code claude-fable-5-2 xhigh";
 const SONNET = "on Claude Code claude-sonnet-5-6 medium";
+const SONNET_HIGH = "on Claude Code claude-sonnet-5-6 high";
+const ASTRA_XHIGH = "on Codex gpt-6.3-astra xhigh";
 
 const LIST = [
   ["1", ROUND, "passes", claude(`${ONE} ${END}`), READ],
@@ -118,6 +123,21 @@ const LIST = [
   ["16d", ROUND, "FAIL route", claude(`${ONE} 2 2.5 3(${SOL})`)],
   ["17a", ROUND, "FAIL route", claude(`${ONE} 2 2.5(${OPUS_HIGH}; model observed claude-sonnet-5-6) 3`)],
   ["17b", ROUND, "FAIL route", claude(`c1 0(on Claude Code claude-haiku-5-5 high) 1(opens F1 should-fix) 1.5 ${FIX} ${END}`)],
+  ["17c", ROUND, "FAIL route", claude(`${ONE} 2 2.5(model observed claude-opus-5-6) 3`)],
+  ["17d", ROUND, "FAIL route", codex(`c1 0(${OPUS_XHIGH}) 1(${FABLE_XHIGH}; model observed claude-sonnet-5-6; opens F1 should-fix) 1.5(${OPUS_XHIGH}) ${FIX} 2(${FABLE_XHIGH}) 2.5(${FABLE_HIGH}) 3(${OPUS_XHIGH})`)],
+  ["17e", ROUND, "FAIL route", claude(`c1 0(model observed claude-fable-5-2) 1(opens F1 should-fix) 1.5 ${FIX} ${END}`)],
+  ["17f", ROUND, "FAIL route", claude(`c1 0(${SONNET_HIGH}) 1(opens F1 should-fix) 1.5(${SONNET_HIGH}; model observed claude-fable-5-2) ${FIX} 2 2.5 3(${SONNET_HIGH})`)],
+  ["17g", ROUND, "FAIL route", claude(`c1 0(${SONNET_HIGH}) 1(opens F1 should-fix) 1.5(${SONNET_HIGH}) ${FIX} 2 2.5 3(${SONNET_HIGH}; model observed claude-opus-5-6)`)],
+  ["17h", ROUND, "FAIL route", claude(`c1 0(${SONNET}; effort observed high) 1(opens F1 should-fix) 1.5(${SONNET}) ${FIX} 2 2.5 3(${SONNET})`)],
+  ["17i", ROUND, "FAIL route", claude(`c1 0(${SONNET}) 1(opens F1 should-fix) 1.5(${SONNET}; effort observed xhigh) ${FIX} 2 2.5 3(${SONNET})`)],
+  ["17j", ROUND, "FAIL route", codex(`${ONE} 2(effort observed medium) 2.5 3`)],
+  ["17k", ROUND, "FAIL route", claude(`${ONE} 2 2.5(effort observed xhigh) 3`)],
+  ["17l", ROUND, "FAIL route", claude(`${START} c2 1.7(effort observed medium; c1..c2 lists c2; F1 fixed) ${END}`)],
+  ["17m", ROUND, "FAIL route", claude(`c1 0(${OPUS_XHIGH}) 1(${ASTRA_XHIGH}; opens F1 should-fix) 1.5(${OPUS_XHIGH}) c2 1.7(${FABLE_HIGH}; c1..c2 lists c2; F1 fixed) 2 2.5(${OPUS_XHIGH}) 3(${OPUS_XHIGH}; effort observed high)`)],
+  ["17n", ROUND, "FAIL route", claude(`c1 0(${OPUS_XHIGH}) 1(${ASTRA_XHIGH}; model observed gpt-6.2-sol; opens F1 should-fix) 1.5(${OPUS_XHIGH}) c2 1.7(${FABLE_HIGH}; c1..c2 lists c2; F1 fixed) 2 2.5(${OPUS_XHIGH}) 3(${OPUS_XHIGH})`)],
+  ["17o", ROUND, "FAIL route", claude(`${ONE} 2(model observed gpt-6.3-astra) 2.5 3`)],
+  ["17p", ROUND, "FAIL route", codex(`${START} c2 1.7(effort observed xhigh; c1..c2 lists c2; F1 fixed) ${END}`)],
+  ["17q", ROUND, "FAIL route", claude(`c1 0(${OPUS_XHIGH}) 1(${ASTRA_XHIGH}; effort observed high; opens F1 should-fix) 1.5(${OPUS_XHIGH}) c2 1.7(${FABLE_HIGH}; c1..c2 lists c2; F1 fixed) 2 2.5(${OPUS_XHIGH}) 3(${OPUS_XHIGH})`)],
   ["18", "0", "NOTICE record_authors; status: 0", claude("c1 0(posted by another-login)")],
   ["18b", ROUND, "FAIL posted_by", claude(`c1 0(posted_by another-login) 1(opens F1 should-fix) 1.5 ${FIX} ${END}`)],
   ["19a", "0 1 1.5 1.7 2 2.5", "FAIL head", claude(`${ONE} 2 2.5 c3`)],
@@ -185,6 +205,112 @@ export const REQUIRED = Object.freeze(LIST.map(([id, records, expect, holds, mar
 export const SAME_REVIEW = Object.freeze([
   Object.freeze({ ids: Object.freeze(["1", "31a"]), why: "row 1's one round and row 31's ordinary Claude build are the same review: one fix, on a Claude build, under the seats AGENTS.md pins" }),
 ]);
+
+/**
+ * Row 17's first half, pair by pair. `.elenchus.json` lists the models and the efforts that each
+ * vendor's seats may ask for, and a record that asks for one of them and reports another of the
+ * same list is a `FAIL route`. Each ordered pair has one case, and no two share one: the pair, its
+ * case, and the pass of the one record that asks for the first value and reports the second. The
+ * case's entry in the list above tells the review whole, with who builds and with that record's
+ * seat wherever it is not the one that AGENTS.md pins for its pass on an ordinary PR.
+ * The pairs are written here by hand, and so is their number: the replay builds the same pairs
+ * from the configuration's own lists (replay-mutants.mjs), and `pairsLine` sets the two against
+ * each other, so a model or an effort that the configuration gains or loses is a difference until
+ * this table, the count under it and the cases are brought into line.
+ */
+export const PAIRS = Object.freeze([
+  ["claude", "models", "claude-fable-5-2", "claude-opus-5-6", "17c", "2.5"],
+  ["claude", "models", "claude-fable-5-2", "claude-sonnet-5-6", "17d", "1"],
+  ["claude", "models", "claude-opus-5-6", "claude-fable-5-2", "17e", "0"],
+  ["claude", "models", "claude-opus-5-6", "claude-sonnet-5-6", "17a", "2.5"],
+  ["claude", "models", "claude-sonnet-5-6", "claude-fable-5-2", "17f", "1.5"],
+  ["claude", "models", "claude-sonnet-5-6", "claude-opus-5-6", "17g", "3"],
+  ["claude", "efforts", "medium", "high", "17h", "0"],
+  ["claude", "efforts", "medium", "xhigh", "17i", "1.5"],
+  ["claude", "efforts", "high", "medium", "17j", "2"],
+  ["claude", "efforts", "high", "xhigh", "17k", "2.5"],
+  ["claude", "efforts", "xhigh", "medium", "17l", "1.7"],
+  ["claude", "efforts", "xhigh", "high", "17m", "3"],
+  ["codex", "models", "gpt-6.3-astra", "gpt-6.2-sol", "17n", "1"],
+  ["codex", "models", "gpt-6.2-sol", "gpt-6.3-astra", "17o", "2"],
+  ["codex", "efforts", "high", "xhigh", "17p", "1.7"],
+  ["codex", "efforts", "xhigh", "high", "17q", "1"],
+].map(([vendor, field, requested, observed, id, pass]) => Object.freeze({ vendor, field, requested, observed, id, pass })));
+
+/** How many pairs each list gives, and how many there are in all: a list of n values gives n times n - 1. */
+export const PAIR_COUNT = Object.freeze({ "claude models": 6, "claude efforts": 6, "codex models": 2, "codex efforts": 2, all: 16 });
+
+// Whose each runtime is, written here and not read from `.elenchus.json`.
+const VENDOR_OF = { "Claude Code": "claude", Cowork: "claude", Codex: "codex" };
+const RECORD_FIELD = { models: "model", efforts: "effort" };
+const samePair = (one, other) => one.vendor === other.vendor && one.field === other.field && one.requested === other.requested && one.observed === other.observed;
+const pairText = ({ vendor, field, requested, observed }) => `${requested} reported as ${observed}, of ${vendor}'s ${field}`;
+
+/** The case that the table names for a pair, if it names one. */
+export const pairCase = (pair) => PAIRS.find((row) => samePair(row, pair))?.id;
+
+/** Every record of a built review that reports another model or effort than it asks for, as the table says a pair. */
+function mismatches(review) {
+  const found = [];
+  for (const { pass, record } of recordsOf(review)) {
+    for (const [field, name] of Object.entries(RECORD_FIELD)) {
+      const value = record[name] ?? {};
+      if (value.observed !== value.requested) found.push({ vendor: VENDOR_OF[record.runtime] ?? `the runtime ${record.runtime}`, field, requested: value.requested, observed: value.observed, pass });
+    }
+  }
+  return found;
+}
+
+/**
+ * The line that sets the pairs the configuration under test gives (`listed`, built from its own
+ * lists) against the table and its count, and each case that the table names against its built
+ * review: one record of it, of the pass named, asks for the first value and reports the second,
+ * under a runtime of that vendor, no other record of it reports anything but what it asks for,
+ * and the list above expects `FAIL route` of it and nothing else. No other case holds a record
+ * that reports another model or effort than it asks for, so no pair has a second case that the
+ * table does not name; a record that reports nothing, as in case 8, is no such record.
+ */
+export function pairsLine(cases, listed, list = REQUIRED) {
+  const found = [];
+  const counted = new Map();
+  for (const { vendor, field } of listed) counted.set(`${vendor} ${field}`, (counted.get(`${vendor} ${field}`) ?? 0) + 1);
+  for (const [key, wanted] of Object.entries(PAIR_COUNT)) {
+    const got = key === "all" ? listed.length : (counted.get(key) ?? 0);
+    if (got !== wanted) found.push(`the configuration gives ${got} pairs ${key === "all" ? "in all" : `of ${key}`}, and the count written here is ${wanted}`);
+  }
+  for (const key of counted.keys()) if (!(key in PAIR_COUNT)) found.push(`the configuration gives pairs of ${key}, and no count is written here for them`);
+  for (const pair of listed) {
+    const rows = PAIRS.filter((row) => samePair(row, pair));
+    if (rows.length !== 1) found.push(`${pairText(pair)}: the table names ${rows.length} cases for it`);
+  }
+  for (const row of PAIRS) {
+    if (!listed.some((pair) => samePair(row, pair))) found.push(`${pairText(row)}: the table names case ${row.id} for it, and the configuration gives no such pair`);
+    const shared = PAIRS.filter((other) => other.id === row.id);
+    if (shared.length > 1 && shared[0] === row) found.push(`case ${row.id} is named for ${shared.length} pairs, and each pair has a case of its own`);
+    const wanted = list.find(({ id }) => id === row.id);
+    if (wanted?.expect !== "FAIL route") found.push(`case ${row.id}: the list expects "${wanted?.expect ?? "nothing, since it has no such case"}" of it, and a pair's case expects "FAIL route"`);
+    const item = cases.find(({ id }) => id === row.id);
+    if (!item) {
+      found.push(`case ${row.id} is named for ${pairText(row)} and is not built`);
+      continue;
+    }
+    const held = mismatches(item.review);
+    const said = held.map((one) => `Pass ${one.pass} with ${pairText(one)}`).join("; ") || "no record that reports another value than it asks for";
+    if (held.length !== 1 || !samePair(held[0], row) || held[0].pass !== row.pass) found.push(`case ${row.id}: its review holds ${said}, and the table names it for Pass ${row.pass} with ${pairText(row)} alone`);
+  }
+  for (const item of cases.filter(({ id }) => !PAIRS.some((row) => row.id === id))) {
+    const held = mismatches(item.review).filter(({ observed }) => observed !== null);
+    if (held.length) found.push(`case ${item.id}: its review holds ${held.map((one) => `Pass ${one.pass} with ${pairText(one)}`).join("; ")}, and the table does not name it`);
+  }
+  const each = Object.entries(PAIR_COUNT).filter(([key]) => key !== "all").map(([key, count]) => `${count} of ${key}`).join(", ");
+  return {
+    ok: found.length === 0,
+    label: "spec: each ordered pair of two different values that the configuration lists for one vendor's models or efforts, set against the pairs written apart from it, their count and the one case named for each",
+    expected: `${PAIR_COUNT.all} pairs (${each}), each with a case of its own, in which one record, of the pass named, asks for the first value and reports the second, and no other record reports anything but what it asks for; no other case holds such a record`,
+    got: `${found.length} differ`,
+    output: found.join("\n"),
+  };
+}
 
 // What keel's rules ask of every record, written here and not read from the cases or from `.elenchus.json`.
 const POSTED_BY = "BeniCheni";

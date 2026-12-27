@@ -152,7 +152,8 @@ export class MadeUpReview {
   /**
    * Post a pass's comment. By default the record is the one keel's rules ask of that pass at the
    * current head. Options bend it, one thing at a time, for the faulty reviews:
-   *   seat       fields of the seat to change (runtime, model, effort, observed, source)
+   *   seat       fields of the seat to change (runtime, model, effort; observed and source, which
+   *              are what the session reports of the model; observedEffort, the same of the effort)
    *   open       { F2: "should-fix" } findings this record opens
    *   set        { F1: { status: "fixed" } } findings this record changes
    *   omit       ids this record leaves out; findings replaces the whole list
@@ -182,7 +183,7 @@ export class MadeUpReview {
       ...(reread ? { reread: true } : {}),
       runtime: seat.runtime,
       model: observed(seat.model, seat.observed, seat.source),
-      effort: observed(seat.effort, undefined, undefined),
+      effort: observed(seat.effort, seat.observedEffort, undefined),
       route: { recommended_by: "AGENTS.md", confirmed_by: null },
       posted_by: POSTED_BY,
       input_sha: input,

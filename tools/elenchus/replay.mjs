@@ -21,7 +21,12 @@
  * wrong in turn, each judged, and the run with one step left out. Each has to make a difference:
  * it prints "killed" for each and exits 1 if one survives. A line that differs because the run
  * threw is no such difference: it says so in a field of its own, a mutant that only such lines
- * catch prints "THREW", and the run then exits 1 as well. A mutant's difference counts only if
+ * catch prints "THREW", and the run then exits 1 as well. One kind of configuration mutant is held
+ * to more: for each ordered pair of two different values that `.elenchus.json` lists for one
+ * vendor's models or efforts, a request of the first observed as the second is accepted. Those are
+ * built from the configuration's own lists, a line of every run sets them against the pairs and
+ * the count written apart from them (replay-required.mjs, PAIRS), and each is killed only where
+ * the line of its own case differs and no other line does. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
  * its cases anew, so none reads a case that another has touched, and a line of the plain run walks
  * two builds and names any object that both hold and that can be changed in place. That is every
@@ -46,9 +51,9 @@ import { buildCases } from "./replay-cases.mjs";
 import { crossCheck, crossCheckConfig, crossCheckLinked, crossCheckValidator } from "./replay-command.mjs";
 import { frozenLine, isolationLine, spoil } from "./replay-isolation.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
-import { CONFIG_MUTANTS } from "./replay-mutants.mjs";
+import { configMutants, listedPairs } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
-import { caseEdits, judgedLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
+import { caseEdits, judgedLine, pairCase, pairsLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
 import { GIT_LOCAL_NAMES, GIT_NAMES_LET_THROUGH, GIT_NAMES_SET, GOOD_VALUES, PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS, validate } from "./validator.mjs";
 
@@ -60,6 +65,8 @@ if (args.some((arg) => arg !== "--mutants")) {
 
 const raw = JSON.parse(readFileSync(join(repoRoot, ".elenchus.json"), "utf8"));
 const config = parseConfig(structuredClone(raw));
+// The mutants of keel's own configuration, the ones for the pairs of its listed values among them.
+const CONFIG_MUTANTS = configMutants(raw);
 const repo = makeRepo();
 // The made-up reviews and comments are what seats post under keel's rules, whichever configuration
 // is under test: nothing in them is read from it. Each run builds its own, so that no run reads a
@@ -116,6 +123,8 @@ async function reviews(using, { cases = buildCases(), run = true, leftOut = () =
   // What the spec requires is compared first, with the cases as they are built and before any is run.
   const parts = { spec: [requiredLine(cases)], cases: [], readBack: [], stops: [], held: [], ids: new Set(cases.map(({ id }) => Number.parseInt(id, 10))).size };
   if (!run) return parts;
+  // The pairs of listed values that the configuration under test gives, against the pairs written apart from it and each one's case.
+  parts.spec.push(pairsLine(cases, listedPairs(using)));
   // Every review run starts from a repository with nothing stray in it, and from cases of its own.
   repo.setStray(null);
   built.cases = cases;
@@ -317,7 +326,26 @@ async function mutants() {
     thrownControls += 1;
     console.log(`control   ${what}: ${differences.length} of ${lines.length} lines differ, each marked as a run that threw, so it kills nothing`);
   }
-  for (const { name, change } of CONFIG_MUTANTS) {
+  // A mutant that accepts one listed value observed as another has a case of its own (replay-required.mjs, PAIRS).
+  // It is killed only where that case's line differs and no other line does, so no two such mutants rest on one case.
+  const reportPair = (name, pair, lines) => {
+    const own = pairCase(pair);
+    const differences = differing(lines);
+    const mine = (line) => own !== undefined && line.label.startsWith(`case ${own}:`);
+    if (differences.length && differences.every((line) => line.threw)) return thrown(name, lines);
+    if (differences.length === 1 && mine(differences[0])) {
+      console.log(`killed    ${name}: 1 of ${lines.length} lines differs, its own case and no other, ${differences[0].label}`);
+      return;
+    }
+    survived += 1;
+    const why = own === undefined
+      ? "the pairs written in replay-required.mjs name no case for it"
+      : !differences.some(mine)
+        ? `the line of its own case ${own} does not differ`
+        : `${differences.length - 1} lines differ beside its own case ${own}, first ${differences.find((line) => !mine(line)).label}`;
+    console.log(`SURVIVED  ${name}: ${why}`);
+  };
+  for (const { name, change, pair } of CONFIG_MUTANTS) {
     const mutated = structuredClone(raw);
     change(mutated);
     if (JSON.stringify(mutated) === JSON.stringify(raw)) throw new Error(`mutant "${name}" changes nothing`);
@@ -327,7 +355,11 @@ async function mutants() {
     } catch (error) {
       // elenchus refuses a configuration by throwing a plain Error that names the field of `config` at fault.
       // That is its answer, and the kill. Anything else thrown here is no answer.
-      if (error.constructor === Error && error.message.startsWith("config.")) console.log(`killed    configuration, ${name}: elenchus refuses the configuration (${error.message})`);
+      if (pair) {
+        // A pair's mutant is killed by its own case alone, and a configuration that is not read runs no case.
+        survived += 1;
+        console.log(`SURVIVED  configuration, ${name}: the configuration could not be read (${error.message}), so its own case judged nothing`);
+      } else if (error.constructor === Error && error.message.startsWith("config.")) console.log(`killed    configuration, ${name}: elenchus refuses the configuration (${error.message})`);
       else {
         threw += 1;
         console.log(`THREW     configuration, ${name}: reading the configuration threw, so nothing judged it (${error.message})`);
@@ -336,7 +368,8 @@ async function mutants() {
     }
     const lines = linesOf(await reviews(using));
     for (const line of differing(lines)) changed.add(line.label);
-    report(`configuration, ${name}`, lines);
+    if (pair) reportPair(`configuration, ${name}`, pair, lines);
+    else report(`configuration, ${name}`, lines);
   }
   const unmoved = judgedOf(before).filter(({ label }) => !changed.has(label));
   for (const { label } of unmoved) console.log(`no configuration mutant changes: ${label}`);
@@ -452,7 +485,7 @@ async function mutants() {
   spoil(built.cases, built.comments);
   if (!(await control("after every mutant and with the last run's own cases spoiled, inside each expectation and as a whole, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONFIG_MUTANTS.filter(({ pair }) => pair).length} of them one for each pair of listed values, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked`);
   return survived === 0 && threw === 0;
 }
 
