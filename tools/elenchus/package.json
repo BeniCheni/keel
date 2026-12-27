@@ -1,0 +1,14 @@
+{
+  "name": "keel-elenchus-pin",
+  "private": true,
+  "description": "Pins elenchus for keel's review seats. Not a workspace package: the root install, pnpm verify and CI never install it.",
+  "packageManager": "pnpm@10.28.2",
+  "dependencies": {
+    "elenchus": "github:BeniCheni/elenchus#d492bccc7c986a357252ed7908bb981432585d9b"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "elenchus"
+    ]
+  }
+}

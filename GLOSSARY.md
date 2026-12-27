@@ -139,8 +139,10 @@ requests. The default configuration has none, and each connector has a provider 
 
 ## Building keel
 
-keel's review seats record each pass as an elenchus **seat record** at the end of their PR comment,
-but keel configures no elenchus gate: its **merge gate** is the one in [`AGENTS.md`](AGENTS.md).
+keel's seats record each pass as an elenchus **seat record** at the end of a PR comment, and
+elenchus's `status` and `check`, pinned in [`tools/elenchus/`](tools/elenchus/README.md), check
+those records against `.elenchus.json`. keel configures no elenchus gate: its **merge gate** is the
+one in [`AGENTS.md`](AGENTS.md).
 This section only translates keel's review words: each entry gives a word's meaning in keel, then
 the term the [elenchus glossary][elenchus] uses for it, or says that none fits.
 [`AGENTS.md`](AGENTS.md) owns what each seat and pass does.
@@ -156,13 +158,13 @@ the PM writes the briefs, and the **Pass 2.5 synthesis** seat gives the synthesi
 
 **Builder**:
 The seat that builds one slice per draft PR and commits every fix that review sends back: Claude
-Code by default, Codex on Beni's word for a slice. Elenchus: [**Builder**][elenchus]. keel has no
-[**Rebuttal**][elenchus] pass; the **Pass 1.5 brief** answers the findings, and the builder commits
-the fixes.
+Code by default, Codex on Beni's word for a slice. Elenchus: [**Builder**][elenchus]. The **Pass 1.5
+brief** answers the findings, the builder commits the fixes, and **Pass 1.7** is the builder's
+record of them.
 
 **Pass 1 reviewer**:
 A fresh session from the vendor that did not build the PR, giving the first **cold read**, with
-findings only, in one PR comment; on a spec PR it is the plan challenge. Elenchus:
+findings only, in one review comment; on a spec PR it is the plan challenge. Elenchus:
 [**Reviewer**][elenchus], whose pass is the [**Opener**][elenchus].
 
 **Cold read**:
@@ -191,8 +193,17 @@ builder's claims, and whether **fast-track** is allowed. Elenchus: [**Brief**][e
 **Pass 1.5 brief**:
 The PM's answer to Pass 1, `docs/reviews/pr-<N>-pass-1.5.md`: accept, contest, or accept and
 dispute, for each finding, with every finding that needs a change sent to the **builder** as rework.
-Elenchus: a [**Brief**][elenchus] holding each finding's [**Disposition**][elenchus], which in
-elenchus the builder gives in the [**Rebuttal**][elenchus].
+The PM posts a **seat record** for it that holds no finding. Elenchus: a [**Brief**][elenchus]
+holding each finding's [**Disposition**][elenchus], which in elenchus the builder gives in the
+[**Rebuttal**][elenchus]; keel's **Pass 1.7** records the rework without them.
+
+**Pass 1.7**:
+The **builder**'s record of its rework, on a PR that runs all six passes and on no other: one PR
+comment, posted when a round's last fix commit is green and before any **cold read** of it starts,
+whose **seat record** lists every commit since Pass 1's head, or since the last Pass 1.7 record,
+that is not on `main`. It is not a review, and it is owed, with an empty list, even where the **Pass
+1.5 brief** routes no rework. On a spec PR the PM, who wrote it, posts it. Elenchus:
+[**Rebuttal**][elenchus], without the dispositions, which the **Pass 1.5 brief** keeps.
 
 **Pass 3**:
 The **owner**'s rulings on contested items and on what the second round of rework leaves open, then
@@ -216,11 +227,13 @@ PR. A records PR gets one **cold read** and writes no review records of its own,
 read ends with a **seat record**. Elenchus has no equivalent term.
 
 **Seat record**:
-The fenced JSON block that ends each keel review comment, valid against
-`schema/seat-record-1.1.json` in BeniCheni/elenchus; the PM posts its own for Pass 0 and Pass 1.5. A
-cold read of a records or fast-track PR, and a fast-track re-read, record as pass `"1"`
-(`.claude/skills/keel-pr-review/SKILL.md`, section 7, step 3). Elenchus: [**Seat
-record**][elenchus].
+The fenced JSON block that ends a pass's PR comment, valid under elenchus's schema v1.2 at the
+pinned commit and accepted by `tools/elenchus/validate.mjs` before it is posted. A PR that runs all
+six passes has one for each of Passes 0, 1, 1.5, 1.7, 2, 2.5 and 3; the PM posts those of Passes 0,
+1.5 and 3, and the **builder** that of **Pass 1.7**. A cold read of a records PR, of a fast-track
+PR, or of a spec PR that Beni gives a shorter review, and a fast-track re-read, record as pass `"1"`
+(`.claude/skills/keel-pr-review/SKILL.md`, section 7, Records). Elenchus:
+[**Seat record**][elenchus].
 
 **Verdict**:
 A review seat's conclusion on a PR: "mergeable", "mergeable after fixes" or "not mergeable".
@@ -242,4 +255,4 @@ itself make the **verdict** "not mergeable".
 The lowest severity: tidiness, or a comment that overclaims. Elenchus: note, a value of
 [**Severity**][elenchus], not the **note** keel tracks.
 
-[elenchus]: https://github.com/BeniCheni/elenchus/blob/fcf7e74/GLOSSARY.md
+[elenchus]: https://github.com/BeniCheni/elenchus/blob/d492bccc7c986a357252ed7908bb981432585d9b/GLOSSARY.md
