@@ -268,12 +268,13 @@ export function buildCases() {
     add(`16${part}`, `Codex posts Pass ${pass}`, r, { fail: ["route"] });
   }
   {
-    const r = opened("17a");
+    // An ordinary Codex build, where Pass 2.5 is pinned to Opus High: on a Claude build it never runs on the builder's model.
+    const r = opened("17a", { build: "codex" });
     rework(r, "F1");
     r.post("2");
-    r.post("2.5", { seat: { model: OPUS, observed: SONNET } });
+    r.post("2.5", { seat: { observed: SONNET } });
     r.post("3");
-    add("17a", "the observed model is not the requested one", r, { fail: ["route"] });
+    add("17a", "the observed model is not the requested one: Pass 2.5 on a Codex build asks for Opus and reports Sonnet", r, { fail: ["route"] });
   }
   {
     const r = review("17b");
@@ -286,7 +287,7 @@ export function buildCases() {
   }
   {
     // Row 17 again, once for each other ordered pair of two different values that `.elenchus.json`
-    // lists for one vendor's models or for one vendor's efforts (17a is Opus reported as Sonnet).
+    // lists for one vendor's models or for one vendor's efforts (17a, above, is Opus reported as Sonnet).
     // Each review is one round under the seats that AGENTS.md pins for its build, and one record of
     // it asks for what its seat is pinned to and reports the other value of the pair. The pass is
     // one that the vendor may hold, so the mismatch is the only thing wrong. replay-required.mjs

@@ -121,7 +121,7 @@ const LIST = [
   ["16b", ROUND, "FAIL route", claude(`c1 0 1(opens F1 should-fix) 1.5(${SOL}) ${FIX} ${END}`)],
   ["16c", ROUND, "FAIL route", claude(`${ONE} 2 2.5(${SOL}) 3`)],
   ["16d", ROUND, "FAIL route", claude(`${ONE} 2 2.5 3(${SOL})`)],
-  ["17a", ROUND, "FAIL route", claude(`${ONE} 2 2.5(${OPUS_HIGH}; model observed claude-sonnet-5-6) 3`)],
+  ["17a", ROUND, "FAIL route", codex(`${ONE} 2 2.5(model observed claude-sonnet-5-6) 3`)],
   ["17b", ROUND, "FAIL route", claude(`c1 0(on Claude Code claude-haiku-5-5 high) 1(opens F1 should-fix) 1.5 ${FIX} ${END}`)],
   ["17c", ROUND, "FAIL route", claude(`${ONE} 2 2.5(model observed claude-opus-5-6) 3`)],
   ["17d", ROUND, "FAIL route", codex(`c1 0(${OPUS_XHIGH}) 1(${FABLE_XHIGH}; model observed claude-sonnet-5-6; opens F1 should-fix) 1.5(${OPUS_XHIGH}) ${FIX} 2(${FABLE_XHIGH}) 2.5(${FABLE_HIGH}) 3(${OPUS_XHIGH})`)],
