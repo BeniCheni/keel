@@ -32,12 +32,14 @@
  * the line of its own case differs and no other line does. The mutants run holds those checks too:
  * a line of its own sets the pairs whose mutants it holds against the same table and count, two
  * mutants that list a value no pair is written for are killed only by the line of the pairs, that
- * line is given what it reads with one thing wrong at a time, and a control gives the rule for a
- * pair's mutant lines that must not kill it. One more line of every run holds keel's own
+ * line is given what it reads with one thing wrong at a time, and two controls ask the rule for a
+ * pair's mutant and the rule for a mutant that lists a value, each with lines that must not kill
+ * it and with lines that differ only because the run threw. One more line of every run holds keel's own
  * configuration, as written, to this: a seat that asks for a listed model or effort may report
  * that value and no other. No case reports a value that no list holds for a listed request, so
  * that line is what shows such a value accepted, and the mutants run gives it the configuration
- * with one such thing wrong at a time. The line that holds the comments served is given, for each
+ * with one such thing wrong at a time, and then with one list cut to one value, where no edit may
+ * leave the configuration as it was. The line that holds the comments served is given, for each
  * record, a comment that says something else than its record, or that is not the one its event
  * holds, one at a time. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
@@ -312,6 +314,8 @@ async function mutants() {
   let threw = 0;
   let thrownControls = 0;
   let pairControls = 0;
+  let listControls = 0;
+  let cutControls = 0;
   const changed = new Set();
   const thrown = (name, lines) => {
     const differences = differing(lines);
@@ -378,8 +382,9 @@ async function mutants() {
   };
   // The one place that says which of the three a configuration mutant is held to. The controls after the mutants ask it too.
   const verdictOf = ({ pair, lists }, lines) => (pair ? pairVerdict(pair, lines) : lists ? listsVerdict(lines) : plainVerdict(lines));
-  // The lines of each pair's mutant, kept for those controls.
+  // The lines of each pair's mutant, and of each mutant that lists a value, kept for those controls.
   const underPair = [];
+  const underLists = [];
   for (const mutant of CONFIG_MUTANTS) {
     const { name, change, pair } = mutant;
     const mutated = structuredClone(raw);
@@ -405,13 +410,17 @@ async function mutants() {
     const lines = linesOf(await reviews(using));
     for (const line of differing(lines)) changed.add(line.label);
     if (pair) underPair.push({ mutant, lines });
+    else if (mutant.lists) underLists.push({ mutant, lines });
     settle(`configuration, ${name}`, verdictOf(mutant, lines), lines);
   }
-  // The control of the pairs' rule: lines that must not kill a pair's mutant, judged where the mutants were judged. For each
-  // pair, the lines of the mutant of the same two values the other way round, in which another case differs and its own does
-  // not; its own lines with that other case's line beside them, as under a mutant that accepts both; and lines of which none differs.
+  // The control of the pairs' rule, asked where the mutants were judged. For each pair, three sets of lines that must not kill
+  // its mutant: the lines of the mutant of the same two values the other way round, in which another case differs and its own
+  // does not; its own lines with that other case's line beside them, as under a mutant that accepts both; and lines of which
+  // none differs. And a fourth that has to count as a run that threw, which is no kill either: its own lines, with the one
+  // line that differs, its own case's, marked as differing because the run threw.
   {
     const wrongly = [];
+    const unmarked = [];
     let asked = 0;
     for (const { mutant, lines } of underPair) {
       const { pair } = mutant;
@@ -422,13 +431,54 @@ async function mutants() {
         asked += 1;
         if (verdictOf(mutant, given).verdict === "killed") wrongly.push(`${mutant.name}, given ${what}`);
       }
+      asked += 1;
+      const own = lines.filter((line) => !line.ok);
+      if (own.length !== 1 || !own[0].label.startsWith(`case ${pairCase(pair)}:`)) unmarked.push(`${mutant.name}, whose lines do not differ on its own case alone, so no such lines can be given`);
+      else {
+        const { verdict } = verdictOf(mutant, lines.map((line) => (line === own[0] ? { ...line, threw: true } : line)));
+        if (verdict !== "threw") unmarked.push(`${mutant.name}, which then counts as ${verdict}`);
+      }
     }
-    if (wrongly.length || asked !== 3 * heldPairs.length) {
-      console.log(`CONTROL FAILED  the rule for a pair's mutant, asked ${asked} times with lines that must not kill it, 3 for each of ${heldPairs.length} pairs: ${wrongly.length} count as killed, so a pair's mutant could rest on another pair's case${wrongly.length ? `; first ${wrongly[0]}` : ""}`);
+    if (wrongly.length || unmarked.length || asked !== 4 * heldPairs.length) {
+      console.log(`CONTROL FAILED  the rule for a pair's mutant, asked ${asked} times, 4 for each of ${heldPairs.length} pairs: ${wrongly.length} sets of lines that must not kill it count as killed, and ${unmarked.length} of its own lines with its own case's line marked as a run that threw do not count as a run that threw, so a pair's mutant could rest on another pair's case, or on a run that threw${wrongly.length || unmarked.length ? `; first ${[...wrongly, ...unmarked][0]}` : ""}`);
       return false;
     }
     pairControls = asked;
-    console.log(`control   the rule for a pair's mutant, given the lines of the pair the other way round, its own lines with that pair's beside them, and lines of which none differs: 0 of ${asked} count as killed`);
+    console.log(`control   the rule for a pair's mutant, given the lines of the pair the other way round, its own lines with that pair's beside them, and lines of which none differs: 0 of ${3 * heldPairs.length} count as killed; given its own lines with its own case's line marked as a run that threw: ${heldPairs.length} of ${heldPairs.length} count as a run that threw`);
+  }
+  // The control of the rule for a mutant that lists a value no pair is written for, asked the same way. For each, two sets of
+  // lines that must not kill it: the lines of a pair's mutant, in which a case's line differs and the line of the pairs does
+  // not, and lines of which none differs. And one that has to count as a run that threw: its own lines, with the one line that
+  // differs, the line of the pairs, marked so.
+  {
+    const wrongly = [];
+    const unmarked = [];
+    const listing = CONFIG_MUTANTS.filter(({ lists }) => lists).length;
+    const beside = underPair[0]?.lines;
+    let asked = 0;
+    if (listing && (!beside || !beside.some((line) => !line.ok) || beside.some((line) => !line.ok && line.pairs))) {
+      console.log("CONTROL FAILED  the rule for a mutant that lists a value no pair is written for: no pair's mutant gives lines in which a case's line differs and the line of the pairs does not, so the rule cannot be asked");
+      return false;
+    }
+    for (const { mutant, lines } of underLists) {
+      for (const [what, given] of [["the lines of a pair's mutant", beside], ["lines of which none differs", linesOf(before)]]) {
+        asked += 1;
+        if (verdictOf(mutant, given).verdict === "killed") wrongly.push(`${mutant.name}, given ${what}`);
+      }
+      asked += 1;
+      const own = lines.filter((line) => !line.ok);
+      if (own.length !== 1 || !own[0].pairs) unmarked.push(`${mutant.name}, whose lines do not differ on the line of the pairs alone, so no such lines can be given`);
+      else {
+        const { verdict } = verdictOf(mutant, lines.map((line) => (line === own[0] ? { ...line, threw: true } : line)));
+        if (verdict !== "threw") unmarked.push(`${mutant.name}, which then counts as ${verdict}`);
+      }
+    }
+    if (wrongly.length || unmarked.length || asked !== 3 * listing) {
+      console.log(`CONTROL FAILED  the rule for a mutant that lists a value no pair is written for, asked ${asked} times, 3 for each of ${listing} such mutants: ${wrongly.length} sets of lines that must not kill it count as killed, and ${unmarked.length} of its own lines with the line of the pairs marked as a run that threw do not count as a run that threw, so such a mutant could rest on a case, or on a run that threw${wrongly.length || unmarked.length ? `; first ${[...wrongly, ...unmarked][0]}` : ""}`);
+      return false;
+    }
+    listControls = asked;
+    console.log(`control   the rule for a mutant that lists a value no pair is written for, given the lines of a pair's mutant, in which a case's line differs and the line of the pairs does not, and lines of which none differs: 0 of ${2 * listing} count as killed; given its own lines with the line of the pairs marked as a run that threw: ${listing} of ${listing} count as a run that threw`);
   }
   const unmoved = judgedOf(before).filter(({ label }) => !changed.has(label));
   for (const { label } of unmoved) console.log(`no configuration mutant changes: ${label}`);
@@ -528,6 +578,35 @@ async function mutants() {
   // Keel's configuration with one thing wrong in what a seat may report for one listed value: the line that holds each to itself alone has to differ.
   const ofObserved = observedEdits(raw);
   await tallied(ofObserved, (edit) => [observedLine(edit.config)], "are differences on the line that holds what a seat may report", "reported values");
+  // The control of those edits: the same edits, built for keel's configuration with one list cut to its first value, each list
+  // in turn. A list of one value holds no other to put in its place, and an edit that left the configuration as it was would
+  // show nothing. Each edit has to change it, and to be a difference on the line, which the cut configuration itself is not.
+  {
+    const idle = [];
+    const unseen = [];
+    let tried = 0;
+    for (const [vendor, lists] of Object.entries(raw.vendors ?? {})) {
+      for (const field of ["models", "efforts"]) {
+        const [first, ...rest] = Object.keys(lists[field] ?? {});
+        if (first === undefined) continue;
+        const cut = structuredClone(raw);
+        for (const value of rest) delete cut.vendors[vendor][field][value];
+        const here = `${vendor}'s ${field} cut to ${first}`;
+        cutControls += 1;
+        if (!observedLine(cut).ok) unseen.push(`${here}: the line differs before any edit`);
+        for (const edit of observedEdits(cut)) {
+          tried += 1;
+          if (JSON.stringify(edit.config) === JSON.stringify(cut)) idle.push(`${here}: ${edit.kind}, ${edit.name}`);
+          else if (observedLine(edit.config).ok) unseen.push(`${here}: ${edit.kind}, ${edit.name}`);
+        }
+      }
+    }
+    if (idle.length || unseen.length || cutControls === 0) {
+      console.log(`CONTROL FAILED  the edits of what a seat may report, built for keel's configuration with one list cut to its first value, ${cutControls} lists in turn: ${idle.length} of ${tried} leave the configuration as it was, and ${unseen.length} are no difference on the line${idle.length || unseen.length ? `; first ${[...idle, ...unseen][0]}` : ""}`);
+      return false;
+    }
+    console.log(`control   the edits of what a seat may report, built for keel's configuration with one list cut to its first value, ${cutControls} lists in turn: 0 of ${tried} leave the configuration as it was, and each is a difference on the line`);
+  }
   // The cases with one part of what they expect made wrong. Each is judged, by the judge every
   // run uses, and has to differ: a part of a result that the judge did not read would not.
   const judges = { case: judgeCase, stops: judgeStops, readBack: judgeReadBack };
@@ -553,7 +632,7 @@ async function mutants() {
   spoil(built.cases, built.comments);
   if (!(await control("after every mutant and with the last run's own cases spoiled, inside each expectation and as a whole, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${heldPairs.length} of them one for each pair of listed values and ${CONFIG_MUTANTS.filter(({ lists }) => lists).length} that list a value no pair is written for, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${ofPairs.length} edits of what the pairs' line reads, ${ofDelivered.length} edits of the comments served, ${ofObserved.length} edits of what a seat may report, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked ${pairControls} times`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${heldPairs.length} of them one for each pair of listed values and ${CONFIG_MUTANTS.filter(({ lists }) => lists).length} that list a value no pair is written for, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${ofPairs.length} edits of what the pairs' line reads, ${ofDelivered.length} edits of the comments served, ${ofObserved.length} edits of what a seat may report, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked ${pairControls} times; 1 control of the rule for a mutant that lists a value, asked ${listControls} times; 1 control of the edits of what a seat may report, on ${cutControls} lists cut to one value`);
   return survived === 0 && threw === 0;
 }
 

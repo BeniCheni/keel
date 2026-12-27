@@ -246,7 +246,11 @@ export const PAIRS = Object.freeze([
   ["codex", "efforts", "xhigh", "high", "17q", "1"],
 ].map(([vendor, field, requested, observed, id, pass]) => Object.freeze({ vendor, field, requested, observed, id, pass })));
 
-/** How many pairs each list gives, and how many there are in all: a list of n values gives n times n - 1. */
+/**
+ * How many pairs each list gives, and how many there are in all: a list of n values gives n times
+ * n - 1. `pairsLine` asks for a number under each list that gives pairs and under `all`, whatever
+ * names are written here, and for none under a list that gives no pair.
+ */
 export const PAIR_COUNT = Object.freeze({ "claude models": 6, "claude efforts": 6, "codex models": 2, "codex efforts": 2, all: 16 });
 
 // Whose each runtime is, written here and not read from `.elenchus.json`.
@@ -254,6 +258,9 @@ const VENDOR_OF = { "Claude Code": "claude", Cowork: "claude", Codex: "codex" };
 const RECORD_FIELD = { models: "model", efforts: "effort" };
 const samePair = (one, other) => one.vendor === other.vendor && one.field === other.field && one.requested === other.requested && one.observed === other.observed;
 const pairText = ({ vendor, field, requested, observed }) => `${requested} reported as ${observed}, of ${vendor}'s ${field}`;
+
+/** The names a count is written under: each list that the pairs given or the count itself names, and then `all`. */
+const countNames = (listed, count) => [...new Set([...listed.map(({ vendor, field }) => `${vendor} ${field}`), ...Object.keys(count).filter((name) => name !== "all")]), "all"];
 
 /** The case that the table names for a pair, if it names one. */
 export const pairCase = (pair) => PAIRS.find((row) => samePair(row, pair))?.id;
@@ -288,11 +295,15 @@ export function pairsLine(cases, listed, { mutants = false, list = REQUIRED, tab
   const from = mutants ? "the mutants run" : "the configuration";
   const counted = new Map();
   for (const { vendor, field } of listed) counted.set(`${vendor} ${field}`, (counted.get(`${vendor} ${field}`) ?? 0) + 1);
-  for (const [key, wanted] of Object.entries(count)) {
+  // Each list that the pairs given or the count names, and then all of them. The names are not taken from the count alone:
+  // a count that is not written, the one of all pairs included, is a difference and not one comparison fewer.
+  for (const key of countNames(listed, count)) {
     const got = key === "all" ? listed.length : (counted.get(key) ?? 0);
-    if (got !== wanted) found.push(`${from} gives ${got} pairs ${key === "all" ? "in all" : `of ${key}`}, and the count written here is ${wanted}`);
+    const said = key === "all" ? "in all" : `of ${key}`;
+    if (!Number.isInteger(count[key])) found.push(`${from} gives ${got} pairs ${said}, and no number is written here for them`);
+    else if (got !== count[key]) found.push(`${from} gives ${got} pairs ${said}, and the count written here is ${count[key]}`);
+    else if (got === 0 && key !== "all") found.push(`the count written here for ${key} is 0, and a list that gives no pair has no count`);
   }
-  for (const key of counted.keys()) if (!(key in count)) found.push(`${from} gives pairs of ${key}, and no count is written here for them`);
   for (const [index, pair] of listed.entries()) {
     if (listed.findIndex((other) => samePair(other, pair)) !== index) found.push(`${pairText(pair)}: ${from} gives it more than once`);
     const rows = table.filter((row) => samePair(row, pair));
@@ -338,10 +349,11 @@ const reporting = (review, event, name, observed) => Object.create(review, {
 
 /**
  * What `pairsLine` reads, with one thing wrong at a time: the pairs it is given, the table, the
- * count, the list's result for a pair's case, and the cases themselves. Each has to be a
- * difference on that line, so each thing it says it holds is shown to be held. Each edit is
- * { kind, name, cases, listed, against }, where `against` is what the line takes in place of the
- * table, the count or the list written here; no built case is changed, only copied. Nothing is run.
+ * count, one too many and then taken out, the list's result for a pair's case, and the cases
+ * themselves. Each has to be a difference on that line, so each thing it says it holds is shown
+ * to be held. Each edit is { kind, name, cases, listed, against }, where `against` is what the
+ * line takes in place of the table, the count or the list written here; no built case is changed,
+ * only copied. Nothing is run.
  */
 export function pairsEdits(cases, listed, list = REQUIRED) {
   const edits = [];
@@ -352,7 +364,12 @@ export function pairsEdits(cases, listed, list = REQUIRED) {
     edit("a pair given twice", `${pairText(pair)} twice`, { given: [...listed, pair] });
   }
   edit("a pair given that the table does not name", "high reported as low, of claude's efforts", { given: [...listed, { vendor: "claude", field: "efforts", requested: "high", observed: "low" }] });
-  for (const key of Object.keys(PAIR_COUNT)) edit("a count that is one too many", `the count of ${key === "all" ? "all pairs" : key}`, { count: { ...PAIR_COUNT, [key]: PAIR_COUNT[key] + 1 } });
+  // The counts are named as the line names them, from the pairs given too, so a count that is not written still has its edits.
+  for (const key of countNames(listed, PAIR_COUNT)) {
+    const said = `the count of ${key === "all" ? "all pairs" : key}`;
+    edit("a count that is one too many", said, { count: { ...PAIR_COUNT, [key]: PAIR_COUNT[key] + 1 } });
+    edit("a count taken out", `without ${said}`, { count: without(PAIR_COUNT, key) });
+  }
   for (const [index, row] of PAIRS.entries()) {
     const said = `case ${row.id}, for ${pairText(row)}`;
     const next = PAIRS[(index + 1) % PAIRS.length];
@@ -575,8 +592,10 @@ export function observedLine(config) {
 /**
  * A configuration with one thing wrong in what a seat may report for one listed value, one at a
  * time: a second value that the same list holds, a second value that no list holds, another
- * listed value in its place, and nothing at all. Each has to be a difference on `observedLine`.
- * Each edit is { kind, name, config }, a copy: the configuration given is not changed.
+ * listed value in its place, and nothing at all. The first and the third are made only where the
+ * list holds another value. Each has to be a difference on `observedLine`, and none leaves the
+ * configuration as it was. Each edit is { kind, name, config }, a copy: the configuration given
+ * is not changed.
  */
 export function observedEdits(config) {
   const edits = [];
@@ -592,7 +611,8 @@ export function observedEdits(config) {
         const next = values[(index + 1) % values.length];
         for (const other of values.filter((value) => value !== requested)) edit("a second value that the same list holds", `reported as ${other} too`, [requested, other]);
         edit("a second value that no list holds", "reported as a made-up value too", [requested, "a-made-up-value"]);
-        edit("another listed value in its place", `reported as ${next} alone`, [next]);
+        // A list of one value has no other: the value after it is the value itself, and putting it in its place would change nothing.
+        if (next !== requested) edit("another listed value in its place", `reported as ${next} alone`, [next]);
         edit("nothing in its place", "reported as nothing", []);
       }
     }
