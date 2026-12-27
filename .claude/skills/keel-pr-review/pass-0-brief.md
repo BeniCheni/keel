@@ -18,7 +18,7 @@ This section applies to a PR that runs all six passes; any other PR keeps only i
 
 - Spec: `docs/specs/<file>`; design brief: <file or none>
 - Requirement lines: <the build-prompt lines and Beni's rulings that apply to this PR and that no tracked file holds, quoted word for word | none>
-- Builder: <vendor, model and effort>. On a sensitive-path slice built on Opus 5.5: Beni's word for the Opus start, quoted with its date, which removes the pre-read and sets Pass 2.5 to Fable 5.2 High
+- Builder: <vendor, model and effort>. On a sensitive-path slice built on Opus 5.6: Beni's word for the Opus start, quoted with its date, which removes the pre-read and sets Pass 2.5 to Fable 5.2 High
 - Sensitive paths touched: <list or none>
 - Release: <no | yes, version>
 - New dependencies: <none | list>
