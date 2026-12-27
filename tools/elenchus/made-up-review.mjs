@@ -22,8 +22,8 @@ const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EPOCH = 1767225600;
 
 const FABLE = "claude-fable-5-2";
-const OPUS = "claude-opus-5-5";
-const SONNET = "claude-sonnet-5-5";
+const OPUS = "claude-opus-5-6";
+const SONNET = "claude-sonnet-5-6";
 const ASTRA = "gpt-6.3-astra";
 const SOL = "gpt-6.2-sol";
 

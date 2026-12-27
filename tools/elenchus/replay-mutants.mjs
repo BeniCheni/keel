@@ -77,7 +77,7 @@ export const CONFIG_MUTANTS = [
     [claude.authors, codex.authors] = [codex.authors, claude.authors];
   }),
   mutant("accept an Opus request observed as Sonnet", (config) => {
-    config.vendors.claude.models["claude-opus-5-5"].push("claude-sonnet-5-5");
+    config.vendors.claude.models["claude-opus-5-6"].push("claude-sonnet-5-6");
   }),
   mutant("accept a second record author", (config) => {
     config.record_authors.push("another-login");

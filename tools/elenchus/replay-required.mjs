@@ -78,11 +78,11 @@ const FRESH = `${FIX_TWO} 1r(opens F3 should-fix)`;
 const AGAIN = "1.7(c2..c3 lists c3)";
 // Seats that a story names.
 const SOL = "on Codex gpt-6.2-sol high";
-const OPUS_HIGH = "on Claude Code claude-opus-5-5 high";
-const OPUS_XHIGH = "on Claude Code claude-opus-5-5 xhigh";
+const OPUS_HIGH = "on Claude Code claude-opus-5-6 high";
+const OPUS_XHIGH = "on Claude Code claude-opus-5-6 xhigh";
 const FABLE_HIGH = "on Claude Code claude-fable-5-2 high";
 const FABLE_XHIGH = "on Claude Code claude-fable-5-2 xhigh";
-const SONNET = "on Claude Code claude-sonnet-5-5 medium";
+const SONNET = "on Claude Code claude-sonnet-5-6 medium";
 
 const LIST = [
   ["1", ROUND, "passes", claude(`${ONE} ${END}`), READ],
@@ -116,7 +116,7 @@ const LIST = [
   ["16b", ROUND, "FAIL route", claude(`c1 0 1(opens F1 should-fix) 1.5(${SOL}) ${FIX} ${END}`)],
   ["16c", ROUND, "FAIL route", claude(`${ONE} 2 2.5(${SOL}) 3`)],
   ["16d", ROUND, "FAIL route", claude(`${ONE} 2 2.5 3(${SOL})`)],
-  ["17a", ROUND, "FAIL route", claude(`${ONE} 2 2.5(${OPUS_HIGH}; model observed claude-sonnet-5-5) 3`)],
+  ["17a", ROUND, "FAIL route", claude(`${ONE} 2 2.5(${OPUS_HIGH}; model observed claude-sonnet-5-6) 3`)],
   ["17b", ROUND, "FAIL route", claude(`c1 0(on Claude Code claude-haiku-5-5 high) 1(opens F1 should-fix) 1.5 ${FIX} ${END}`)],
   ["18", "0", "NOTICE record_authors; status: 0", claude("c1 0(posted by another-login)")],
   ["18b", ROUND, "FAIL posted_by", claude(`c1 0(posted_by another-login) 1(opens F1 should-fix) 1.5 ${FIX} ${END}`)],
@@ -152,7 +152,7 @@ const LIST = [
   ["31c", ROUND, "passes", codex(`${ONE} ${END}`), READ],
   ["31d", ROUND, "passes", codex(`c1 0(${OPUS_XHIGH}) 1(${FABLE_XHIGH}; opens F1 should-fix) 1.5(${OPUS_XHIGH}) ${FIX} 2(${FABLE_XHIGH}) 2.5(${FABLE_HIGH}) 3(${OPUS_XHIGH})`), READ],
   ["31e", ROUND, "passes", claude(`c1 0(${SONNET}) 1(opens F1 should-fix) 1.5(${SONNET}) ${FIX} 2 2.5 3(${SONNET})`), READ],
-  ["31f", ROUND, "passes", claude(`c1 0(on Cowork claude-opus-5-5 high) 1(opens F1 should-fix) 1.5(on Cowork claude-opus-5-5 high) ${FIX} 2 2.5(on Cowork claude-fable-5-2 high) 3(on Cowork claude-opus-5-5 high)`), READ],
+  ["31f", ROUND, "passes", claude(`c1 0(on Cowork claude-opus-5-6 high) 1(opens F1 should-fix) 1.5(on Cowork claude-opus-5-6 high) ${FIX} 2 2.5(on Cowork claude-fable-5-2 high) 3(on Cowork claude-opus-5-6 high)`), READ],
   ["32a", "0 1 1.5 1.7 2 1.7r 1r 1.7 2r 2.5 3", "passes; NOTICE record replacement", claude(`${ONE} 2(opens F2 blocking) ${FRESH} ${AGAIN} 2r 2.5 3`), ALLOWED],
   ["32b", "0 1 1.5 1.7 2 2.5 1.7r 1r 1.7 2r 2.5r 3", "passes; NOTICE record replacement", claude(`${ONE} 2 2.5(opens F2 blocking) ${FRESH} ${AGAIN} 2r 2.5r 3`), ALLOWED],
   ["32c", "0 1 1.5 1.7 2 2.5 1.7r 1r 1.7 2r 2.5r 3", "passes; NOTICE record replacement", codex(`${ONE} 2 2.5(opens F2 blocking) ${FRESH} ${AGAIN} 2r 2.5r 3`), ALLOWED],
@@ -192,9 +192,9 @@ const COVERED = ["1", "2.5"];
 const BRIEFS = ["0", "1.5"];
 const FIELDS = ["pr", "pass", "runtime", "model", "effort", "route", "input_sha", "output_sha", "commits", "findings", "verdict"];
 // The seats AGENTS.md pins for each pass on an ordinary PR, by who builds: runtime, requested model and effort.
-const PM = "Claude Code claude-opus-5-5 high";
+const PM = "Claude Code claude-opus-5-6 high";
 const PINNED = {
-  claude: { "0": PM, "1": "Codex gpt-6.2-sol high", "1.5": PM, "1.7": "Claude Code claude-opus-5-5 xhigh", "2": "Codex gpt-6.2-sol high", "2.5": "Claude Code claude-fable-5-2 high", "3": PM },
+  claude: { "0": PM, "1": "Codex gpt-6.2-sol high", "1.5": PM, "1.7": "Claude Code claude-opus-5-6 xhigh", "2": "Codex gpt-6.2-sol high", "2.5": "Claude Code claude-fable-5-2 high", "3": PM },
   codex: { "0": PM, "1": PM, "1.5": PM, "1.7": "Codex gpt-6.2-sol high", "2": PM, "2.5": PM, "3": PM },
 };
 
