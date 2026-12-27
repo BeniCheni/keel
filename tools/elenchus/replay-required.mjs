@@ -269,23 +269,29 @@ function mismatches(review) {
  * and the list above expects `FAIL route` of it and nothing else. No other case holds a record
  * that reports another model or effort than it asks for, so no pair has a second case that the
  * table does not name; a record that reports nothing, as in case 8, is no such record.
+ *
+ * The mutants run asks the same of the pairs whose mutants it holds (`mutants: true`), so a pair
+ * whose mutant is not among them, or is there twice, is a difference too. `pairsEdits` gives the
+ * table, the count and the list in place of the ones written here, each with one thing wrong.
  */
-export function pairsLine(cases, listed, list = REQUIRED) {
+export function pairsLine(cases, listed, { mutants = false, list = REQUIRED, table = PAIRS, count = PAIR_COUNT } = {}) {
   const found = [];
+  const from = mutants ? "the mutants run" : "the configuration";
   const counted = new Map();
   for (const { vendor, field } of listed) counted.set(`${vendor} ${field}`, (counted.get(`${vendor} ${field}`) ?? 0) + 1);
-  for (const [key, wanted] of Object.entries(PAIR_COUNT)) {
+  for (const [key, wanted] of Object.entries(count)) {
     const got = key === "all" ? listed.length : (counted.get(key) ?? 0);
-    if (got !== wanted) found.push(`the configuration gives ${got} pairs ${key === "all" ? "in all" : `of ${key}`}, and the count written here is ${wanted}`);
+    if (got !== wanted) found.push(`${from} gives ${got} pairs ${key === "all" ? "in all" : `of ${key}`}, and the count written here is ${wanted}`);
   }
-  for (const key of counted.keys()) if (!(key in PAIR_COUNT)) found.push(`the configuration gives pairs of ${key}, and no count is written here for them`);
-  for (const pair of listed) {
-    const rows = PAIRS.filter((row) => samePair(row, pair));
+  for (const key of counted.keys()) if (!(key in count)) found.push(`${from} gives pairs of ${key}, and no count is written here for them`);
+  for (const [index, pair] of listed.entries()) {
+    if (listed.findIndex((other) => samePair(other, pair)) !== index) found.push(`${pairText(pair)}: ${from} gives it more than once`);
+    const rows = table.filter((row) => samePair(row, pair));
     if (rows.length !== 1) found.push(`${pairText(pair)}: the table names ${rows.length} cases for it`);
   }
-  for (const row of PAIRS) {
-    if (!listed.some((pair) => samePair(row, pair))) found.push(`${pairText(row)}: the table names case ${row.id} for it, and the configuration gives no such pair`);
-    const shared = PAIRS.filter((other) => other.id === row.id);
+  for (const row of table) {
+    if (!listed.some((pair) => samePair(row, pair))) found.push(`${pairText(row)}: the table names case ${row.id} for it, and ${from} gives no such pair`);
+    const shared = table.filter((other) => other.id === row.id);
     if (shared.length > 1 && shared[0] === row) found.push(`case ${row.id} is named for ${shared.length} pairs, and each pair has a case of its own`);
     const wanted = list.find(({ id }) => id === row.id);
     if (wanted?.expect !== "FAIL route") found.push(`case ${row.id}: the list expects "${wanted?.expect ?? "nothing, since it has no such case"}" of it, and a pair's case expects "FAIL route"`);
@@ -298,18 +304,65 @@ export function pairsLine(cases, listed, list = REQUIRED) {
     const said = held.map((one) => `Pass ${one.pass} with ${pairText(one)}`).join("; ") || "no record that reports another value than it asks for";
     if (held.length !== 1 || !samePair(held[0], row) || held[0].pass !== row.pass) found.push(`case ${row.id}: its review holds ${said}, and the table names it for Pass ${row.pass} with ${pairText(row)} alone`);
   }
-  for (const item of cases.filter(({ id }) => !PAIRS.some((row) => row.id === id))) {
+  for (const item of cases.filter(({ id }) => !table.some((row) => row.id === id))) {
     const held = mismatches(item.review).filter(({ observed }) => observed !== null);
     if (held.length) found.push(`case ${item.id}: its review holds ${held.map((one) => `Pass ${one.pass} with ${pairText(one)}`).join("; ")}, and the table does not name it`);
   }
-  const each = Object.entries(PAIR_COUNT).filter(([key]) => key !== "all").map(([key, count]) => `${count} of ${key}`).join(", ");
+  const each = Object.entries(count).filter(([key]) => key !== "all").map(([key, wanted]) => `${wanted} of ${key}`).join(", ");
   return {
     ok: found.length === 0,
-    label: "spec: each ordered pair of two different values that the configuration lists for one vendor's models or efforts, set against the pairs written apart from it, their count and the one case named for each",
-    expected: `${PAIR_COUNT.all} pairs (${each}), each with a case of its own, in which one record, of the pass named, asks for the first value and reports the second, and no other record reports anything but what it asks for; no other case holds such a record`,
+    // What the mutants run reads to know this line among the others: its label is for the reader.
+    pairs: true,
+    label: mutants
+      ? "mutants: the pairs of listed values whose mutants this run holds, set against the pairs written apart from them, their count and the one case named for each"
+      : "spec: each ordered pair of two different values that the configuration lists for one vendor's models or efforts, set against the pairs written apart from it, their count and the one case named for each",
+    expected: `${count.all} pairs (${each}), each ${mutants ? "once and " : ""}with a case of its own, in which one record, of the pass named, asks for the first value and reports the second, and no other record reports anything but what it asks for; no other case holds such a record`,
     got: `${found.length} differ`,
     output: found.join("\n"),
   };
+}
+
+/** The same review with one record's model or effort given another reported value. Nothing is run on it. */
+const reporting = (review, event, name, observed) => Object.create(review, {
+  events: { value: review.events.map((one) => (one === event ? { ...one, record: { ...one.record, [name]: { ...one.record[name], observed } } } : one)) },
+});
+
+/**
+ * What `pairsLine` reads, with one thing wrong at a time: the pairs it is given, the table, the
+ * count, the list's result for a pair's case, and the cases themselves. Each has to be a
+ * difference on that line, so each thing it says it holds is shown to be held. Each edit is
+ * { kind, name, cases, listed, against }, where `against` is what the line takes in place of the
+ * table, the count or the list written here; no built case is changed, only copied. Nothing is run.
+ */
+export function pairsEdits(cases, listed, list = REQUIRED) {
+  const edits = [];
+  const edit = (kind, name, { to = cases, given = listed, ...against } = {}) => edits.push({ kind, name, cases: to, listed: given, against: { list, ...against } });
+  const swap = (item, to) => cases.map((one) => (one === item ? to : one));
+  for (const pair of listed) {
+    edit("a pair left out of the pairs given", `without ${pairText(pair)}`, { given: listed.filter((one) => one !== pair) });
+    edit("a pair given twice", `${pairText(pair)} twice`, { given: [...listed, pair] });
+  }
+  edit("a pair given that the table does not name", "high reported as low, of claude's efforts", { given: [...listed, { vendor: "claude", field: "efforts", requested: "high", observed: "low" }] });
+  for (const key of Object.keys(PAIR_COUNT)) edit("a count that is one too many", `the count of ${key === "all" ? "all pairs" : key}`, { count: { ...PAIR_COUNT, [key]: PAIR_COUNT[key] + 1 } });
+  for (const [index, row] of PAIRS.entries()) {
+    const said = `case ${row.id}, for ${pairText(row)}`;
+    const next = PAIRS[(index + 1) % PAIRS.length];
+    edit("a row taken out of the table", `without the row of ${said}`, { table: PAIRS.filter((one) => one !== row) });
+    edit("a row that names another row's case", `${said}, naming case ${next.id}`, { table: PAIRS.map((one) => (one === row ? { ...row, id: next.id } : one)) });
+    edit("a row that names another pass", `${said}, on Pass ${row.pass === "2" ? "1" : "2"}`, { table: PAIRS.map((one) => (one === row ? { ...row, pass: row.pass === "2" ? "1" : "2" } : one)) });
+    edit("another result in the list for a pair's case", `${said}, expected to pass`, { list: list.map((one) => (one.id === row.id ? { ...one, expect: "passes" } : one)) });
+    const item = cases.find(({ id }) => id === row.id);
+    if (!item) throw new Error(`pairsEdits: case ${row.id} is named for a pair and is not built`);
+    const records = recordsOf(item.review);
+    const [name, own] = [RECORD_FIELD[row.field], records.find((event) => event.pass === row.pass)];
+    const other = records.find((event) => event !== own);
+    if (!own || !other) throw new Error(`pairsEdits: case ${row.id} lacks a record of Pass ${row.pass}, or any other`);
+    edit("a pair's case taken out", `without ${said}`, { to: cases.filter((one) => one !== item) });
+    edit("a pair's case that reports what it asks for", said, { to: swap(item, { ...item, review: reporting(item.review, own, name, own.record[name].requested) }) });
+    edit("a pair's case with a second record that reports another value", `${said}, in its record of Pass ${other.pass} too`, { to: swap(item, { ...item, review: reporting(item.review, other, "effort", "a made-up effort") }) });
+    edit("a second case that holds a pair's mismatch", `${said}, built once more as a case the table does not name`, { to: [...cases, { ...item, id: `${row.id}, again` }] });
+  }
+  return edits;
 }
 
 // What keel's rules ask of every record, written here and not read from the cases or from `.elenchus.json`.

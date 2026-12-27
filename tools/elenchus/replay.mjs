@@ -26,7 +26,11 @@
  * vendor's models or efforts, a request of the first observed as the second is accepted. Those are
  * built from the configuration's own lists, a line of every run sets them against the pairs and
  * the count written apart from them (replay-required.mjs, PAIRS), and each is killed only where
- * the line of its own case differs and no other line does. A mutant's difference counts only if
+ * the line of its own case differs and no other line does. The mutants run holds those checks too:
+ * a line of its own sets the pairs whose mutants it holds against the same table and count, two
+ * mutants that list a value no pair is written for are killed only by the line of the pairs, that
+ * line is given what it reads with one thing wrong at a time, and a control gives the rule for a
+ * pair's mutant lines that must not kill it. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
  * its cases anew, so none reads a case that another has touched, and a line of the plain run walks
  * two builds and names any object that both hold and that can be changed in place. That is every
@@ -53,7 +57,7 @@ import { frozenLine, isolationLine, spoil } from "./replay-isolation.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { configMutants, listedPairs } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
-import { caseEdits, judgedLine, pairCase, pairsLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
+import { caseEdits, judgedLine, pairCase, pairsEdits, pairsLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
 import { GIT_LOCAL_NAMES, GIT_NAMES_LET_THROUGH, GIT_NAMES_SET, GOOD_VALUES, PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS, validate } from "./validator.mjs";
 
@@ -268,7 +272,9 @@ async function replay() {
 
 async function mutants() {
   const before = await reviews(config);
-  const clean = [...linesOf(before), ...judgeValidator(comments()), ...isolation()];
+  // The pairs whose mutants this run holds, against the same table and count: the line of every run reads the configuration's lists, not the mutants.
+  const heldPairs = CONFIG_MUTANTS.flatMap(({ pair }) => (pair ? [pair] : []));
+  const clean = [...linesOf(before), pairsLine(buildCases(), heldPairs, { mutants: true }), ...judgeValidator(comments()), ...isolation()];
   if (differing(clean).length) {
     for (const line of differing(clean)) show(line);
     console.log("the replay does not pass as it stands, so no mutant proves anything");
@@ -293,22 +299,30 @@ async function mutants() {
   // Mutants that only a run that threw catches. Each prints THREW and not killed, and the run then exits 1.
   let threw = 0;
   let thrownControls = 0;
+  let pairControls = 0;
   const changed = new Set();
   const thrown = (name, lines) => {
     const differences = differing(lines);
     threw += 1;
     console.log(`THREW     ${name}: ${differences.length} of ${lines.length} lines differ, each because the run threw, so nothing judged it; first ${differences[0].label}: ${differences[0].got}`);
   };
-  const report = (name, lines) => {
+  // What a run's lines say of a mutant: "killed" or "survived", each with its reason, or "threw". One line that differs kills.
+  const plainVerdict = (lines) => {
     const differences = differing(lines);
-    if (differences.length === 0) {
-      survived += 1;
-      console.log(`SURVIVED  ${name}`);
+    if (differences.length === 0) return { verdict: "survived" };
+    if (!kills(lines)) return { verdict: "threw" };
+    return { verdict: "killed", why: `${differences.length} of ${lines.length} lines differ, first ${differences.find((line) => !line.threw).label}` };
+  };
+  const settle = (name, { verdict, why }, lines) => {
+    if (verdict === "threw") return thrown(name, lines);
+    if (verdict === "killed") {
+      console.log(`killed    ${name}: ${why}`);
       return;
     }
-    if (!kills(lines)) return thrown(name, lines);
-    console.log(`killed    ${name}: ${differences.length} of ${lines.length} lines differ, first ${differences.find((line) => !line.threw).label}`);
+    survived += 1;
+    console.log(`SURVIVED  ${name}${why ? `: ${why}` : ""}`);
   };
+  const report = (name, lines) => settle(name, plainVerdict(lines), lines);
   // The control of that: a validator that throws for every comment, and cases whose review throws
   // when asked for its state. Every line that differs has to say that the run threw, and so none kills.
   const throws = () => {
@@ -328,24 +342,34 @@ async function mutants() {
   }
   // A mutant that accepts one listed value observed as another has a case of its own (replay-required.mjs, PAIRS).
   // It is killed only where that case's line differs and no other line does, so no two such mutants rest on one case.
-  const reportPair = (name, pair, lines) => {
+  const pairVerdict = (pair, lines) => {
     const own = pairCase(pair);
     const differences = differing(lines);
     const mine = (line) => own !== undefined && line.label.startsWith(`case ${own}:`);
-    if (differences.length && differences.every((line) => line.threw)) return thrown(name, lines);
-    if (differences.length === 1 && mine(differences[0])) {
-      console.log(`killed    ${name}: 1 of ${lines.length} lines differs, its own case and no other, ${differences[0].label}`);
-      return;
-    }
-    survived += 1;
-    const why = own === undefined
-      ? "the pairs written in replay-required.mjs name no case for it"
-      : !differences.some(mine)
-        ? `the line of its own case ${own} does not differ`
-        : `${differences.length - 1} lines differ beside its own case ${own}, first ${differences.find((line) => !mine(line)).label}`;
-    console.log(`SURVIVED  ${name}: ${why}`);
+    if (differences.length && differences.every((line) => line.threw)) return { verdict: "threw" };
+    if (differences.length === 1 && mine(differences[0])) return { verdict: "killed", why: `1 of ${lines.length} lines differs, its own case and no other, ${differences[0].label}` };
+    return {
+      verdict: "survived",
+      why: own === undefined
+        ? "the pairs written in replay-required.mjs name no case for it"
+        : !differences.some(mine)
+          ? `the line of its own case ${own} does not differ`
+          : `${differences.length - 1} lines differ beside its own case ${own}, first ${differences.find((line) => !mine(line)).label}`,
+    };
   };
-  for (const { name, change, pair } of CONFIG_MUTANTS) {
+  // A mutant that lists a value no pair is written for moves no case. It is killed only where the line that holds the pairs differs.
+  const listsVerdict = (lines) => {
+    const differences = differing(lines);
+    if (differences.length && differences.every((line) => line.threw)) return { verdict: "threw" };
+    if (differences.some((line) => line.pairs && !line.threw)) return { verdict: "killed", why: `${differences.length} of ${lines.length} lines differ, the line that holds the pairs of listed values among them` };
+    return { verdict: "survived", why: "the line that holds the pairs of listed values does not differ" };
+  };
+  // The one place that says which of the three a configuration mutant is held to. The controls after the mutants ask it too.
+  const verdictOf = ({ pair, lists }, lines) => (pair ? pairVerdict(pair, lines) : lists ? listsVerdict(lines) : plainVerdict(lines));
+  // The lines of each pair's mutant, kept for those controls.
+  const underPair = [];
+  for (const mutant of CONFIG_MUTANTS) {
+    const { name, change, pair } = mutant;
     const mutated = structuredClone(raw);
     change(mutated);
     if (JSON.stringify(mutated) === JSON.stringify(raw)) throw new Error(`mutant "${name}" changes nothing`);
@@ -355,10 +379,10 @@ async function mutants() {
     } catch (error) {
       // elenchus refuses a configuration by throwing a plain Error that names the field of `config` at fault.
       // That is its answer, and the kill. Anything else thrown here is no answer.
-      if (pair) {
-        // A pair's mutant is killed by its own case alone, and a configuration that is not read runs no case.
+      if (pair || mutant.lists) {
+        // Such a mutant is killed by one line alone, its own case's or the pairs', and a configuration that is not read runs neither.
         survived += 1;
-        console.log(`SURVIVED  configuration, ${name}: the configuration could not be read (${error.message}), so its own case judged nothing`);
+        console.log(`SURVIVED  configuration, ${name}: the configuration could not be read (${error.message}), so the line it is held to judged nothing`);
       } else if (error.constructor === Error && error.message.startsWith("config.")) console.log(`killed    configuration, ${name}: elenchus refuses the configuration (${error.message})`);
       else {
         threw += 1;
@@ -368,8 +392,31 @@ async function mutants() {
     }
     const lines = linesOf(await reviews(using));
     for (const line of differing(lines)) changed.add(line.label);
-    if (pair) reportPair(`configuration, ${name}`, pair, lines);
-    else report(`configuration, ${name}`, lines);
+    if (pair) underPair.push({ mutant, lines });
+    settle(`configuration, ${name}`, verdictOf(mutant, lines), lines);
+  }
+  // The control of the pairs' rule: lines that must not kill a pair's mutant, judged where the mutants were judged. For each
+  // pair, the lines of the mutant of the same two values the other way round, in which another case differs and its own does
+  // not; its own lines with that other case's line beside them, as under a mutant that accepts both; and lines of which none differs.
+  {
+    const wrongly = [];
+    let asked = 0;
+    for (const { mutant, lines } of underPair) {
+      const { pair } = mutant;
+      const turned = underPair.find(({ mutant: { pair: other } }) => other.vendor === pair.vendor && other.field === pair.field && other.requested === pair.observed && other.observed === pair.requested);
+      if (!turned || turned.lines.length !== lines.length || turned.lines.some((line, index) => line.label !== lines[index].label)) throw new Error(`the mutant "${mutant.name}" has no mutant the other way round with the same lines`);
+      const both = lines.map((line, index) => (turned.lines[index].ok ? line : turned.lines[index]));
+      for (const [what, given] of [["the lines of the pair the other way round", turned.lines], ["its own lines with that pair's beside them", both], ["lines of which none differs", linesOf(before)]]) {
+        asked += 1;
+        if (verdictOf(mutant, given).verdict === "killed") wrongly.push(`${mutant.name}, given ${what}`);
+      }
+    }
+    if (wrongly.length || asked !== 3 * heldPairs.length) {
+      console.log(`CONTROL FAILED  the rule for a pair's mutant, asked ${asked} times with lines that must not kill it, 3 for each of ${heldPairs.length} pairs: ${wrongly.length} count as killed, so a pair's mutant could rest on another pair's case${wrongly.length ? `; first ${wrongly[0]}` : ""}`);
+      return false;
+    }
+    pairControls = asked;
+    console.log(`control   the rule for a pair's mutant, given the lines of the pair the other way round, its own lines with that pair's beside them, and lines of which none differs: 0 of ${asked} count as killed`);
   }
   const unmoved = judgedOf(before).filter(({ label }) => !changed.has(label));
   for (const { label } of unmoved) console.log(`no configuration mutant changes: ${label}`);
@@ -441,7 +488,7 @@ async function mutants() {
   // The cases with one thing taken out or made weaker, set against the spec's list. Nothing is run:
   // the comparison that every run of the reviews makes first has to name each, so each edit goes
   // through that run and no further.
-  const tallied = async (edits, judged, said) => {
+  const tallied = async (edits, judged, said, of = "cases") => {
     const kinds = new Map();
     for (const edit of edits) {
       const lines = await judged(edit);
@@ -450,16 +497,19 @@ async function mutants() {
       kinds.set(edit.kind, [killed + (found ? 1 : 0), tried + 1]);
       if (found) continue;
       if (differing(lines).length) {
-        thrown(`cases, ${edit.kind}: ${edit.name}`, lines);
+        thrown(`${of}, ${edit.kind}: ${edit.name}`, lines);
         continue;
       }
       survived += 1;
-      console.log(`SURVIVED  cases, ${edit.kind}: ${edit.name}`);
+      console.log(`SURVIVED  ${of}, ${edit.kind}: ${edit.name}`);
     }
-    for (const [kind, [killed, tried]] of kinds) if (killed) console.log(`killed    cases, ${kind}: ${killed} of ${tried} such edits ${said}`);
+    for (const [kind, [killed, tried]] of kinds) if (killed) console.log(`killed    ${of}, ${kind}: ${killed} of ${tried} such edits ${said}`);
   };
   const edits = caseEdits(buildCases());
   await tallied(edits, async (edit) => (await reviews(config, { cases: edit.cases, run: false })).spec, "are differences against the spec's list");
+  // What the line that holds the pairs of listed values reads, with one thing wrong at a time: the pairs given, the table, the count, the list and the cases.
+  const ofPairs = pairsEdits(buildCases(), listedPairs(raw));
+  await tallied(ofPairs, (edit) => [pairsLine(edit.cases, edit.listed, edit.against)], "are differences on the line that holds the pairs", "pairs");
   // The cases with one part of what they expect made wrong. Each is judged, by the judge every
   // run uses, and has to differ: a part of a result that the judge did not read would not.
   const judges = { case: judgeCase, stops: judgeStops, readBack: judgeReadBack };
@@ -485,7 +535,7 @@ async function mutants() {
   spoil(built.cases, built.comments);
   if (!(await control("after every mutant and with the last run's own cases spoiled, inside each expectation and as a whole, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${CONFIG_MUTANTS.filter(({ pair }) => pair).length} of them one for each pair of listed values, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${heldPairs.length} of them one for each pair of listed values and ${CONFIG_MUTANTS.filter(({ lists }) => lists).length} that list a value no pair is written for, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${ofPairs.length} edits of what the pairs' line reads, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked ${pairControls} times`);
   return survived === 0 && threw === 0;
 }
 
