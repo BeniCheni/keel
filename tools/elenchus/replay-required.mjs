@@ -59,7 +59,16 @@
  *
  * Rows 1 and 31a ask for the same review, one round on an ordinary Claude build under the seats
  * that AGENTS.md pins, so their two stories are one (SAME_REVIEW below).
+ *
+ * `told` reads each record from the review's own events, and so does everything else here that
+ * says what a review holds. `check` and `status` do not: they read the comments that the made-up
+ * GitHub serves. `deliveredLine` holds the two together, in every run: the comment served in each
+ * record's place is the one its event holds, and the json block that ends it, read with the pinned
+ * extractor, says what the record says, field for field.
  */
+import { REPO, commentBody, madeUpGitHub } from "./made-up-review.mjs";
+import { extractRecord } from "./pinned.mjs";
+
 const ROUND = "0 1 1.5 1.7 2 2.5 3";
 const READ = { readBack: true };
 const ALLOWED = { readBack: true, allowed: true };
@@ -361,6 +370,171 @@ export function pairsEdits(cases, listed, list = REQUIRED) {
     edit("a pair's case that reports what it asks for", said, { to: swap(item, { ...item, review: reporting(item.review, own, name, own.record[name].requested) }) });
     edit("a pair's case with a second record that reports another value", `${said}, in its record of Pass ${other.pass} too`, { to: swap(item, { ...item, review: reporting(item.review, other, "effort", "a made-up effort") }) });
     edit("a second case that holds a pair's mismatch", `${said}, built once more as a case the table does not name`, { to: [...cases, { ...item, id: `${row.id}, again` }] });
+  }
+  return edits;
+}
+
+const say = (value) => JSON.stringify(value) ?? "nothing";
+const plain = (value) => value !== null && typeof value === "object";
+/** Every field in which what a served comment says is not what the record says, each with its path. */
+function apart(served, held, path = []) {
+  if (plain(served) && plain(held) && Array.isArray(served) === Array.isArray(held)) {
+    return [...new Set([...Object.keys(served), ...Object.keys(held)])].flatMap((key) => apart(served[key], held[key], [...path, key]));
+  }
+  return Object.is(served, held) ? [] : [`${path.join(".") || "the record"} is ${say(served)} in the comment served, and ${say(held)} in the record`];
+}
+const posts = (event) => event.kind === "record" || event.kind === "note";
+/** How many records the list holds, over all its cases and parts. */
+const recordsIn = (list) => list.reduce((sum, { records }) => sum + records.split(" ").filter(Boolean).length, 0);
+
+/**
+ * The line that holds what the made-up GitHub serves to what each review's events hold. The story
+ * of a review, the pairs' line, the validator's own comments and the judge's look for the record
+ * that a FAIL names all read an event: its record, its comment and its address. `check` and
+ * `status` read the comments that the made-up GitHub serves, so a comment that says something
+ * else than its record would be judged by one and told by the other. For every built case, at the
+ * end of its review:
+ *   each record and each note, and no other event, adds one comment to the ones that stand;
+ *   the comment served in a record's place is the very one its event holds, at the address its
+ *   event names;
+ *   the json block that ends it, read with the pinned extractor, is JSON and says what the record
+ *   says, field for field;
+ *   a note is served with no such block; and as many comments are served as the events post.
+ * The records compared are as many as the list holds, so a case or a record that this line does
+ * not reach is a difference too. A case whose review throws when asked for its state marks the
+ * line as a run that threw, where nothing else differs.
+ */
+export async function deliveredLine(cases, list = REQUIRED) {
+  const found = [];
+  const thrown = [];
+  let compared = 0;
+  for (const { id, review } of cases) {
+    const here = [];
+    try {
+      const served = await madeUpGitHub(review.at()).get(`/repos/${REPO}/issues/${review.pr}/comments?per_page=100`);
+      const all = recordsOf(review);
+      let stand = review.start.comments;
+      for (const [index, event] of review.events.entries()) {
+        const what = event.kind === "record" ? `record ${all.indexOf(event) + 1} of ${all.length}, of Pass ${event.pass}` : `event ${index + 1} of ${review.events.length}`;
+        const adds = posts(event) ? 1 : 0;
+        if (event.after.comments !== stand + adds) here.push(`${what}: ${event.after.comments} comments stand after it and ${stand} before it, and it posts ${adds}`);
+        stand = event.after.comments;
+        if (!adds) continue;
+        const comment = served[stand - 1];
+        if (event.kind === "record") compared += 1;
+        if (!comment) {
+          here.push(`${what}: no comment is served in its place`);
+          continue;
+        }
+        const raw = extractRecord(comment.body);
+        if (event.kind === "note") {
+          if (raw !== null) here.push(`${what}: it is a note, and the comment served in its place ends with a json block`);
+          continue;
+        }
+        if (comment !== event.comment) here.push(`${what}: the comment served in its place is not the one its event holds`);
+        if (comment.html_url !== event.url) here.push(`${what}: its event names ${event.url}, and the comment served in its place is ${comment.html_url}`);
+        if (raw === null) {
+          here.push(`${what}: the comment served ends with no json block`);
+          continue;
+        }
+        let said;
+        try {
+          said = JSON.parse(raw);
+        } catch {
+          here.push(`${what}: the json block of the comment served is not JSON`);
+          continue;
+        }
+        here.push(...apart(said, event.record).map((text) => `${what}: ${text}`));
+      }
+      if (served.length !== stand) here.push(`${served.length} comments are served, and its events post ${stand}`);
+    } catch (error) {
+      thrown.push(`case ${id}: error: ${error.message}`);
+    }
+    found.push(...here.map((text) => `case ${id}: ${text}`));
+  }
+  const wanted = recordsIn(list);
+  // Not counted where a review threw: its records were not reached, and the line says that.
+  if (thrown.length === 0 && compared !== wanted) found.push(`${compared} records are compared, and the list holds ${wanted}`);
+  return {
+    ok: found.length + thrown.length === 0,
+    ...(thrown.length && found.length === 0 ? { threw: true } : {}),
+    // What a run reads to know that it made this line: its label is for the reader.
+    delivered: true,
+    label: "cases: each comment as the made-up GitHub serves it at the end of its review, its record read with the pinned extractor, set against the events that the review's story is told from",
+    expected: `${wanted} records of ${list.length} cases and parts, each served in its place as the comment its event holds, with a json block that says what the record says, field for field; a note served with no record; no other comment`,
+    got: `${found.length + thrown.length} differ`,
+    output: [...found, ...thrown].join("\n"),
+  };
+}
+
+/**
+ * The line that holds a run of the reviews to having made `deliveredLine`, once. Every other line
+ * of a run reads the events or what `check` prints, and none would show that line gone.
+ */
+export function deliveredOnceLine(lines) {
+  const made = lines.filter((line) => line.delivered).length;
+  return {
+    ok: made === 1,
+    label: "run: the line that holds the comments served to the events, among the lines of this run of the reviews",
+    expected: "there once",
+    got: `there ${made} times`,
+    output: "",
+  };
+}
+
+/** The same review with other comments served, and other events, in place of its own. Nothing is run on it. */
+const serving = (review, comments, events = review.events) => Object.create(review, { comments: { value: comments }, events: { value: events } });
+/** An event with as many more comments standing after it. */
+const later = (event, more) => ({ ...event, after: { ...event.after, comments: event.after.comments + more } });
+
+/**
+ * What `deliveredLine` reads, with one thing wrong at a time, for each record of each built case:
+ * the comment served in its place says another reported model, asks for another effort, lacks a
+ * field or holds one more, has no json block or one that is not JSON, while the record that the
+ * story is told from stays as it is and its event holds that comment; the comment served is a copy
+ * of the one its event holds; its event names another address; its comment is not served; a
+ * comment that no event posts is served before it; and the record is left out with its comment,
+ * so that what is left agrees and only the count differs. And for each note, the comment served
+ * in its place carries a record. Each has to be a difference on that line. Each edit is
+ * { kind, name, cases }; no built case is changed, only copied.
+ */
+export function deliveredEdits(cases) {
+  const edits = [];
+  for (const item of cases) {
+    const { review } = item;
+    const all = recordsOf(review);
+    const edit = (kind, name, comments, events) => edits.push({ kind, name: `case ${item.id}, ${name}`, cases: cases.map((one) => (one === item ? { ...item, review: serving(review, comments, events) } : one)) });
+    for (const event of review.events.filter(posts)) {
+      const at = review.events.indexOf(event);
+      const own = review.comments[event.after.comments - 1];
+      if (event.kind === "note") {
+        const other = all[0];
+        if (!other) throw new Error(`deliveredEdits: case ${item.id} has a note and no record`);
+        edit("a note served with a record in it", `the note that is event ${at + 1} of ${review.events.length}`, review.comments.map((one) => (one === own ? { ...own, body: other.comment.body } : one)));
+        continue;
+      }
+      const { record } = event;
+      const said = `record ${all.indexOf(event) + 1} of ${all.length}, of Pass ${event.pass}`;
+      // The comment with another body, served in its place and held by its event, as an edit of the comment in place would leave it.
+      const bodied = (kind, body) => {
+        const comment = { ...own, body };
+        edit(kind, said, review.comments.map((one) => (one === own ? comment : one)), review.events.map((one) => (one === event ? { ...event, comment } : one)));
+      };
+      const saying = (kind, changed) => bodied(kind, commentBody(event.pass, changed));
+      const last = Object.keys(record).at(-1);
+      saying("a comment served that reports another model than its record", { ...record, model: { ...record.model, observed: "a-made-up-model" } });
+      saying("a comment served that asks for another effort than its record", { ...record, effort: { ...record.effort, requested: "a-made-up-effort" } });
+      saying("a comment served without a field of its record", without(record, last));
+      saying("a comment served with a field that its record has not", { ...record, made_up: true });
+      bodied("a comment served with no json block", `Made-up Pass ${event.pass} comment for the replay, without its record.\n`);
+      bodied("a comment served whose json block is not JSON", `Made-up Pass ${event.pass} comment for the replay.\n\n\`\`\`json\n{\n\`\`\`\n`);
+      edit("a comment served that is a copy of the one its event holds", said, review.comments.map((one) => (one === own ? { ...own } : one)));
+      edit("a record whose event names another address than its comment's", said, review.comments, review.events.map((one) => (one === event ? { ...event, url: `${event.url}-made-up` } : one)));
+      edit("a record's comment that is not served", said, review.comments.filter((one) => one !== own));
+      const stray = { ...own, id: own.id + 5000, html_url: `${own.html_url}-stray`, body: "Made-up comment that no event posts.\n" };
+      edit("a comment served that no event posts", `before ${said}`, review.comments.flatMap((one) => (one === own ? [stray, own] : [one])), review.events.map((one, index) => (index >= at ? later(one, 1) : one)));
+      edit("a record left out with its comment", said, review.comments.filter((one) => one !== own), review.events.flatMap((one, index) => (index === at ? [] : [index > at ? later(one, -1) : one])));
+    }
   }
   return edits;
 }

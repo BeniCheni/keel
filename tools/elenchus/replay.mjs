@@ -8,7 +8,10 @@
  * they are built against a list of what the spec requires, written apart from them
  * (replay-required.mjs), and afterwards it sets the lines it judged against the same list: a case,
  * a read-back mark, a preflight stop, a record or a part of a result that is missing, extra or
- * weaker is a difference. It replays the read-back and preflight cases
+ * weaker is a difference. That list, and all else that says what a review holds, reads the review's
+ * own events, while `check` and `status` read the comments that the made-up GitHub serves, so one
+ * line of every run holds the two together: each record is served as the comment its event holds,
+ * with a json block that says what the record says. It replays the read-back and preflight cases
  * one record at a time, runs the validator's cases (AC6), and checks that the pinned command
  * itself prints the same and that validate.mjs, run as a command, refuses what its cases refuse.
  * It prints one line per case and part and exits 1 on any difference.
@@ -34,7 +37,9 @@
  * configuration, as written, to this: a seat that asks for a listed model or effort may report
  * that value and no other. No case reports a value that no list holds for a listed request, so
  * that line is what shows such a value accepted, and the mutants run gives it the configuration
- * with one such thing wrong at a time. A mutant's difference counts only if
+ * with one such thing wrong at a time. The line that holds the comments served is given, for each
+ * record, a comment that says something else than its record, or that is not the one its event
+ * holds, one at a time. A mutant's difference counts only if
  * the same run under keel's own configuration shows none. Every run, and so every mutant, builds
  * its cases anew, so none reads a case that another has touched, and a line of the plain run walks
  * two builds and names any object that both hold and that can be changed in place. That is every
@@ -61,7 +66,7 @@ import { frozenLine, isolationLine, spoil } from "./replay-isolation.mjs";
 import { judgeCase, judgeReadBack, judgeStops } from "./replay-judge.mjs";
 import { configMutants, listedPairs } from "./replay-mutants.mjs";
 import { PARTS, changed as changedValidator, changedText } from "./replay-parts.mjs";
-import { caseEdits, judgedLine, observedEdits, observedLine, pairCase, pairsEdits, pairsLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
+import { caseEdits, deliveredEdits, deliveredLine, deliveredOnceLine, judgedLine, observedEdits, observedLine, pairCase, pairsEdits, pairsLine, requiredLine, stepsLeftOut, wrongEdits } from "./replay-required.mjs";
 import { GIT_LOCAL_NAMES, GIT_NAMES_LET_THROUGH, GIT_NAMES_SET, GOOD_VALUES, PLANTED, judgeValidator, pairs, sequences, validatorCases } from "./replay-validator.mjs";
 import { CONDITIONS, validate } from "./validator.mjs";
 
@@ -133,6 +138,8 @@ async function reviews(using, { cases = buildCases(), run = true, leftOut = () =
   if (!run) return parts;
   // The pairs of listed values that the configuration under test gives, against the pairs written apart from it and each one's case.
   parts.spec.push(pairsLine(cases, listedPairs(using)));
+  // What the made-up GitHub serves of each review, against the events that everything above reads: `check` and `status` read the first.
+  parts.spec.push(await deliveredLine(cases));
   // Every review run starts from a repository with nothing stray in it, and from cases of its own.
   repo.setStray(null);
   built.cases = cases;
@@ -262,8 +269,8 @@ async function replay() {
   const parts = await reviews(config);
   const own = comments();
   const validator = [...judgeValidator(own), ...exhaustive(), ...names(own)];
-  // Keel's own configuration, as written: each listed model and effort may be reported as itself alone.
-  const all = [...linesOf(parts), observedLine(raw), ...validator, ...(await command()), ...isolation()];
+  // The run made the line that holds the comments served. Then keel's own configuration, as written: each listed model and effort may be reported as itself alone.
+  const all = [...linesOf(parts), deliveredOnceLine(linesOf(parts)), observedLine(raw), ...validator, ...(await command()), ...isolation()];
   for (const line of all) show(line);
   const differences = differing(all).length;
   console.log("");
@@ -279,7 +286,7 @@ async function mutants() {
   const before = await reviews(config);
   // The pairs whose mutants this run holds, against the same table and count: the line of every run reads the configuration's lists, not the mutants.
   const heldPairs = CONFIG_MUTANTS.flatMap(({ pair }) => (pair ? [pair] : []));
-  const clean = [...linesOf(before), pairsLine(buildCases(), heldPairs, { mutants: true }), observedLine(raw), ...judgeValidator(comments()), ...isolation()];
+  const clean = [...linesOf(before), deliveredOnceLine(linesOf(before)), pairsLine(buildCases(), heldPairs, { mutants: true }), observedLine(raw), ...judgeValidator(comments()), ...isolation()];
   if (differing(clean).length) {
     for (const line of differing(clean)) show(line);
     console.log("the replay does not pass as it stands, so no mutant proves anything");
@@ -515,6 +522,9 @@ async function mutants() {
   // What the line that holds the pairs of listed values reads, with one thing wrong at a time: the pairs given, the table, the count, the list and the cases.
   const ofPairs = pairsEdits(buildCases(), listedPairs(raw));
   await tallied(ofPairs, (edit) => [pairsLine(edit.cases, edit.listed, edit.against)], "are differences on the line that holds the pairs", "pairs");
+  // What the line that holds the comments served reads, with one thing wrong at a time: a comment that says something else than its record, or is not the one its event holds.
+  const ofDelivered = deliveredEdits(buildCases());
+  await tallied(ofDelivered, async (edit) => [await deliveredLine(edit.cases)], "are differences on the line that holds the comments served", "comments served");
   // Keel's configuration with one thing wrong in what a seat may report for one listed value: the line that holds each to itself alone has to differ.
   const ofObserved = observedEdits(raw);
   await tallied(ofObserved, (edit) => [observedLine(edit.config)], "are differences on the line that holds what a seat may report", "reported values");
@@ -543,7 +553,7 @@ async function mutants() {
   spoil(built.cases, built.comments);
   if (!(await control("after every mutant and with the last run's own cases spoiled, inside each expectation and as a whole, with the validator's cases", true))) return false;
   console.log("");
-  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${heldPairs.length} of them one for each pair of listed values and ${CONFIG_MUTANTS.filter(({ lists }) => lists).length} that list a value no pair is written for, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${ofPairs.length} edits of what the pairs' line reads, ${ofObserved.length} edits of what a seat may report, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked ${pairControls} times`);
+  console.log(`${CONFIG_MUTANTS.length} configuration mutants, ${heldPairs.length} of them one for each pair of listed values and ${CONFIG_MUTANTS.filter(({ lists }) => lists).length} that list a value no pair is written for, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${ofPairs.length} edits of what the pairs' line reads, ${ofDelivered.length} edits of the comments served, ${ofObserved.length} edits of what a seat may report, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked ${pairControls} times`);
   return survived === 0 && threw === 0;
 }
 
