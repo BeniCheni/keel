@@ -16,14 +16,16 @@
  * three. `chain-commits` reads three lists for one record, and is held at every place of each
  * where the record owes one, two, three or four commits: each owed commit left out alone, a
  * commit that is not owed listed at each place, and the record's first commit listed again at
- * each later place. Each of the three links between four records and each of three earlier
+ * each later place. One record owes none and lists `main`'s own, alone. Each of the three links between four records and each of three earlier
  * comments is held alone, and among the findings or fields of one record the bad one is first,
  * in the middle and last.
  * And a rule about one field does not depend on the value of another: every comment that needs no
  * Git is judged again with one other field moved to another good value (GOOD_VALUES), and has to
  * be judged as it was. The comments on made-up commits are not judged again that way: for them
  * the model and the effort have cases of their own, each side wrong alone with the other field
- * reported and not, as every pass has.
+ * reported and not, as every pass has. The Pass 1.7 record under check also has the other vendor's
+ * value on one side alone, with one of the builder's own on the other: a model on either build, and
+ * on a Codex build the effort that only Claude lists.
  *
  * A result is held to more than its reasons: its `ok`, which is all the command reads before it
  * prints `ok`, is true where it names no reason and nowhere else, for every comment.
@@ -680,6 +682,16 @@ export function validatorCases(config, repo) {
     chain("the Pass 1.7 record under check with another PR's number", g, ["pr"], { two: (record) => { record.pr += 1; } });
     chain("the Pass 1.7 record under check with a runtime .elenchus.json does not list", g, ["chain-runtime", "runtime"], { two: set("runtime", "Claude Desktop") });
     chain("the Pass 1.7 record under check with the builder's runtime in lower case", g, ["chain-runtime", "runtime"], { two: (record) => { record.runtime = record.runtime.toLowerCase(); } });
+    // The other vendor's value on one side alone. The cases above that give the record under check the other vendor's model
+    // give it on both sides, and the ones with one side wrong alone use a value that no vendor lists. So a rule that, on
+    // Pass 1.7, looked one side up among both vendors' lists would pass them all. Only Claude lists the effort medium,
+    // so only a Codex build has an effort that is the other vendor's alone.
+    chain("the Pass 1.7 record under check with the other vendor's model requested, observed as one of the builder's", g, ["model"], { two: set("model.requested", seatOf(other).model) });
+    chain("the Pass 1.7 record under check with the other vendor's model observed, requested as one of the builder's", g, ["model"], { two: set("model.observed", seatOf(other).model) });
+    if (build === "codex") {
+      chain("the Pass 1.7 record under check with an effort listed only for the other vendor requested, observed as one of the builder's", g, ["effort"], { two: set("effort.requested", "medium") });
+      chain("the Pass 1.7 record under check with an effort listed only for the other vendor observed, requested as one of the builder's", g, ["effort"], { two: set("effort.observed", "medium") });
+    }
     chain("the Pass 1.7 comment under check with a second json block before its record's", g, ["one-block"], { comments: [bent(g.one), `\`\`\`json\n{}\n\`\`\`\n\n${bent(g.two)}`] });
     chain("the Pass 1.7 record under check written as a schema 1.1 record", g, ["schema"], { two: (record) => { record.schema_version = "1.1"; } });
 
@@ -828,6 +840,10 @@ export function validatorCases(config, repo) {
       for (let at = 0; at <= count; at += 1) chain(`one record of ${count}, main's own commit listed at place ${at + 1}`, g, ["chain-commits"], withOne(g.review.main, at));
       for (let at = 1; at <= count; at += 1) chain(`one record of ${count}, its first commit listed again at place ${at + 1}`, g, ["chain-commits"], withOne(g.f1, at));
     }
+    // And a record that owes none: its two SHAs are one commit, and it lists main's own. Every case above owes a commit
+    // or lists two, so a rule that passed over a commit that is not owed, where the record owes none or lists one
+    // alone, would pass them all.
+    chain("one record that owes no commit and lists main's own", g, ["chain-commits"], { comments: [span(g.one, g.first, g.first, g.review.main)], head: g.first });
     // The same for four commits, by the place of the commit among those Git prints, and main's own commit first, in the middle and last.
     const owed = [["f3", "first"], ["f2", "second"], ["merge", "third"], ["f1", "last"]];
     for (const [name, place] of owed) {

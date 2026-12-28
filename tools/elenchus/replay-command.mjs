@@ -6,7 +6,8 @@
  * script of builtins that prints the answers the made-up GitHub gave and fails on anything else.
  *
  * `validate.mjs`, given each validator comment as a file, has to exit 0 or 1 and name the reasons
- * the in-process run named. The command asks the repository of the clone it sits in and takes no
+ * the in-process run named. Where it refuses, every line it prints has to be a refusal, and a run
+ * that exits 1 and writes to its error stream is one that died. The command asks the repository of the clone it sits in and takes no
  * other, so the one that is run is a copy, byte for byte, in the temporary clone
  * (made-up-repo.mjs), whose `.git` names the made-up repository. Every run starts in another
  * folder, a clone of the second repository, and under an environment with nothing of the
@@ -105,8 +106,9 @@ export function toolCopy(root, { configuration = readFileSync(join(repoRoot, ".e
  * Returns what differs between `validate.mjs` run as a command and the in-process run, as text
  * lines (`wrong`), and how many of those lines are there because the command died (`died`): it
  * did not start, a signal ended it, it left with a code that is none of its three, or it left
- * with 1, named no reason and wrote to its error stream, which is how Node ends a script that
- * throws. With `changed`,
+ * with 1 and wrote to its error stream, which is how Node ends a script that throws, whatever
+ * it printed before that. Where the command refuses a record, every line it prints has to be a
+ * refusal. With `changed`,
  * `{ root, validator }`, the copy that is run is one in a clone of its own with that text for
  * `validator.mjs`, on the cases that need no second copy and only up to the first that differs,
  * and the misuses of the arguments are left out.
@@ -131,14 +133,25 @@ export function crossCheckValidator(cases, repo, changed = null) {
     writeFileSync(path, text);
     return path;
   };
-  /** What a run of the command says other than the reasons named in process, as text lines: its exit code, the reasons it prints, and its `ok` line. */
+  /**
+   * What a run of the command says other than the reasons named in process, as text lines: its exit code, the reasons it
+   * prints, its `ok` line, and where it refuses, every line it prints, each of which is a refusal.
+   */
   const told = (label, ran, named, input) => {
-    const refused = sorted(ran.stdout?.split("\n").filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))) ?? []);
+    const printed = ran.stdout?.split("\n") ?? [];
+    const refused = sorted(printed.filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))));
     const exit = named.length ? 1 : 0;
-    if (ran.error || ![0, 1, 2].includes(ran.status) || (ran.status === 1 && refused.length === 0 && ran.stderr.trim() !== "")) died += 1;
+    // The command writes to its error stream only where it exits 2. A run that exits 1 and wrote there is a script that
+    // threw, whatever it printed first: it died, and it is a difference even where the reasons it got to print are the right ones.
+    const threw = ran.status === 1 && ran.stderr.trim() !== "";
+    if (ran.error || ![0, 1, 2].includes(ran.status) || threw) died += 1;
     if (ran.error) return [`${label}: ${ran.error.message}`];
+    if (threw) return [`${label}: exits 1 and writes to its error stream, as a script that throws does: ${ran.stderr.trim().split("\n")[0]}`];
     if (ran.status !== exit) return [`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`];
     if (refused.join(" ") !== named.join(" ")) return [`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`];
+    // An `ok` line before the refusals or after them would tell a seat that reads one line that the record passed.
+    const beside = printed.filter((line, index) => !line.startsWith("refused ") && !(line === "" && index === printed.length - 1));
+    if (exit === 1 && beside.length) return [`${label}: exits 1 and prints ${beside.length} lines that are no refusal, the first of them: ${beside[0] || "an empty line"}`];
     if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) return [`${label}: prints something else:\n${ran.stdout}`];
     return [];
   };
