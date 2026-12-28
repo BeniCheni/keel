@@ -23,7 +23,7 @@ Beni ruled on 2026-12-23, "Yes, the iPhone app is v0.1.0", to "Ship keel on the 
 
 **What stands.** The keychain, "Not offered", the complete file protection, the backup exclusion, and the rule that an App Store listing is a separate question. ADR-0001 no longer stands unchanged for the desktop; its own status says why. ADR-0002, ADR-0003, ADR-0005, ADR-0006 and ADR-0008 stand, for the phone too. ADR-0004 and ADR-0007 stand for a computer, and two of their decisions do not reach the iPhone app: the SQLite file, because of "Storage" above, and the `check` command that a scheduler runs, because iOS has no equivalent. So where ADR-0007 says that alerts work without the app open, that is not true of `v0.1.0`.
 
-**Which story goes where.** Under "Role" below, this ADR sends its reader to the journey table in S90's spec. That table is history. It splits the stories between a desktop app and a phone that reads the desktop's export, and `v0.1.0` has neither. What each part of `v0.1.0` does is in the specs of S92 to S98.
+**Which story goes where.** Under "Role" below, this ADR sends its reader to the journey table in S90's spec. That table is history. It splits the stories between a desktop app and a phone that reads the desktop's export, and `v0.1.0` has neither. What `v0.1.0` does is in S91's spec and in the specs of S92 to S98: S91's requirements for the import, the stored file and the guards hold until one of the later specs changes them, and those seven say what the release adds or changes.
 
 ## Context
 
