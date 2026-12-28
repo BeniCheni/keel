@@ -1,287 +1,171 @@
-This is the comment that Pass 2.5 posted on the PR ([8138280098](https://github.com/BeniCheni/keel/pull/116#issuecomment-8138280098)), copied in the records PR because the brief as given in chat was not to hand. What follows is the comment's text.
-
 # Executive brief: PR #116, Pass 2.5, 2026-12-27 America/New_York
 
-**Mergeable.** Shadow mode: the gate says "would escalate", because the PR touches sensitive paths, so Beni merges. No High is open and nothing is contested. The pins, the 16 pairs and the records all hold. F6 to F10 stay open on issue #115 by Beni's ruling R116.5. I add two Mediums of the same kind, F11 and F12, and would not hold the merge for either.
+Every number below comes from a command run in this session, at head `f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9`, unless it is labelled otherwise. The posted comment is https://github.com/BeniCheni/keel/pull/116#issuecomment-8138280098.
 
-- Head SHA reviewed: `f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9`, tree `dfc04db5768ef373890d366f6a465307bb2db7f8`; base and merge base `bd020d5e602d822ec1088fd2041d592d5d29c594`; date: 2026-12-27, America/New_York
-- Seat: Claude Code, `claude-opus-5-6` at `xhigh`, both read from the session; fallback used: no. `AGENTS.md` on `main` still says Opus 5.5; Beni's ruling of 2026-12-21 replaces it at the same effort
-- This session holds no other seat on this PR: yes
-- Fresh clone: yes; `KEEL_DATA_DIR` pointed at an empty temp directory: yes, and still empty at the end
-- Before reading: the validator on the PR's one Pass 1.7 comment at this head accepted it; `check` printed no `FAIL`, four `UNVERIFIED route` lines and one `NOTICE extraction`
-- Baseline: 2,068 tests run, 2,068 passed, 0 failed, on Node 24.22.2 and on 26.13.0; `pnpm verify` green on both
-- Diff: 11 files, +768 and -58 against `origin/main`; `verify` run: https://github.com/BeniCheni/keel/actions/runs/52177492239, green, with both Node cells and `macos`
-- Sensitive paths touched: `AGENTS.md`, `.claude/skills/**`, `.elenchus.json`, `tools/elenchus/**`
+## Decision
 
-## What matters most for this merge
+**Mergeable.** Shadow mode: the gate says "would escalate" because the PR touches sensitive paths, so Beni merges.
 
-Once this lands, every seat records under this configuration. I typed the Seats table of `AGENTS.md` at the head by hand and ran made-up reviews through both `check` and the shipped validator, with the validator's commit-chain rules left out of that call.
+## What ships
 
-| Records tried | Result |
-| --- | --- |
-| 84 reviews that `AGENTS.md` asks for: both vendors' builds, ordinary and sensitive, with 14 PM seats, Cowork included | All pass both tools. Nothing it asks for is refused |
-| 378 with a 5.5 or Haiku id | Both tools refuse all 378 |
-| 183 that ask for the pinned value and report another | `check` refuses all 183. The validator accepts 150, because it leaves that comparison to `check`, as the body says |
-| 135 with a listed value of the vendor that may not hold that pass | `check` refuses all 135. The validator accepts them |
-| 261 with a listed value on the wrong seat, such as Fable where the table pins Opus | **Both accept them.** This is not new: `SKILL.md` lists it under What elenchus does not check, and Pass 2.5 checks it by hand, below |
+- Every Opus and Sonnet seat in `AGENTS.md` moves from 5.5 to 5.6 at the same effort: 18 pins, 15 Opus and 3 Sonnet.
+- `.elenchus.json` lists the two 5.6 ids in place of the 5.5 ones, so a record from a 5.5 seat is refused.
+- The replay now has a case and a mutant for each of the 16 ways a seat could ask for one listed value and report another.
+- It still does not claim to check that a listed model sits on the right seat. Pass 2.5 checks that by hand.
 
-Against `main`'s configuration, 6,300 made-up seats get the same answer once the two ids are swapped, so the new configuration changes which ids are listed and nothing else.
+## The change, drawn
 
-## Findings
+```text
+AGENTS.md            18 pins 5.5 -> 5.6, one sentence on line 55
+.elenchus.json       claude-opus-5-5   -> claude-opus-5-6
+                     claude-sonnet-5-5 -> claude-sonnet-5-6
+                       |
+                       +-- check          seat asks A, reports B -> FAIL route
+                       +-- validate.mjs   id not listed          -> refused
+tools/elenchus/      16 pairs (A, B): one case and one mutant each, count written apart
+```
+
+## Merge danger
+
+- **Door:** two-way. A revert undoes it; no schema, golden fixture or tag changes.
+- **Blast radius:** the review process only. A wrong id here would block or wrongly pass seat records on the next PRs. Nothing a keel user runs changes.
+
+## What the passes found
 
 ### Against the spec
 
-None. The two ids, the 18 pins, line 55 of `AGENTS.md`, the 16 pairs with a case and a mutant each, the count written apart and the spec's three lines (43, 174, 214) all match the rulings and the build prompt that the Pass 0 brief quotes. Nothing moved that they do not name, and no live 5.5 pin stayed behind.
+- Pass 1: none
+- Pass 2: none
+- Pass 2.5: none
 
 ### Against the standards
 
-P is `node tools/elenchus/replay.mjs`, and M is the same with `--mutants`. Each row's edit was made on a fresh scratch copy, on Node 24.22.2.
+- **Pass 1:** F1 to F5, all Medium, all gaps in the replay's checks of itself or its README.
+- **Pass 2:** accepted all five as fixed, and added F6 to F10, all Medium.
+- **Pass 2.5, re-checked:** F1 to F5 are fixed. For F1 to F4, the edit or call that showed each gap passes at Pass 1's head and is caught now; for F5, the README now names the value it left out. F6 to F10 all reproduce, and the Pass 1.5 brief and the comment on issue #115 both state them rightly.
+- **Pass 2.5, new:**
+  - **F11, Medium** (`tools/elenchus/replay.mjs:291`): the mutants run can lose the line that holds which pairs it has mutants for. With that line gone, two pair mutants can go too and both runs stay green.
+  - **F12, Medium** (`tools/elenchus/replay-required.mjs:559`): one constant feeds both the line on what a seat may report and the edits that test it. Cut to models only, a configuration that accepts `max` for Codex's `xhigh` passes both runs.
 
-| # | Severity | Status | Finding | How verified | Smallest change |
-| --- | --- | --- | --- | --- | --- |
-| F1 | Medium | fixed | The replay did not compare a served comment with its record | The two edits, on cases 17o and 17n: P exits 0 at Pass 1's head, and 1 with 1 `DIFF` at this one | none |
-| F2 | Medium | fixed | The total of 16 could be taken out | Without `all: 16`: P exits 0 at Pass 1's head, 1 with 1 `DIFF` here | none |
-| F3 | Medium | fixed | A pair's mutant could count a run that threw as a kill | Without the guard: M exits 0 at Pass 1's head, 1 with `CONTROL FAILED` here | none |
-| F4 | Medium | fixed | A list cut to one value gave an edit that changed nothing | `observedEdits` with Codex's models cut to one: 1 such edit at Pass 1's head, 0 here | none |
-| F5 | Medium | fixed | The README did not name `gpt-6.1-made-up` | `tools/elenchus/README.md:78` names it here, and not at Pass 1's head | none |
-| F6 | Medium | open, #115 | The plain run can lose its line on what a seat may report (`replay.mjs:275`) | Without it, and with the retired Opus id accepted for the new one: P exits 0, 1,117 `ok`, 0 `DIFF`. M still stops, since it makes that line itself | As #115 says |
-| F7 | Medium | open, #115 | A whole kind of edit can go from the mutants run (`replay-required.mjs:371`, `:545`) | Each of the two edits deleted: M exits 0, 668 `killed` | As #115 says |
-| F8 | Medium | open, #115 | One of the two mutants that list an unpaired value can go (`replay-mutants.mjs:125`) | Deleted: M exits 0, 668 `killed` | As #115 says |
-| F9 | Medium | open, #115 | The line on the comments served can be left out under a changed configuration (`replay.mjs:144`) | Kept only for keel's own: M exits 0, 669 `killed`, 128 lines a run in place of 129 | As #115 says. It also makes `tools/elenchus/README.md:66` true, which already says that each run is held to having made that line |
-| F10 | Medium | open, #115 | `a-made-up-value` is a fixed name that a list could one day hold (`replay-required.mjs:613`) | With it listed among Codex's models, 3 edits add a value that the list holds. The line still refuses each | As #115 says |
-| F11 | Medium | open, new | The mutants run can lose the one line that holds which pairs it has mutants for (`replay.mjs:291`) | `pairsLine(buildCases(), heldPairs, { mutants: true })` taken out: P 1,118 `ok`, M 669 `killed`, both exit 0. Then the two mutants of Opus 5.6 and Sonnet 5.6 for each other taken out as well: P still exits 0, and M exits 0 with 667. With the line in place, that second edit is 1 `DIFF` and M stops | M fails unless that line is there once |
-| F12 | Medium | open, new | One constant, `LISTS` (`replay-required.mjs:559`), feeds both the line on what a seat may report and the edits that test it, so both can stop reading efforts together | `LISTS` cut to `["models"]`, and `max` accepted for Codex's `xhigh` in both copies of the configuration: P 1,118 `ok`, M 669 `killed`, both exit 0. With `LISTS` whole, the same configuration is 1 `DIFF` | Write the two lists out again in `observedEdits`. With `LISTS` cut, 23 of its 46 edits then go unnoticed (tried on the two functions alone), which M reports as survivors |
+F11 and F12 are the same kind as F6 to F9: somebody has to weaken a check first, and today's pins and pairs are right. I would carry both and not hold the merge.
 
-F11 and F12 are off a boundary, so Medium. As with F6 to F9, somebody has to weaken a check first; today's configuration and pairs are right. F12 needs an effort that the validator's own cases do not use: with `low` in place of `max`, those cases give 16 `DIFF`. I propose that both join issue #115, whose "one written inventory of what each run has to hold" would cover them.
+### Contested
 
-The Pass 1.5 brief and the comment on issue #115 (https://github.com/BeniCheni/keel/issues/115#issuecomment-8137341698) both state F6 to F10 rightly, line numbers included. The brief says that the second edit of F7 was not run; I ran it, with the same result. I found no reason that ruling R116.5 did not weigh.
+Nothing.
 
-## The checks that elenchus does not make
+## Verification as re-run
 
-| Check (`SKILL.md`, Records) | Result |
-| --- | --- |
-| Every round is recorded | Yes. One round, `95921c6` and `f4a1a57`, in the one Pass 1.7 record, which the validator accepts at this head |
-| Pass 2 read what it owes | Yes. Its record is at this head, and it names both round commits as read cold |
-| A redesign repeats the ids; no id names two findings | No redesign. F1 to F12 each name one finding |
-| Each seat's vendor, model and effort are the pinned ones | Passes 0 and 1.5: Opus 5.6 Extra High, confirmed by Beni. Pass 1.7: Fable 5.2 High. Pass 2.5: Opus 5.6 Extra High, not the builder's model. Pass 1 asked for GPT-6.3 Astra Extra High and Pass 2 for GPT-6.2 Sol High, both as pinned. **What those two ran on is not verified:** Codex could not see it |
-| The sessions were separate | Stated in each review comment, not verified |
-| Passes 1 and 2.5 read the files they count | 11 of 11 in both, none skipped. I read every hunk; Pass 1's list matches the diff's files |
-| Each High marked fixed has its commit and test | No High on this PR |
-| At most two rounds | One used |
-
-Authorship: `git log --format='%h %an <%ae>' origin/main..HEAD` gives nine commits, all by `Claude <noreply@anthropic.com>`. Codex read each one cold: `8fd65c2`, `7c1fc65`, `f7bfccb`, `4d5c760`, `4695bf7`, `ce47973` and `8b6fd9f` in Pass 1, `95921c6` and `f4a1a57` in Pass 2.
-
-## Killed as unreproducible
-
-None. Every lead I kept reproduced.
-
-## Privacy sweep
-
-keel's own scan (`tools/tripwire/scan.mjs`), over the clone's tree and commit messages, the diff, the body and its versions, the comments, both briefs, this comment and the squash message. A planted address was found, as it should be.
-
-| Pattern class | Hits |
-| --- | --- |
-| CUSIP (check-digit valid, not allowlisted) | 0 |
-| Account identifier | 0 |
-| SSN pattern | 0 |
-| Street address | 0 |
-| Email (non-noreply) | 0 |
-| Price file without synthetic header | 0 |
-
-The owner's private-list check: run, exit 0. The diff, the commits, the title and body, the four body versions, the six comments, the reviews, the review comments, both briefs, this comment and the squash message have 0 matching lines each, and its control passed.
-
-## Human-review resolutions
-
-None to resolve. No person has commented on the PR beyond the seats' own comments.
-
-## Deliberately not done
-
-| Item | Why | Rough size |
+| Check | Command | Result |
 | --- | --- | --- |
-| A record for a PM on Fable at `low` or `max` | The Planner row says "at the effort Beni rules each time", and both tools refuse those two efforts. `main` refuses them too, so this PR did not bring it. It matters only if Beni ever rules one | One line in the configuration, with its pairs |
+| Install | `CI=true pnpm install --frozen-lockfile` | Exit 0 on Node 24.22.2 and 26.13.0 |
+| Verify | `pnpm verify` | `verify ok` on both; 2,068 tests in 72 files, none timed out |
+| Replay | `node tools/elenchus/replay.mjs` | 1,118 `ok`, 0 `DIFF` on both |
+| Mutations | `node tools/elenchus/replay.mjs --mutants` | 669 `killed`, 0 `SURVIVED` on both |
+| Pin test | `pnpm test:tooling -- elenchus-pin` | 442 of 442 on both |
+| Determinism | inside `pnpm verify` | `verify:determinism ok` on both |
+| Zero network | inside `pnpm verify` | `verify:network ok` on both |
+| CI at the head | `gh api …/commits/f4a1a57…/check-runs` | `verify`, both Node cells and `macos` green |
+| Privacy | keel's `scanRepo`, and the owner's private-list script | 0 hits, and 0 matching lines in all 11 sources, exit 0 |
+| Pass M | `git diff --name-only origin/main...HEAD -- packages fixtures schemas tools/reference apps \| wc -l` | 0, so N/A and not run |
+| UI matrix | `git diff --name-only origin/main...HEAD \| grep -c -E '\.(css\|tsx\|html\|swift)$\|^apps/\|/ui/'` | 0, so N/A and not run |
+| Demo mode | `git show origin/main:README.md \| grep -c -i demo` | 0, so N/A and not run |
 
-## As run
+**Do the tools judge records as `AGENTS.md` does?** I built made-up records from the Seats table:
 
-- `CI=true pnpm install --frozen-lockfile`: exit 0 on both Nodes.
-- `pnpm verify`: exit 0, `verify ok`, on both; 72 test files, 2,068 tests (615, 667, 139 and 647). No test timed out.
-- `node tools/elenchus/replay.mjs`: exit 0 on both; 1,118 `ok`, 0 `DIFF`; 93 cases and parts of 36 cases.
-- `node tools/elenchus/replay.mjs --mutants`: exit 0 on both; 669 `killed`, 0 `SURVIVED`; 53 configuration mutants, 16 of them one for each pair.
-- `pnpm test:tooling -- elenchus-pin`: exit 0 on both; 442 of 442. The outputs of the two replay runs are the same on both Nodes, byte for byte (`cmp`).
-- `git diff --shortstat origin/main...HEAD`: 11 files, +768, -58. `git diff --check origin/main...HEAD`: exit 0. No product code, fixture, schema, workflow, root manifest or root lockfile changes.
-- Decision 9's two commands: exit 0 each. AC7, `check` on PR 100: exit 1, 19 `FAIL`, 0 `NOTICE config`.
-- PR body: 39,773 characters, under 65,536. Its three scripts print what it says. Its missing answer to F6 to F10 is known, since it was last edited before Pass 2.
-- CI: every job is green at the head. `4695bf7` and `ce47973` have a red `verify`, because `macos` got no runner there; R116.4 covers that.
-- Pass M: N/A, not run. `git diff --name-only origin/main...HEAD -- packages fixtures schemas tools/reference apps | wc -l` gives 0.
-- UI matrix: N/A, not run. `git diff --name-only origin/main...HEAD | grep -c -E '\.(css|tsx|html|swift)$|^apps/|/ui/'` gives 0.
-- Demo mode: N/A, not run. `git show origin/main:README.md | grep -c -i demo` gives 0, so the README claims none.
-- Not verified: the model and effort of Passes 1 and 2, that the sessions were separate, the pre-read's pin and the builder's timings before the push. I did not repeat Codex's two full-run fixtures for a model added or taken out (F4, F5).
+- All 84 reviews it asks for pass both tools.
+- All 378 records with a 5.5 or Haiku id are refused by both.
+- All 183 with one value asked for and another reported are refused by `check`.
+- 261 with a listed value on the wrong seat are accepted by both. `SKILL.md` already names this limit, and `main` has it too.
 
-## Retro
+**After posting,** `status` printed (exit 0):
 
-- Caught: asking of each new check "what fails if this line goes?" found F11 and F12 in the PR's own new guards (*check*)
-- Missed or wasted: Passes 1, 2 and 2.5 each found the same kind of gap one instance at a time; a brief that asks for the whole inventory at Pass 1 would have cost one round, not three passes (*standard*)
+```text
+repo: BeniCheni/keel
+pr: 116
+head: f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9
+base: main bd020d5e602d822ec1088fd2041d592d5d29c594
 
-## Seat record
+pass 0: recorded, brief the cold review, seat PM, output 8b6fd9f165c110eb629e703a599a963c5b32183b, comment https://github.com/BeniCheni/keel/pull/116#issuecomment-8129178942
+pass 1: recorded, cold review, seat reviewer, output 8b6fd9f165c110eb629e703a599a963c5b32183b, comment https://github.com/BeniCheni/keel/pull/116#issuecomment-8129951362
+pass 1.5: recorded, rework brief, seat PM, output 8b6fd9f165c110eb629e703a599a963c5b32183b, comment https://github.com/BeniCheni/keel/pull/116#issuecomment-8130478782
+pass 1.7: recorded, rework, seat builder, output f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9, comment https://github.com/BeniCheni/keel/pull/116#issuecomment-8131844777
+pass 2: recorded, adjudication, seat adjudicator, output f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9, comment https://github.com/BeniCheni/keel/pull/116#issuecomment-8136389628
+pass 2.5: recorded, synthesis, seat synthesis, output f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9, comment https://github.com/BeniCheni/keel/pull/116#issuecomment-8138280098
+pass 3: not recorded, ruling, seat owner
 
-```json
-{
-  "seat_record": 1,
-  "schema_version": "1.2",
-  "pr": 116,
-  "pass": "2.5",
-  "runtime": "Claude Code",
-  "model": {
-    "requested": "claude-opus-5-6",
-    "observed": "claude-opus-5-6",
-    "source": "session"
-  },
-  "effort": {
-    "requested": "xhigh",
-    "observed": "xhigh",
-    "source": "session"
-  },
-  "route": {
-    "recommended_by": "AGENTS.md",
-    "confirmed_by": null
-  },
-  "posted_by": "BeniCheni",
-  "input_sha": "f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9",
-  "output_sha": "f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9",
-  "commits": [],
-  "coverage": {
-    "total": 11,
-    "reviewed": 11,
-    "reviewed_paths": [
-      ".claude/skills/keel-pr-review/pass-0-brief.md",
-      ".elenchus.json",
-      "AGENTS.md",
-      "CHANGELOG.md",
-      "docs/specs/s00.3-seat-records.md",
-      "tools/elenchus/README.md",
-      "tools/elenchus/made-up-review.mjs",
-      "tools/elenchus/replay-cases.mjs",
-      "tools/elenchus/replay-mutants.mjs",
-      "tools/elenchus/replay-required.mjs",
-      "tools/elenchus/replay.mjs"
-    ],
-    "skipped": []
-  },
-  "findings": [
-    {
-      "id": "F1",
-      "severity": "should-fix",
-      "status": "fixed",
-      "path": "tools/elenchus/replay-required.mjs",
-      "start_line": 424,
-      "end_line": 467,
-      "evidence": "Pass 1's edits of the served comments in 17o (observed Astra) and 17n (effort high), each before add(`17${part}`, ...) in replay-cases.mjs. P exits 0 at 8b6fd9f for both, and 1 with 1 DIFF at the head for both, on the line that sets each served comment against its record."
-    },
-    {
-      "id": "F2",
-      "severity": "should-fix",
-      "status": "fixed",
-      "path": "tools/elenchus/replay-required.mjs",
-      "start_line": 293,
-      "end_line": 306,
-      "evidence": "Delete ', all: 16' from PAIR_COUNT. P exits 0 at 8b6fd9f. At the head it exits 1 with 1 DIFF: 'no number is written here for them'."
-    },
-    {
-      "id": "F3",
-      "severity": "should-fix",
-      "status": "fixed",
-      "path": "tools/elenchus/replay.mjs",
-      "start_line": 361,
-      "end_line": 447,
-      "evidence": "Delete the line of pairVerdict that returns threw where every difference threw. M exits 0 with 656 killed at 8b6fd9f, and 1 with CONTROL FAILED at the head: 16 thrown lines do not count as a run that threw."
-    },
-    {
-      "id": "F4",
-      "severity": "should-fix",
-      "status": "fixed",
-      "path": "tools/elenchus/replay-required.mjs",
-      "start_line": 600,
-      "end_line": 619,
-      "evidence": "observedEdits on keel's configuration with codex.models cut to one value: 1 edit equal to its input at 8b6fd9f, 0 at the head."
-    },
-    {
-      "id": "F5",
-      "severity": "should-fix",
-      "status": "fixed",
-      "path": "tools/elenchus/README.md",
-      "start_line": 78,
-      "end_line": 78,
-      "evidence": "grep for gpt-6.1-made-up in README.md: named at the head with where to change it, absent at 8b6fd9f."
-    },
-    {
-      "id": "F6",
-      "severity": "should-fix",
-      "status": "open",
-      "path": "tools/elenchus/replay.mjs",
-      "start_line": 275,
-      "end_line": 275,
-      "evidence": "Delete observedLine(raw) from replay() and accept claude-opus-5-5 for claude-opus-5-6 in .elenchus.json. P exits 0, 1,117 ok, 0 DIFF. M exits 1, since mutants() makes the line itself. Carried to issue #115 by R116.5."
-    },
-    {
-      "id": "F7",
-      "severity": "should-fix",
-      "status": "open",
-      "path": "tools/elenchus/replay.mjs",
-      "start_line": 553,
-      "end_line": 569,
-      "evidence": "Delete the edit 'a count taken out' (replay-required.mjs:371), and apart from it the edit 'a comment served with a field that its record has not' (:545). M exits 0 with 668 killed each time. Carried to issue #115 by R116.5."
-    },
-    {
-      "id": "F8",
-      "severity": "should-fix",
-      "status": "open",
-      "path": "tools/elenchus/replay.mjs",
-      "start_line": 452,
-      "end_line": 477,
-      "evidence": "Delete gained(\"codex\", \"models\", \"gpt-6.1-made-up\") at replay-mutants.mjs:125. M exits 0 with 668 killed. Carried to issue #115 by R116.5."
-    },
-    {
-      "id": "F9",
-      "severity": "should-fix",
-      "status": "open",
-      "path": "tools/elenchus/replay.mjs",
-      "start_line": 144,
-      "end_line": 144,
-      "evidence": "Make the push of deliveredLine depend on using === config. M exits 0 with 669 killed, and its runs under a changed configuration hold 128 lines, not 129. README.md:66 says each run is held to having made that line. Carried to issue #115 by R116.5."
-    },
-    {
-      "id": "F10",
-      "severity": "should-fix",
-      "status": "open",
-      "path": "tools/elenchus/replay-required.mjs",
-      "start_line": 611,
-      "end_line": 615,
-      "evidence": "List a-made-up-value among codex.models and call observedEdits. The 3 edits 'a second value that no list holds' for Codex's models add a value that the list holds; observedLine still refuses each. Carried to issue #115 by R116.5."
-    },
-    {
-      "id": "F11",
-      "severity": "should-fix",
-      "status": "open",
-      "path": "tools/elenchus/replay.mjs",
-      "start_line": 291,
-      "end_line": 291,
-      "evidence": "Take pairsLine(buildCases(), heldPairs, { mutants: true }) out of clean. P exits 0 with 1,118 ok, M exits 0 with 669 killed. Then also filter the two pairs of claude-opus-5-6 and claude-sonnet-5-6 out of listedPairs(config) at replay-mutants.mjs:123. P exits 0, M exits 0 with 667 killed. With the line in place that filter alone is 1 DIFF and M exits 1. Off a boundary: at the head all 16 mutants run and die."
-    },
-    {
-      "id": "F12",
-      "severity": "should-fix",
-      "status": "open",
-      "path": "tools/elenchus/replay-required.mjs",
-      "start_line": 559,
-      "end_line": 559,
-      "evidence": "Cut LISTS to [\"models\"] and accept max for xhigh among Codex's efforts in .elenchus.json and in the spec's json block. P exits 0 with 1,118 ok, M exits 0 with 669 killed, since observedLine and observedEdits both read LISTS. With LISTS whole that configuration is 1 DIFF in P. With low in place of max the validator's own cases give 16 DIFF. If observedEdits writes its two lists out itself, 23 of 46 edits go unnoticed once LISTS is cut (tried on the two functions alone). Off a boundary: the configuration at the head is right."
-    }
-  ],
-  "not_verified": [
-    "The model and effort that Passes 1 and 2 ran on: Codex reported neither.",
-    "That the sessions were separate: each review comment states it.",
-    "The pre-read's pin and the builder's timings before the push.",
-    "Codex's two full-run fixtures for a model added and a model taken out (F4, F5): checked at function level and by reading."
-  ],
-  "verdict": "mergeable"
-}
+next: 3
+seat: owner
+role: ruling
+blocked: no valid ruling follows the standing synthesis https://github.com/BeniCheni/keel/pull/116#issuecomment-8138280098
 ```
+
+`check` printed (exit 0, no `FAIL`):
+
+```text
+UNVERIFIED route pass 1 https://github.com/BeniCheni/keel/pull/116#issuecomment-8129951362 model not reported
+UNVERIFIED route pass 1 https://github.com/BeniCheni/keel/pull/116#issuecomment-8129951362 effort not reported
+UNVERIFIED route pass 2 https://github.com/BeniCheni/keel/pull/116#issuecomment-8136389628 model not reported
+UNVERIFIED route pass 2 https://github.com/BeniCheni/keel/pull/116#issuecomment-8136389628 effort not reported
+NOTICE extraction https://github.com/BeniCheni/keel/pull/116#issuecomment-8129053550 json fence was not read as a record
+```
+
+Not re-run or not verified:
+- The model and effort of Passes 1 and 2, which Codex could not see.
+- That the sessions were separate, which each review comment only states.
+- The pre-read's pin and the builder's timings before the push.
+- Codex's two full-run fixtures for a model added or taken out.
+
+## Estimates and model output
+
+None.
+
+## Risks and accepted costs
+
+- Seven Mediums stay open, F6 to F12. Until they are fixed, a later edit could weaken the replay's own checks with nothing red.
+- The tools accept a listed model on the wrong seat, so a person or Pass 2.5 has to catch it.
+- Both tools refuse a PM on Fable at `low` or `max`, although `AGENTS.md` lets Beni rule that effort. `main` does the same, so it matters only if Beni ever rules one.
+
+## Shadow gate log
+
+| Gate clause | Holds? |
+| --- | --- |
+| Not a release, no numbering fork | Yes |
+| Verdict mergeable, every High closed | Yes; there was no High |
+| Nothing contested | Yes |
+| `verify` green at tip; every number re-run | Yes |
+| No sensitive path, dependency or schema change | **No:** sensitive paths. No dependency or schema change |
+| Every commit cold-read by a non-author vendor | Yes: nine commits by Claude, all read cold by Codex, seven in Pass 1 and two in Pass 2 |
+| Gate verdict | would escalate |
+| Beni's decision (filled after) | |
+
+## Questions for Beni
+
+1. Move F11 and F12 to issue #115, with F6 to F10? I recommend yes. A no uses the last round of rework on this PR.
+2. Merge #116 at `f4a1a57`? This is the Pass 3 ruling, and the PM records it before the merge.
+
+## Handoff block
+
+Use this and not the button on the web page, which would take the PR body as the commit message. The last line may say that `verify` is still running; repeat it until it says `completed success`.
+
+```bash
+# Paste only after the Pass 3 record is on PR 116 and the PM has read status and check again
+gh pr ready 116 --repo BeniCheni/keel
+gh pr merge 116 --repo BeniCheni/keel --squash --match-head-commit f4a1a57816ba57a9dc8b8b07472d74dad7cfc8d9 --subject 'feat(agents): Claude seats on Opus 5.6 and Sonnet 5.6 (#116)' --body-file - <<'MSG'
+By Beni's ruling of 2026-12-21, every Opus and Sonnet pin in AGENTS.md moves from 5.5 to 5.6 at the same effort. .elenchus.json, and the copy of it in S00.3's spec, list claude-opus-5-6 and claude-sonnet-5-6 in place of the two 5.5 ids, so a seat on a 5.5 model can no longer validate a record. No Fable or Codex pin moves.
+
+The replay of made-up reviews now has a case and a configuration mutant for each ordered pair of listed models, or of listed efforts, that a seat could ask for and report in its place: 16 pairs, with their number written apart from the configuration (R109.6). Every run also checks that each listed value may be reported only as itself, and that each comment the made-up GitHub serves says what its case's record says.
+
+Review: Claude built all nine commits, on Fable 5.2 High. Codex read them cold, seven in Pass 1 and two in Pass 2. Claude gave Pass 2.5, on Opus 5.6 Extra High. No High was found. Pass 1's five Mediums (F1 to F5) were answered in round 1. Pass 2 found five more (F6 to F10), which Beni moved to issue #115, and Pass 2.5 two of the same kind (F11, F12). Those seven are open, all Medium: checks in the replay that a later edit could take out with nothing red. None is about a wrong pin or a record judged wrongly.
+
+Co-authored-by: Claude <noreply@anthropic.com>
+Co-authored-by: Codex <noreply@openai.com>
+MSG
+sha=$(gh pr view 116 --repo BeniCheni/keel --json mergeCommit --jq .mergeCommit.oid)
+[ "$(git ls-remote https://github.com/BeniCheni/keel.git refs/heads/main | cut -f1)" = "$sha" ] && echo "main is the squash commit $sha" || echo "STOP: main is not the squash commit"
+[ "$(gh api repos/BeniCheni/keel/git/commits/$sha --jq .tree.sha)" = dfc04db5768ef373890d366f6a465307bb2db7f8 ] && echo "tree matches the reviewed head" || echo "STOP: the tree differs"
+gh api repos/BeniCheni/keel/commits/$sha/check-runs --jq '.check_runs[] | select(.name=="verify") | "verify \(.status) \(.conclusion)"'
+```
+
+I pushed, labelled, edited and merged nothing; the one comment is all I posted. The clone `~/code/keel-pr116-pass25` stays until #116 is squashed or 2027-01-03, whichever comes first.
+
+Move F11 and F12 to issue #115, with F6 to F10?
