@@ -2,7 +2,26 @@
 
 - Status: Accepted on 2026-11-06, when Beni ruled Path A on S90's results (`docs/specs/s90-ios-core-spike-results.md`). Drafted 2026-11-02 as Proposed.
 - Amended 2026-11-16: Beni ruled that one narrow iOS slice, S91 (`docs/specs/s91-ios-foundation.md`), may build alongside Milestone 1. Until the export slice defines the desktop's export, S91's phone imports one terms file through the Files app as an interim data path, and says that no observation, close or alert came with it. Desktop stays the system of record, the companion's release stays after Milestone 1, and the rest of this ADR stands.
+- Amended 2026-12-28, by Beni's rulings of 2026-12-23 and 2026-12-26: the iPhone app is keel's first release, `v0.1.0`, and no longer a companion that follows the desktop app. The section "Amendment of 2026-12-28" says what changes and what stands. Where it differs from the amendment of 2026-11-16 or from the text after it, the section wins. That text stays as it was written.
 - Deciders: Beni (owner), on the PM's recommendation.
+
+## Amendment of 2026-12-28: the iPhone app first
+
+Beni ruled on 2026-12-23, "Yes, the iPhone app is v0.1.0", to "Ship keel on the iPhone as v0.1.0?". The option added that the native Mac app becomes `v0.2.0`. On 2026-12-26 Beni ruled "Yes, S92 to S98 as listed", to "Approve S92 to S98 as the seven slices of v0.1.0?", and "One file, replaced at each import", to "Choose the closing prices file that you import on your iPhone".
+
+**Order.** The rulings of 2026-11-01 and 2026-11-16, which this ADR records below and above, no longer set the order. The desktop is not the first shell, and S91 is not the only iOS slice that may build before a desktop app. Seven slices build `v0.1.0`: S92 Next date, S93 Typefaces, still picture and first open, S94 Film, S95 Whole term, S96 Closes import, S97 Call status and S98 Levels. Each has its own spec, and each spec merges before its build starts. S92's spec is PR #117.
+
+**Role.** In `v0.1.0` the phone works alone, with no desktop app behind it as the system of record. The record is the owner's own files, and the phone reads and explains the ones that its owner imports. It still edits no terms and writes nothing back.
+
+**Data path.** Still files only, through the Files app, with no network, no account and no sync service. An import still replaces the stored file only after validation succeeds. Two files arrive: the terms file, which S91 already imports, and from S96 one CSV file of closes for all the note's shares, with the columns Date, Ticker and Close. Each new closes file replaces the one before it. `v0.1.0` needs no desktop export, so S91's import of a terms file is no longer an interim path. Whether the Mac app exports to the phone is settled with `v0.2.0`.
+
+**Storage.** Still no SQLite on the phone, for a new reason: one closes file that is replaced at each import leaves no history to keep. The phone's copy stays disposable, because its owner can import the same files again.
+
+**Core.** Path A stands. S97 needs the payoff engine on the phone too, and today `tools/ios/` keeps that engine out of the bundle. S97's spec narrows that guard, keeps the Monte Carlo package out, and measures the start against S91's limits again.
+
+**Notifications.** The design stands, and none of it ships in `v0.1.0`. Reminders and a widget come after it, as S99 and later. So `v0.1.0` tells its owner nothing while the app is closed. This ADR leaves barrier and call events to the desktop's notifications, and until a desktop app ships that channel does not exist either. Under "Strongest argument against", that gap is therefore wider in `v0.1.0`, not narrower.
+
+**What stands.** The keychain, "Not offered", the complete file protection, the backup exclusion, and the rule that an App Store listing is a separate question. ADR-0001 no longer stands unchanged for the desktop; its own status says why. ADR-0002 to ADR-0008 stand.
 
 ## Context
 
