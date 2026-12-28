@@ -46,7 +46,7 @@ For a Pass 1.7 record it needs the clone's whole history, and it asks the reposi
 That is what the check guarantees: which repository is asked, and that no name of the caller's that starts with `GIT_` changes what Git reads there. Other names of the environment reach the Git it starts, and it trusts what they lead to. It trusts four things and checks none of them:
 
 - The `git` program. The validator starts the `git` that `PATH` finds first, so a program of that name put before the real one answers in its place, and a record that lists nothing can then be accepted.
-- The seat's own Git settings: the files that `HOME` and `XDG_CONFIG_HOME` lead Git to, and the system-wide file unless `GIT_CONFIG_NOSYSTEM` is set. The validator gives Git the few settings that `validator.mjs` names and leaves the rest as those files have them. A setting there that Git cannot read makes Git fail, and a good record is then refused.
+- The seat's own Git settings: the files that `HOME` and `XDG_CONFIG_HOME` lead Git to, and the system-wide file unless `GIT_CONFIG_NOSYSTEM` is set to a true value, such as `1`. The validator gives Git the few settings that `validator.mjs` names and leaves the rest as those files have them. A setting there that Git cannot read makes Git fail, and a good record is then refused.
 - `origin/main` as this clone last fetched it, which is why `git fetch origin` comes first.
 - The clone's own objects, as Git reads them.
 
