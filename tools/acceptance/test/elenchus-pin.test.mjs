@@ -23,16 +23,26 @@ import { describe, expect, test } from "vitest";
 // for as `/blob/main/x`. So an address whose path such a client would rewrite is a problem too,
 // whatever stands where its form holds the ref: a `.` or `..` part, written out or as `%2e`, a
 // backslash, or a character the client would encode. GitHub also serves the repository with more
-// than one slash between the owner's name and its own, so that is read as an address of elenchus.
-// Anything else written between the two names, such as `/./` or `%2F`, is not, and neither is a
-// name with a letter written as a code, as in `%42eniCheni`: this test does not see such an
-// address at all.
+// than one slash between the owner's name and its own, and a browser takes `/./` or `/%2e/`
+// between the two for one slash, so each of those is read as an address of elenchus. Anything
+// else written between the two names, such as `%2F` or a `..` part, is not, and neither is a name
+// with a letter written as a code, as in `%42eniCheni` or `&#66;eniCheni`: this test does not see
+// such an address at all.
 //
 // This test stops reading an address at a comma, a quote or a closing bracket, and a browser reads
 // on to the next space. So the text from there to the next space is read for what would rewrite
-// the path: a `.` or `..` part in it makes the address a problem, and so does `&` in the path
-// before or after that stop, since Markdown reads `&#46;` in a link as a dot and `&#47;` as a
-// slash. What follows the next space is not read.
+// the path, as far as the path goes: a `.` or `..` part in it makes the address a problem, and so
+// does `&` in the path before or after that stop, since Markdown reads `&#46;` in a link as a dot
+// and `&#47;` as a slash. A query or a fragment is no path, so neither is read for those, on
+// either side of the stop. A comma, a quote, `]` or `}` right after the ref, with more of the
+// address after it, is a problem as well: a browser reads it into the ref's name, and no such ref
+// exists. What follows the next space is not read.
+//
+// In an HTML link a browser reads the whole value of `href` or `src`, stops at none of those
+// characters, and drops every tab and line break in it: `/blob/<commit>/<tab>../main/x` opens
+// main. So each such value is read whole and by itself, without its tabs and line breaks and with
+// the characters this test stops at elsewhere written as their codes, and the rest of the text is
+// read without it.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -45,7 +55,18 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 // An address of the elenchus repository: the host before it where that host reads the rest in its own way (raw
 // files, the API), and whatever follows the repository's name up to the address's end.
 // GitHub reads the owner's and the repository's names in any case, and with one slash or more between them, so this does too.
-const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// A browser resolves a `.` part between the two, written out or as `%2e`, before it asks, so that is read as one slash.
+const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+(?:(?:\.|%2e)\/+)*elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// The value of an `href` or a `src` in an HTML tag: in double quotes, in single quotes, or bare up to a space or the tag's end.
+const LINK_VALUE = /\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+// What a browser reads such a value as: without its tabs and line breaks, and without the spaces and control characters
+// around it. The characters at which ADDRESS stops are then written as their codes, so that the value is read to its end.
+const STOP = /[\s)`'"<>\]},]/g;
+const coded = (stop) => (stop.charCodeAt(0) < 128 ? `%${stop.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}` : encodeURIComponent(stop));
+const linked = (value) => value.replace(/[\t\n\r]/g, "").replace(/^[\0- ]+|[\0- ]+$/g, "").replace(STOP, coded);
+// A comma, a quote, `]` or `}` with more of an address right after it: a letter, a digit, a slash, or another character
+// of a path. A dot counts only with one of those after it, so a sentence's own full stop does not.
+const JOINED = /^[,'"\]}](?:[0-9A-Za-z/\\%_~-]|\.[0-9A-Za-z/\\%_~.-])/;
 // The path a browser asks for where this one is written: with its `.` and `..` parts resolved, a backslash read as
 // a slash, and what it would encode encoded.
 const asked = (path) => new URL(`https://host.invalid${path}`).pathname;
@@ -126,27 +147,47 @@ function refs(text, pattern) {
  * not. A sentence's closing punctuation is cut off the address, but never dots that are a part
  * of the path by themselves, as in `/tree/<commit>/..`. The address as read ends at a comma, a
  * quote or a closing bracket, and a browser's goes on to the next space: a `.` or `..` part in
- * the text between is a problem, and so is `&` in the path there. It is named up to that part.
+ * the path's text between is a problem, and so is `&` in the path there. It is named up to that
+ * part. A comma, a quote, `]` or `}` right after the ref with more of the address after it is a
+ * problem too, named up to the next slash or the next such character.
  */
-function addressed(text) {
+function readAddresses(text) {
   return [...text.matchAll(ADDRESS)].flatMap((match) => {
     const [whole, host, found] = match;
     const beyond = text.slice(match.index + whole.length).match(/^\S*/)[0];
-    const dots = beyond.match(DOT_PART);
+    // The path goes on into that text only where the address as read holds no query or fragment yet, and only up to its own.
+    const on = /[?#]/.test(found) ? "" : beyond.replace(/[?#].*$/, "");
+    const dots = on.match(DOT_PART);
     if (dots) return [found + beyond.slice(0, dots.index + dots[0].length)];
-    // The path goes on into that text only where the address as read is a path with no query or fragment yet.
-    const coded = found.startsWith("/") && !/[?#]/.test(found) ? beyond.replace(/[?#].*$/, "").indexOf("&") : -1;
-    if (coded >= 0) return [found + beyond.slice(0, coded + 1)];
+    const entity = found.startsWith("/") ? on.indexOf("&") : -1;
+    if (entity >= 0) return [found + beyond.slice(0, entity + 1)];
     const rest = found.replace(/(?<![/.:;])[.:;]+$/, "");
+    // What is taken into the ref's name where the address as read ends with its ref: that character, and what follows it
+    // up to a slash, a query, a fragment or the next character at which this reading stops.
+    const joined = (ref, ends) => (ends === found && JOINED.test(beyond) ? found + beyond.match(/^.[^/\\?#)`'"<>\]},]*/)[0] : ref);
     const after = rest.match(REF_AFTER_NAME);
-    if (after) return [after[1]];
+    if (after) return [joined(after[1], rest)];
     const path = /^[#@]/.test(rest) ? rest : rest.replace(/[?#].*$/, "");
     if (path.startsWith("/") && (asked(path) !== path || path.includes("&"))) return [path];
     if (path === "" || NO_REF_FORM.test(path)) return [];
     const forms = REF_FORMS[host === undefined ? "site" : host.toLowerCase().startsWith("raw.") ? "raw" : "api"];
     const known = forms.map((form) => path.match(form)).find(Boolean);
-    return known ? [known[1]] : [rest];
+    return known ? [joined(known[1], path.endsWith(known[1]) ? path : null)] : [rest];
   });
+}
+
+/**
+ * What each address of the elenchus repository in a text names, as `readAddresses` reads it. The value of
+ * each `href` or `src` is read by itself, as a browser reads it (`linked`), and the text without
+ * those values as it is written.
+ */
+function addressed(text) {
+  const values = [];
+  const without = text.replace(LINK_VALUE, (whole, name, double, single, bare) => {
+    values.push(linked(double ?? single ?? bare));
+    return `${name}=`;
+  });
+  return [without, ...values].flatMap(readAddresses);
 }
 
 /**
@@ -837,6 +878,14 @@ describe("the check fails when an address of elenchus names another ref, whateve
     ["an at sign", (ref) => `BeniCheni/elenchus@${ref}`],
     ["a commit of a pull request", (ref) => `https://github.com/BeniCheni/elenchus/pull/18/commits/${ref}`],
     ["a blob with two slashes between the owner's name and the repository's", (ref) => `https://github.com/BeniCheni//elenchus/blob/${ref}/GLOSSARY.md`],
+    // A dot part between the two names, which a browser resolves before it asks.
+    ["a blob with /./ between the two names", (ref) => `https://github.com/BeniCheni/./elenchus/blob/${ref}/GLOSSARY.md`],
+    ["a tree with /%2e/ between the two names", (ref) => `https://github.com/BeniCheni/%2e/elenchus/tree/${ref}`],
+    ["a tree with /%2E/ between the two names", (ref) => `https://github.com/BeniCheni/%2E/elenchus/tree/${ref}`],
+    ["a tree with /././ between the two names", (ref) => `https://github.com/BeniCheni/././elenchus/tree/${ref}`],
+    ["a raw file from the other host with //.// between the two names", (ref) => `https://raw.githubusercontent.com/BeniCheni//.//elenchus/${ref}/GLOSSARY.md`],
+    ["a tarball from the API with /./ between the two names", (ref) => `https://api.github.com/repos/BeniCheni/./elenchus/tarball/${ref}`],
+    ["a dependency with /./ between the two names", (ref) => `github:BeniCheni/./elenchus#${ref}`],
   ];
   test.each(FORMS.flatMap(([what, form]) => Object.keys(FILES).map((name) => [what, name, form])))("%s, in the %s", (_, name, form) => {
     for (const ref of [OTHER, LETTERS, pinned().toUpperCase(), pinned().slice(0, 12), "main"]) {
@@ -919,7 +968,7 @@ describe("the check fails when an address of elenchus names another ref, whateve
     expect(pinProblems(withAddress(name, `${SITE}/blob/${pinned()}/a,b\\..\\..\\main\\GLOSSARY.md`))).toEqual([`${name}: names /blob/${pinned()}/a,b\\.., not ${pinned()}`]);
   });
   test.each(Object.keys(FILES))("what follows an address at the pinned commit past such a character is no problem without a dot part or an & in the path, in the %s", (name) => {
-    for (const rest of [`/blob/${pinned()}/a,b/c.md`, `/blob/${pinned()}/GLOSSARY.md),`, `/tree/${pinned()},x/.c/..d/...`, `/tree/${pinned()}'/a..b/c.`, `/blob/${pinned()}/a.md?x=1,2&y=3`, `/blob/${pinned()}/a.md,?x&y`, `/blob/${pinned()}/a.md]#&x`]) {
+    for (const rest of [`/blob/${pinned()}/a,b/c.md`, `/blob/${pinned()}/GLOSSARY.md),`, `/tree/${pinned()}/a,x/.c/..d/...`, `/tree/${pinned()}/a'/a..b/c.`, `/blob/${pinned()}/a.md?x=1,2&y=3`, `/blob/${pinned()}/a.md,?x&y`, `/blob/${pinned()}/a.md]#&x`]) {
       expect(pinProblems(withAddress(name, `${SITE}${rest}`)), rest).toEqual([]);
     }
   });
@@ -934,6 +983,106 @@ describe("the check fails when an address of elenchus names another ref, whateve
     const raw = (ref) => `https://RAW.GITHUBUSERCONTENT.COM/BeniCheni/elenchus/${ref}/GLOSSARY.md`;
     expect(pinProblems(withAddress(name, raw(pinned())))).toEqual([]);
     expect(pinProblems(withAddress(name, raw("main")))).toEqual([`${name}: names main, not ${pinned()}`]);
+  });
+
+  // In an HTML link a browser reads the whole value of `href` or `src` and drops every tab and line break in it.
+  // An HTML link can be written in each of the five files, but a tab or a line break inside its address cannot be in
+  // two of them: the manifest is JSON, which writes each as a backslash and a letter, and a line break ends a line of
+  // the lockfile. So the manifest has none of these, and the lockfile has the tab alone.
+  const GAPS = { lockfile: ["\t"], readme: ["\t", "\n", "\r\n"], glossary: ["\t", "\n", "\r\n"], skill: ["\t", "\n", "\r\n"] };
+  // The tags that can hold an address in a file: the manifest writes a double quote with a backslash, so it has the
+  // single-quoted one alone, and a value cannot hold the quote it is written in.
+  const tags = (name, address) => [
+    ...(name === "manifest" || address.includes('"') ? [] : [`<a href="${address}">x</a>`, `<img src="${address}">`, `<a HREF = "${address}">x</a>`]),
+    ...(address.includes("'") ? [] : [`<a href='${address}'>x</a>`]),
+  ];
+  // [where the tab or the line break is, the address, what it names]. Each opens main in a browser.
+  const GAPPED = [
+    ["before a .. part", (pin, gap) => `${SITE}/blob/${pin}/${gap}../main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`],
+    ["inside a dot written as %2e", (pin, gap) => `${SITE}/blob/${pin}/%2${gap}e%2e/main/GLOSSARY.md`, (pin) => `/blob/${pin}/%2e%2e/main/GLOSSARY.md`],
+    ["right after the commit", (pin, gap) => `${SITE}/blob/${pin}${gap}/../main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`],
+    ["between two plain dots", (pin, gap) => `${SITE}/blob/${pin}/.${gap}./main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`],
+    ["in the repository's name", (pin, gap) => `https://github.com/BeniCheni/elen${gap}chus/tree/main`, () => "main"],
+    ["right after the repository's name", (pin, gap) => `${SITE}${gap}/tree/main`, () => "main"],
+    ["in the owner's name", (pin, gap) => `https://github.com/Beni${gap}Cheni/elenchus/tree/main`, () => "main"],
+    ["between the two names", (pin, gap) => `https://github.com/BeniCheni/${gap}elenchus/blob/main/GLOSSARY.md`, () => "main"],
+    ["in the word before the ref", (pin, gap) => `${SITE}/tr${gap}ee/main`, () => "main"],
+    ["in the ref", (pin, gap) => `${SITE}/tree/ma${gap}in`, () => "main"],
+  ];
+  test.each(GAPPED.flatMap(([what, address, names]) => Object.keys(GAPS).map((name) => [what, name, address, names])))("an HTML link with a tab or a line break %s, in the %s", (_, name, address, names) => {
+    for (const gap of GAPS[name]) {
+      for (const tag of tags(name, address(pinned(), gap))) {
+        expect(pinProblems(withAddress(name, tag)), JSON.stringify(tag)).toEqual([`${name}: names ${names(pinned())}, not ${pinned()}`]);
+      }
+    }
+  });
+  test.each(Object.keys(GAPS))("an HTML link at the pinned commit with a tab or a line break that changes nothing passes, in the %s", (name) => {
+    for (const gap of GAPS[name]) {
+      for (const address of [`${SITE}/blob/${pinned()}/GLOSS${gap}ARY.md`, `${SITE}/tr${gap}ee/${pinned()}`, `https://github.com/BeniCheni/elen${gap}chus/tree/${pinned()}`, `${gap} ${SITE}/tree/${pinned()}${gap}`]) {
+        for (const tag of tags(name, address)) expect(pinProblems(withAddress(name, tag)), JSON.stringify(tag)).toEqual([]);
+      }
+    }
+  });
+  test.each(Object.keys(FILES))("an HTML link at the pinned commit is read to its value's end and no further, in the %s", (name) => {
+    for (const address of [`${SITE}/tree/${pinned()}`, `${SITE}/blob/${pinned()}/a b,c.md`, `${SITE}/blob/${pinned()}/GLOSSARY.md?x=a,b/../c`, `github:BeniCheni/elenchus#${pinned()}`]) {
+      const written = tags(name, address);
+      expect(written.length).toBeGreaterThan(0);
+      for (const tag of written) expect(pinProblems(withAddress(name, tag.replace(">x</a>", ">a/../b</a>"))), tag).toEqual([]);
+    }
+    for (const tag of tags(name, `${SITE}/tree/main`)) expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names main, not ${pinned()}`]);
+  });
+
+  // A comma, a quote, `]` or `}` right after the ref, with more of the address after it: a browser reads it into the
+  // ref's name, and no such ref exists. The manifest is JSON, where a double quote is written with a backslash, so that
+  // one is tried in the other four.
+  const CLOSERS = [["a comma", ","], ["a single quote", "'"], ["a double quote", '"'], ["a closing square bracket", "]"], ["a closing brace", "}"]];
+  const closersIn = (name) => CLOSERS.filter(([, closer]) => !(name === "manifest" && closer === '"'));
+  // [the form, the address, what it names].
+  const AFTER_THE_REF = [
+    ["a tree, then more of a name", (pin, closer) => `${SITE}/tree/${pin}${closer}x/y`, (pin, closer) => `/tree/${pin}${closer}x`],
+    ["a tree, then a slash", (pin, closer) => `${SITE}/tree/${pin}${closer}/y`, (pin, closer) => `/tree/${pin}${closer}`],
+    ["a tree, then a dot and more", (pin, closer) => `${SITE}/tree/${pin}${closer}.x`, (pin, closer) => `/tree/${pin}${closer}.x`],
+    ["a dependency", (pin, closer) => `github:BeniCheni/elenchus#${pin}${closer}x`, (pin, closer) => `#${pin}${closer}x`],
+    ["an at sign", (pin, closer) => `BeniCheni/elenchus@${pin}${closer}x`, (pin, closer) => `@${pin}${closer}x`],
+    ["a tarball from the API", (pin, closer) => `${API}/tarball/${pin}${closer}x`, (pin, closer) => `/tarball/${pin}${closer}x`],
+    ["a commit of a pull request", (pin, closer) => `${SITE}/pull/18/commits/${pin}${closer}x`, (pin, closer) => `/pull/18/commits/${pin}${closer}x`],
+  ];
+  test.each(AFTER_THE_REF.flatMap(([what, address, names]) => Object.keys(FILES).map((name) => [what, name, address, names])))("%s at the pinned commit with a comma, a quote or a closing bracket right after it and more after that, in the %s", (_, name, address, names) => {
+    for (const [, closer] of closersIn(name)) {
+      expect(pinProblems(withAddress(name, address(pinned(), closer))), closer).toEqual([`${name}: names ${names(pinned(), closer)}, not ${pinned()}`]);
+    }
+  });
+  test.each(Object.keys(FILES))("the same in an HTML link, where the character is read as its code, in the %s", (name) => {
+    let tried = 0;
+    for (const [, closer] of closersIn(name)) {
+      for (const tag of tags(name, `${SITE}/tree/${pinned()}${closer}x/y`)) {
+        tried += 1;
+        const code = `%${closer.charCodeAt(0).toString(16).toUpperCase()}`;
+        expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names /tree/${pinned()}${code}x/y, not ${pinned()}`]);
+      }
+    }
+    expect(tried).toBeGreaterThan(0);
+  });
+  test.each(Object.keys(FILES))("such a character right after the pinned commit with no more of the address after it is no problem, in the %s", (name) => {
+    for (const rest of [",", ", and", "',", "':", "'.", '"}', '"},"x":1', '".', "].", "],", "}", "},", "}."]) {
+      if (name === "manifest" && rest.includes('"')) continue;
+      expect(pinProblems(withAddress(name, `${SITE}/tree/${pinned()}${rest}`)), rest).toEqual([]);
+      expect(pinProblems(withAddress(name, `github:BeniCheni/elenchus#${pinned()}${rest}`)), rest).toEqual([]);
+    }
+  });
+  // These two were no problem before #109's F27: the comma and the quote stood right after the commit.
+  test.each(Object.keys(FILES))("a comma or a quote right after the pinned commit, then parts that only look like dot parts, is a problem for the ref alone, in the %s", (name) => {
+    expect(pinProblems(withAddress(name, `${SITE}/tree/${pinned()},x/.c/..d/...`))).toEqual([`${name}: names /tree/${pinned()},x, not ${pinned()}`]);
+    expect(pinProblems(withAddress(name, `${SITE}/tree/${pinned()}'/a..b/c.`))).toEqual([`${name}: names /tree/${pinned()}', not ${pinned()}`]);
+  });
+
+  // A dot part past such a character counts only in the path: a query or a fragment is not resolved.
+  test.each(Object.keys(FILES))("a dot part past such a character in a query or a fragment is not read, and in the path it is, in the %s", (name) => {
+    for (const rest of [`/blob/${pinned()}/a.md?x=a,b/../c`, `/blob/${pinned()}/a.md#x,b/../c`, `/blob/${pinned()}/a.md?x=a'b/%2e%2e/c`, `/tree/${pinned()}?x=1]/./y`, `/blob/${pinned()}/a.md,b?x/../c`, `/blob/${pinned()}/a.md,b#x/..`]) {
+      expect(pinProblems(withAddress(name, `${SITE}${rest}`)), rest).toEqual([]);
+    }
+    expect(pinProblems(withAddress(name, `${SITE}/blob/${pinned()}/a,b/..?x=1`))).toEqual([`${name}: names /blob/${pinned()}/a,b/.., not ${pinned()}`]);
+    expect(pinProblems(withAddress(name, `${SITE}/blob/${pinned()}/a,b/%2e%2e#x`))).toEqual([`${name}: names /blob/${pinned()}/a,b/%2e%2e, not ${pinned()}`]);
   });
 });
 
