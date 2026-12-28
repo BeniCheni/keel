@@ -132,16 +132,21 @@ export function frozenLine() {
  * Spoils a finished run's cases and comments, first inside each expectation and then the
  * expectation itself, so that a later run that read any of them would differ: a result that
  * nothing produces goes into every list an expectation holds and beside its own fields, and then
- * the expectation is replaced.
+ * the expectation is replaced. Returns how many cases and how many comments it spoiled, which the
+ * control after it prints: a run that spoiled nothing does not print the line written for it.
  */
 export function spoil(cases, comments) {
+  const spoiled = { cases: 0, comments: 0 };
   for (const item of cases) {
     for (const value of Object.values(item.expect)) if (Array.isArray(value)) value.push("spoiled");
     Object.assign(item.expect, { passes: false, noFail: false, fail: ["spoiled"], step: "spoiled" });
     item.expect = { step: "spoiled" };
+    spoiled.cases += 1;
   }
   for (const item of comments) {
     item.expect.push("spoiled");
     item.expect = ["spoiled"];
+    spoiled.comments += 1;
   }
+  return spoiled;
 }
