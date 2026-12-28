@@ -21,7 +21,7 @@
  */
 import { MadeUpReview, MODELS, OTHER_LOGIN } from "./made-up-review.mjs";
 
-const { FABLE, OPUS, SONNET, SOL } = MODELS;
+const { FABLE, OPUS, SONNET, ASTRA, SOL } = MODELS;
 // Each case has an expectation of its own: one that two cases held could be changed for both through either.
 const passes = () => ({ passes: true });
 const fixed = (...ids) => Object.fromEntries(ids.map((id) => [id, { status: "fixed" }]));
@@ -268,12 +268,13 @@ export function buildCases() {
     add(`16${part}`, `Codex posts Pass ${pass}`, r, { fail: ["route"] });
   }
   {
-    const r = opened("17a");
+    // An ordinary Codex build, where Pass 2.5 is pinned to Opus High: on a Claude build it never runs on the builder's model.
+    const r = opened("17a", { build: "codex" });
     rework(r, "F1");
     r.post("2");
-    r.post("2.5", { seat: { model: OPUS, observed: SONNET } });
+    r.post("2.5", { seat: { observed: SONNET } });
     r.post("3");
-    add("17a", "the observed model is not the requested one", r, { fail: ["route"] });
+    add("17a", "the observed model is not the requested one: Pass 2.5 on a Codex build asks for Opus and reports Sonnet", r, { fail: ["route"] });
   }
   {
     const r = review("17b");
@@ -283,6 +284,45 @@ export function buildCases() {
     r.post("1.5");
     rework(r, "F1");
     add("17b", "a model the configuration does not list", finish(r), { fail: ["route"] });
+  }
+  {
+    // Row 17 again, once for each other ordered pair of two different values that `.elenchus.json`
+    // lists for one vendor's models or for one vendor's efforts (17a, above, is Opus reported as Sonnet).
+    // Each review is one round under the seats that AGENTS.md pins for its build, and one record of
+    // it asks for what its seat is pinned to and reports the other value of the pair. The pass is
+    // one that the vendor may hold, so the mismatch is the only thing wrong. replay-required.mjs
+    // names the case of each pair (PAIRS), and the mutants run holds each pair's mutant to it.
+    const pm = (effort) => ({ pm: { vendor: "claude", runtime: "Claude Code", model: SONNET, effort } });
+    const mismatches = [
+      ["c", "Pass 2.5 asks for Fable and reports Opus", {}, "2.5", { observed: OPUS }],
+      ["d", "Claude's Pass 1 on a sensitive-path Codex build asks for Fable and reports Sonnet", { build: "codex", sensitive: true }, "1", { observed: SONNET }],
+      ["e", "Pass 0 asks for Opus and reports Fable", {}, "0", { observed: FABLE }],
+      ["f", "Pass 1.5, with the PM on Sonnet High, asks for Sonnet and reports Fable", { seats: pm("high") }, "1.5", { observed: FABLE }],
+      ["g", "Pass 3, with the PM on Sonnet High, asks for Sonnet and reports Opus", { seats: pm("high") }, "3", { observed: OPUS }],
+      ["h", "Pass 0, with the PM on Sonnet Medium, asks for Medium and reports High", { seats: pm("medium") }, "0", { observedEffort: "high" }],
+      ["i", "Pass 1.5, with the PM on Sonnet Medium, asks for Medium and reports Extra High", { seats: pm("medium") }, "1.5", { observedEffort: "xhigh" }],
+      ["j", "Claude's Pass 2 on a Codex build asks for High and reports Medium", { build: "codex" }, "2", { observedEffort: "medium" }],
+      ["k", "Pass 2.5 asks for High and reports Extra High", {}, "2.5", { observedEffort: "xhigh" }],
+      ["l", "Claude's Pass 1.7 asks for Extra High and reports Medium", {}, "1.7", { observedEffort: "medium" }],
+      ["m", "Pass 3 on a sensitive-path Claude build asks for Extra High and reports High", { sensitive: true }, "3", { observedEffort: "high" }],
+      ["n", "Codex's Pass 1 on a sensitive-path Claude build asks for Astra and reports Sol", { sensitive: true }, "1", { observed: SOL }],
+      ["o", "Codex's Pass 2 asks for Sol and reports Astra", {}, "2", { observed: ASTRA }],
+      ["p", "Codex's Pass 1.7 on a Codex build asks for High and reports Extra High", { build: "codex" }, "1.7", { observedEffort: "xhigh" }],
+      ["q", "Codex's Pass 1 on a sensitive-path Claude build asks for Extra High and reports High", { sensitive: true }, "1", { observedEffort: "high" }],
+    ];
+    for (const [part, title, { seats, ...options }, pass, seat] of mismatches) {
+      const r = review(`17${part}`, options);
+      r.seats = { ...r.seats, ...seats };
+      const bent = (each) => (each === pass ? { seat } : {});
+      r.commit();
+      r.post("0", bent("0"));
+      r.post("1", { open: { F1: "should-fix" }, ...bent("1") });
+      r.post("1.5", bent("1.5"));
+      r.commit();
+      r.post("1.7", { set: fixed("F1"), ...bent("1.7") });
+      for (const each of ["2", "2.5", "3"]) r.post(each, bent(each));
+      add(`17${part}`, `the observed value is not the requested one: ${title}`, r, { fail: ["route"] });
+    }
   }
   {
     const r = review("18");
