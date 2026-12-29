@@ -121,6 +121,6 @@ undefined	_objc_retain_x21	Compiler-generated Objective-C retain preserving regi
 undefined	_objc_retain_x22	Compiler-generated Objective-C retain preserving register x22.
 undefined	_objc_retain_x23	Compiler-generated Objective-C retain preserving register x23.
 undefined	_objc_retain_x25	Compiler-generated Objective-C retain preserving register x25.
-undefined	_objc_retain_x26	Compiler-generated Objective-C retain preserving register x26.
+undefined	_objc_retain_x26	Retained for a compiler-generated Objective-C retain preserving register x26: the register that the compiler picks comes and goes with unrelated code.
 undefined	_objc_retain_x27	Compiler-generated Objective-C retain preserving register x27.
 undefined	_objc_retain_x8	Compiler-generated Objective-C retain preserving register x8.

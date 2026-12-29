@@ -58,4 +58,11 @@ enum Copy {
         importedLabel: "Imported",
         fileLabel: "File"
     )
+
+    static let stored = StoredCopy(
+        notReadable: "keel cannot read the stored terms file right now, so it shows no date.",
+        damaged: "The stored terms file is damaged, so keel shows no date.",
+        refused: "The stored terms file is not valid in this build, so keel shows no date.",
+        lostProtection: "The stored terms file lost its protection, so keel removed it."
+    )
 }

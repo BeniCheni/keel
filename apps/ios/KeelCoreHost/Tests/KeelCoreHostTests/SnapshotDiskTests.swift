@@ -201,14 +201,20 @@ final class SnapshotDiskTests: XCTestCase {
             }
             XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .failed)
             XCTAssertEqual(readBack, Set(urls.map(\.path)))
-            let stored = SnapshotStore(folder: folder, files: filing.disk).activeTerms()
-            XCTAssertNil(stored)
-            XCTAssertTrue(urls.allSatisfy { !filing.disk.exists($0) })
-            let active = stored.map { ActiveDocument(name: $0.name, importedAt: $0.importedAt) }
-            let copy = sampleCopy()
-            let rows = ScreenRender.rows(model: ScreenModel(active: active, failure: .store), copy: copy)
-            XCTAssertTrue(rows.contains { $0.text == copy.noFile })
+            // S92: a protection that cannot be read removes nothing, and the state is not
+            // readable right now.
+            XCTAssertEqual(store.reading(), .notReadable)
+            XCTAssertNil(store.activeTerms())
+            XCTAssertTrue(urls.allSatisfy { filing.disk.exists($0) })
+            let state = FileState.from(reading: store.reading()) { _, _ in throw MemoryError.injected }
+            XCTAssertEqual(state, .notReadable(coreFailed: false))
+            let copy = Copy.screen
+            let rows = ListPage.rows(state: state, failure: .store, copy: copy, stored: Copy.stored)
+            XCTAssertFalse(rows.contains { $0.text == copy.noFile })
+            XCTAssertTrue(rows.contains { $0.text == Copy.stored.notReadable })
             XCTAssertTrue(rows.contains { $0.text == copy.failureStore })
+            // The old file is back at the next start that can read it.
+            verifyPrevious(SnapshotStore(folder: folder, files: filing.disk).activeTerms(), "the next start")
         }
     }
 

@@ -569,6 +569,13 @@ final class SnapshotRecoveryTests: XCTestCase {
                 files.onFailure = { apply(files, url) }
                 XCTAssertEqual(importSecond(store), .failed, label)
                 XCTAssertEqual(files.sealReadsAfterFailure, [active.path, record.path], label)
+                if kind == "unreadable" {
+                    // S92: a protection that cannot be read removes nothing, and the old file
+                    // is back after the next start.
+                    XCTAssertEqual(names(files.state), ["active", "record.json"], label)
+                    XCTAssertEqual(relaunch(files.state, label), .previous, label)
+                    continue
+                }
                 XCTAssertEqual(names(files.state), [], label)
                 XCTAssertEqual(relaunch(files.state, label), .nothing, label)
             }
@@ -717,11 +724,30 @@ final class SnapshotRecoveryTests: XCTestCase {
                        previousRows.filter { documentRoles.contains($0.role) }.map(\.text))
         XCTAssertFalse(keptRows.contains { $0.role == "empty" })
 
+        // S92: with a protection that cannot be read, the pair stays and the list page shows
+        // the sentence of not readable right now, and no line about no file.
+        let locked = LedgerFiling()
+        let lockedStore = self.store(on: locked, withPrevious: true)
+        locked.failStep = .writeTemporary
+        locked.onFailure = { locked.sealReadThrowsFor = self.active.path }
+        XCTAssertEqual(importSecond(lockedStore), .failed)
+        XCTAssertNil(lockedStore.activeTerms())
+        XCTAssertEqual(names(locked.state), ["active", "record.json"])
+        let state = FileState.from(reading: lockedStore.reading()) { _, _ in throw LedgerFiling.Fault.injected }
+        XCTAssertEqual(state, .notReadable(coreFailed: false))
+        let lockedRows = ListPage.rows(state: state, failure: .store, copy: Copy.screen, stored: Copy.stored)
+        XCTAssertEqual(lockedRows.filter { $0.role == "stored" }.map(\.text), [Copy.stored.notReadable])
+        XCTAssertFalse(lockedRows.contains { $0.role == "empty" || $0.text == Copy.screen.noFile })
+        XCTAssertEqual(lockedRows.filter { $0.role == "failure" }.map(\.text), [Copy.screen.failureStore])
+        XCTAssertFalse(lockedRows.contains { documentRoles.contains($0.role) })
+
+        // The old expectation, for a protection that reads as wrong.
         files.failStep = .writeTemporary
-        files.onFailure = { files.sealReadThrowsFor = self.active.path }
+        files.onFailure = { files.state.files[self.active.path]?.protected = false }
         XCTAssertEqual(importSecond(store), .failed)
         let stored = store.activeTerms()
         XCTAssertNil(stored)
+        XCTAssertEqual(store.reading(), .removed)
 
         screen.showFailure(.store, storedTerms: stored)
         let rows = ScreenRender.rows(model: screen, copy: copy)
