@@ -40,9 +40,10 @@ import { describe, expect, test } from "vitest";
 //
 // In an HTML link a browser reads the whole value of `href` or `src`, stops at none of those
 // characters, and drops every tab and line break in it: `/blob/<commit>/<tab>../main/x` opens
-// main. So each such value is read whole and by itself, without its tabs and line breaks and with
-// the characters this test stops at elsewhere written as their codes, and the rest of the text is
-// read without it.
+// main. So each such value is also read whole and by itself, without its tabs and line breaks and
+// with the characters this test stops at elsewhere written as their codes. The text is still read
+// as it is written, that value included: `href="` in a sentence or a code span opens no value, and
+// what is taken for one there may hold a second address.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -57,7 +58,8 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 // GitHub reads the owner's and the repository's names in any case, and with one slash or more between them, so this does too.
 // A browser resolves a `.` part between the two, written out or as `%2e`, before it asks, so that is read as one slash.
 const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+(?:(?:\.|%2e)\/+)*elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
-// The value of an `href` or a `src` in an HTML tag: in double quotes, in single quotes, or bare up to a space or the tag's end.
+// What may be the value of an `href` or a `src`: in double quotes, in single quotes, or bare up to a space or a tag's end.
+// It fits wherever `href=` or `src=` is written, in a tag or not, `data-href` and `data-src` among them.
 const LINK_VALUE = /\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
 // What a browser reads such a value as: without its tabs and line breaks, and without the spaces and control characters
 // around it. The characters at which ADDRESS stops are then written as their codes, so that the value is read to its end.
@@ -177,17 +179,14 @@ function readAddresses(text) {
 }
 
 /**
- * What each address of the elenchus repository in a text names, as `readAddresses` reads it. The value of
- * each `href` or `src` is read by itself, as a browser reads it (`linked`), and the text without
- * those values as it is written.
+ * What each address of the elenchus repository in a text names, as `readAddresses` reads it. The whole
+ * text is read as it is written. Whatever may be the value of an `href` or a `src` is then read a
+ * second time by itself, as a browser reads it (`linked`). What either reading names is named: taking
+ * such a value out of the text would hide every address in it but the first.
  */
 function addressed(text) {
-  const values = [];
-  const without = text.replace(LINK_VALUE, (whole, name, double, single, bare) => {
-    values.push(linked(double ?? single ?? bare));
-    return `${name}=`;
-  });
-  return [without, ...values].flatMap(readAddresses);
+  const values = [...text.matchAll(LINK_VALUE)].map(([, , double, single, bare]) => linked(double ?? single ?? bare));
+  return [text, ...values].flatMap(readAddresses);
 }
 
 /**
@@ -996,40 +995,78 @@ describe("the check fails when an address of elenchus names another ref, whateve
     ...(name === "manifest" || address.includes('"') ? [] : [`<a href="${address}">x</a>`, `<img src="${address}">`, `<a HREF = "${address}">x</a>`]),
     ...(address.includes("'") ? [] : [`<a href='${address}'>x</a>`]),
   ];
-  // [where the tab or the line break is, the address, what it names]. Each opens main in a browser.
+  // [where the tab or the line break is, the address, what it names, and what the text names as it is written, where
+  // it names anything: there the address stops at the tab or the line break]. Each opens main in a browser.
   const GAPPED = [
     ["before a .. part", (pin, gap) => `${SITE}/blob/${pin}/${gap}../main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`],
     ["inside a dot written as %2e", (pin, gap) => `${SITE}/blob/${pin}/%2${gap}e%2e/main/GLOSSARY.md`, (pin) => `/blob/${pin}/%2e%2e/main/GLOSSARY.md`],
     ["right after the commit", (pin, gap) => `${SITE}/blob/${pin}${gap}/../main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`],
-    ["between two plain dots", (pin, gap) => `${SITE}/blob/${pin}/.${gap}./main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`],
+    ["between two plain dots", (pin, gap) => `${SITE}/blob/${pin}/.${gap}./main/GLOSSARY.md`, (pin) => `/blob/${pin}/../main/GLOSSARY.md`, (pin) => `/blob/${pin}/.`],
     ["in the repository's name", (pin, gap) => `https://github.com/BeniCheni/elen${gap}chus/tree/main`, () => "main"],
     ["right after the repository's name", (pin, gap) => `${SITE}${gap}/tree/main`, () => "main"],
     ["in the owner's name", (pin, gap) => `https://github.com/Beni${gap}Cheni/elenchus/tree/main`, () => "main"],
     ["between the two names", (pin, gap) => `https://github.com/BeniCheni/${gap}elenchus/blob/main/GLOSSARY.md`, () => "main"],
-    ["in the word before the ref", (pin, gap) => `${SITE}/tr${gap}ee/main`, () => "main"],
-    ["in the ref", (pin, gap) => `${SITE}/tree/ma${gap}in`, () => "main"],
+    ["in the word before the ref", (pin, gap) => `${SITE}/tr${gap}ee/main`, () => "main", () => "/tr"],
+    ["in the ref", (pin, gap) => `${SITE}/tree/ma${gap}in`, () => "main", () => "ma"],
   ];
-  test.each(GAPPED.flatMap(([what, address, names]) => Object.keys(GAPS).map((name) => [what, name, address, names])))("an HTML link with a tab or a line break %s, in the %s", (_, name, address, names) => {
+  test.each(GAPPED.flatMap(([what, address, names, written]) => Object.keys(GAPS).map((name) => [what, name, address, names, written])))("an HTML link with a tab or a line break %s, in the %s", (_, name, address, names, written) => {
+    const named = [...(written ? [written(pinned())] : []), names(pinned())];
     for (const gap of GAPS[name]) {
       for (const tag of tags(name, address(pinned(), gap))) {
-        expect(pinProblems(withAddress(name, tag)), JSON.stringify(tag)).toEqual([`${name}: names ${names(pinned())}, not ${pinned()}`]);
+        expect(pinProblems(withAddress(name, tag)), JSON.stringify(tag)).toEqual(named.map((ref) => `${name}: names ${ref}, not ${pinned()}`));
       }
     }
   });
-  test.each(Object.keys(GAPS))("an HTML link at the pinned commit with a tab or a line break that changes nothing passes, in the %s", (name) => {
+  test.each(Object.keys(GAPS))("an HTML link at the pinned commit with a tab or a line break that changes nothing passes, where the text as written names the commit or nothing, in the %s", (name) => {
     for (const gap of GAPS[name]) {
-      for (const address of [`${SITE}/blob/${pinned()}/GLOSS${gap}ARY.md`, `${SITE}/tr${gap}ee/${pinned()}`, `https://github.com/BeniCheni/elen${gap}chus/tree/${pinned()}`, `${gap} ${SITE}/tree/${pinned()}${gap}`]) {
+      for (const address of [`${SITE}/blob/${pinned()}/GLOSS${gap}ARY.md`, `https://github.com/BeniCheni/elen${gap}chus/tree/${pinned()}`, `${gap} ${SITE}/tree/${pinned()}${gap}`]) {
         for (const tag of tags(name, address)) expect(pinProblems(withAddress(name, tag)), JSON.stringify(tag)).toEqual([]);
       }
+      // As it is written, this one stops at the tab or the line break, in a form this check does not know: a problem, as
+      // it was before #109's F27, though a browser opens the pinned commit.
+      for (const tag of tags(name, `${SITE}/tr${gap}ee/${pinned()}`)) expect(pinProblems(withAddress(name, tag)), JSON.stringify(tag)).toEqual([`${name}: names /tr, not ${pinned()}`]);
     }
   });
-  test.each(Object.keys(FILES))("an HTML link at the pinned commit is read to its value's end and no further, in the %s", (name) => {
-    for (const address of [`${SITE}/tree/${pinned()}`, `${SITE}/blob/${pinned()}/a b,c.md`, `${SITE}/blob/${pinned()}/GLOSSARY.md?x=a,b/../c`, `github:BeniCheni/elenchus#${pinned()}`]) {
+  test.each(Object.keys(FILES))("an HTML link at the pinned commit is read to its value's end by itself, and the text after it as it is written, in the %s", (name) => {
+    for (const address of [`${SITE}/blob/${pinned()}/a b,c.md`, `${SITE}/blob/${pinned()}/GLOSSARY.md?x=a,b/../c`, `github:BeniCheni/elenchus#${pinned()}`]) {
       const written = tags(name, address);
       expect(written.length).toBeGreaterThan(0);
       for (const tag of written) expect(pinProblems(withAddress(name, tag.replace(">x</a>", ">a/../b</a>"))), tag).toEqual([]);
     }
+    // A dot part in the link's own text, right after a ref and the closing quote with no space between, is a problem, as
+    // it was before #109's F27: the text is read as it is written, and there the address goes on to the next space.
+    const closed = tags(name, `${SITE}/tree/${pinned()}`);
+    expect(closed.length).toBeGreaterThan(0);
+    for (const tag of closed) {
+      expect(pinProblems(withAddress(name, tag)), tag).toEqual([]);
+      if (!tag.endsWith(">x</a>")) continue;
+      const quote = tag.includes('"') ? '"' : "'";
+      expect(pinProblems(withAddress(name, tag.replace(">x</a>", ">a/../b</a>"))), tag).toEqual([`${name}: names /tree/${pinned()}${quote}>a/.., not ${pinned()}`]);
+    }
     for (const tag of tags(name, `${SITE}/tree/main`)) expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names main, not ${pinned()}`]);
+  });
+
+  // `href=` and `src=` fit where no HTML tag stands, and what is taken for a value can hold more than one address. The
+  // text is read as it is written whatever is taken for a value, so an address after the first is read too. Each text
+  // holds an address at the pinned commit first and then one at the ref it is given. The manifest writes a double
+  // quote with a backslash, so it has the texts without one.
+  const two = (ref) => [`${SITE}/blob/${pinned()}/GLOSSARY.md`, `${SITE}/tree/${ref}`];
+  const TAKEN_FOR_A_VALUE = [
+    ['`href="` in a code span, then two Markdown links and a quoted word', (first, second) => `The \`href="\` attribute holds a link: [the glossary](${first}) and [the tree](${second}), "read whole".`],
+    ["`href='` in a code span, then two Markdown links and a quoted word", (first, second) => `The \`href='\` attribute holds a link: [the glossary](${first}) and [the tree](${second}), 'read whole'.`],
+    ['`src="` in a sentence, then two addresses and a quoted word', (first, second) => `Write src=" before the address: ${first} and ${second}, "read whole".`],
+    ["`src='` in a sentence, then two addresses and a quoted word", (first, second) => `Write src=' before the address: ${first} and ${second}, 'read whole'.`],
+    ['two addresses with a space between in one `href="…"`', (first, second) => `<a href="${first} ${second}">x</a>`],
+    ["two addresses with a space between in one `href='…'`", (first, second) => `<a href='${first} ${second}'>x</a>`],
+    ['two addresses with a space between in one `src="…"`', (first, second) => `<img src="${first} ${second}">`],
+    ["two addresses with a space between in one `data-href='…'`", (first, second) => `<a data-href='${first} ${second}'>x</a>`],
+  ];
+  const takenIn = (name) => TAKEN_FOR_A_VALUE.filter(([what]) => !(name === "manifest" && what.includes('"')));
+  test.each(Object.keys(FILES).flatMap((name) => takenIn(name).map(([what, text]) => [what, name, text])))("%s: the second address is read, in the %s", (_, name, text) => {
+    for (const ref of ["main", OTHER]) {
+      expect(pinProblems(withAddress(name, text(...two(ref)))), ref).toEqual([`${name}: names ${ref}, not ${pinned()}`]);
+    }
+    expect(pinProblems(withAddress(name, text(...two(pinned())))), "both at the pinned commit").toEqual([]);
   });
 
   // A comma, a quote, `]` or `}` right after the ref, with more of the address after it: a browser reads it into the
@@ -1052,13 +1089,14 @@ describe("the check fails when an address of elenchus names another ref, whateve
       expect(pinProblems(withAddress(name, address(pinned(), closer))), closer).toEqual([`${name}: names ${names(pinned(), closer)}, not ${pinned()}`]);
     }
   });
-  test.each(Object.keys(FILES))("the same in an HTML link, where the character is read as its code, in the %s", (name) => {
+  // The text as it is written names the ref with that character and what follows it up to the slash, and the value names all of it.
+  test.each(Object.keys(FILES))("the same in an HTML link, by the text as it is written and by the value, where the character is read as its code, in the %s", (name) => {
     let tried = 0;
     for (const [, closer] of closersIn(name)) {
       for (const tag of tags(name, `${SITE}/tree/${pinned()}${closer}x/y`)) {
         tried += 1;
         const code = `%${closer.charCodeAt(0).toString(16).toUpperCase()}`;
-        expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names /tree/${pinned()}${code}x/y, not ${pinned()}`]);
+        expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names /tree/${pinned()}${closer}x, not ${pinned()}`, `${name}: names /tree/${pinned()}${code}x/y, not ${pinned()}`]);
       }
     }
     expect(tried).toBeGreaterThan(0);
