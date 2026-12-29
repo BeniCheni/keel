@@ -7,6 +7,7 @@
 - **Sensitive paths:** `packages/core/**`, `apps/ios/**`, `packages/plugin-mln/**` for one new test, and `tools/ios/allowlist.txt` for the names that the new screen brings.
 - **Design rung:** done. Beni approved the opening screen on December 26, 2026, and its repaired states on December 27. They are phones 1 to 5 on the Pen page Screen · Repairs, and they win where an older page differs. This slice builds the layout and the words, not the picture.
 - **Written by:** the PM (Claude, Opus 5.6 Extra High, by Beni's word of 2026-12-26 for this sensitive-path plan), against `main` at `bd020d5`. The base of this spec's pull request is `561368b`. Between the two, no file under `packages/`, `apps/`, `schemas/`, `fixtures/`, `tools/ios/`, `tools/generators/`, `tools/acceptance/` or `tools/tripwire/` changed.
+- **Amended:** December 28, 2026, in the pull request that builds this slice, by Beni's ruling of that day ("Yes, on my iPhone"). The damaged file of criterion 12 is checked on Beni's iPhone and not in the iPhone Simulator. The Verification build gains a second switch for it, and this file joins criterion 8's list.
 - **Before the build:** PR #119, which brings keel's records into line with ruling 1 below, merges first. Without it ADR-0009 allows only one iOS slice beside Milestone 1, S91.
 - **Not in this repository:** the Pen page, because prototypes stay local, and the old draft named under The rule for the next date, which is the PM's first draft of this slice, of 2026-12-23. The build needs neither: the words, sizes, colours and places are all in this file.
 
@@ -284,7 +285,7 @@ In the row with the final valuation 2026-08-03 or 2026-12-02, both days of obser
 
   Every other S91 storage test stays as it is and passes. If a fourth one has to change, the builder stops and asks. The pull request shows both versions of the three.
 - `apps/ios/Keel`: the opening screen, its sentences in `Copy.swift`, the way to S91's page and back, and the button for a damaged or refused file, which opens that page.
-- In the Verification build only, which S91 made for runs on the iPhone, a way to start the app's clock at a chosen minute. It runs on from there. Its code stands behind the same build flag as S91's log, so the normal build has no such switch.
+- In the Verification build only, which S91 made for runs on the iPhone, two switches at the start of the app. One starts the app's clock at a chosen minute, and it runs on from there. The other damages the stored terms file, for criterion 12. Their code stands behind the same build flag as S91's log, so the normal build has neither.
 - Two new made-up terms files from the generator. `next-far.yaml` settles on 2026-05-22, allows no call for 48 months and has its first observation on 2030-05-22, so keel's engine accepts it. `next-two-dates.yaml` has a first observation with two candidates in 2028.
 - Those two files join the generator's manifest. `ParityTests.swift` pins the number of terms files at 33. It becomes 35, and the test also names the two new files, so none of the old ones can go missing.
 - One test in `packages/plugin-mln`, `next-date.test.ts`, that compares the rule with the engine.
@@ -340,7 +341,7 @@ Each is checked at the head of the pull request, with `KEEL_DATA_DIR` set to an 
 7. `node tools/verify/one.mjs copy` and `node tools/verify/one.mjs ios-inline` exit 0.
 8. The pull request changes nothing outside this list. The command below, on one line, exits 0 and prints nothing. It prints each file that is not on the list and exits 1. It also fails when the diff is empty or when `awk` cannot run.
 
-   `set -o pipefail; git diff --name-only origin/main...HEAD | awk '$0 !~ "^(packages/core/src/next/.|packages/core/src/index([.]test)?[.]ts$|packages/plugin-mln/src/next-date[.]test[.]ts$|apps/ios/Keel/([A-Za-z]+/)?[A-Za-z]+[.]swift$|apps/ios/Keel/Resources/core[.]js$|apps/ios/Keel[.]xcodeproj/project[.]pbxproj$|apps/ios/KeelCoreHost/(Sources|Tests)/[A-Za-z]+/[A-Za-z]+[.]swift$|apps/ios/bundle/oracle[.]mjs$|tools/acceptance/test/core-entry[.]test[.]mjs$|tools/ios/allowlist[.]txt$|tools/generators/terms/generate[.]mjs$|fixtures/synthetic/terms/(manifest[.]json|valid/next-(far|two-dates)[.]yaml)$|GLOSSARY[.]md$)" { print; bad = 1 } END { exit bad || NR == 0 }'`
+   `set -o pipefail; git diff --name-only origin/main...HEAD | awk '$0 !~ "^(packages/core/src/next/.|packages/core/src/index([.]test)?[.]ts$|packages/plugin-mln/src/next-date[.]test[.]ts$|apps/ios/Keel/([A-Za-z]+/)?[A-Za-z]+[.]swift$|apps/ios/Keel/Resources/core[.]js$|apps/ios/Keel[.]xcodeproj/project[.]pbxproj$|apps/ios/KeelCoreHost/(Sources|Tests)/[A-Za-z]+/[A-Za-z]+[.]swift$|apps/ios/bundle/oracle[.]mjs$|tools/acceptance/test/core-entry[.]test[.]mjs$|tools/ios/allowlist[.]txt$|tools/generators/terms/generate[.]mjs$|fixtures/synthetic/terms/(manifest[.]json|valid/next-(far|two-dates)[.]yaml)$|GLOSSARY[.]md$|docs/specs/s92-next-date[.]md$)" { print; bad = 1 } END { exit bad || NR == 0 }'`
 9. `node tools/tripwire/cli.mjs .` exits 0 with no output.
 10. The command below, on one line, prints `macos and verify passed` and exits 0. It exits 1 when either name is missing, is still running or did not succeed.
 
@@ -355,7 +356,7 @@ Each is checked at the head of the pull request, with `KEEL_DATA_DIR` set to an 
     - g. With the iPhone's time zone set to Tokyo, the days stay the same. With its calendar set to Buddhist, the date and the days stay the same too.
     - h. With the clock started at 11:58 PM on February 28, 2027 and `minimal.yaml` on screen, "Tomorrow" turns into "Today, Mar 1, 2027" while the app stays open. The same happens after a second start when the app is in the background at midnight.
     - i. The normal build shows the words for the day of the run, which the builder's comment gives with that date. After a forced quit and a new start, the opening screen comes back.
-12. The builder damages the stored file in the iPhone Simulator, and the pull request shows a picture of the result: Cannot be read, UNKNOWN, the sentence, and Import a terms file as the only button. Pressing it opens the list page, with S91's words about cloud providers above its import action. After a good import, the way back leads to the opening screen with the new file's date.
+12. Beni's check of a damaged file, on the iPhone, in the same run as criterion 11, with the Verification build and `minimal.yaml` stored. The app is started once with the switch that damages the stored file. The opening screen shows Cannot be read, UNKNOWN, the sentence, and Import a terms file as the only button. Pressing it opens the list page, with S91's words about cloud providers above its import action. After a good import, the way back leads to the opening screen with the new file's date. This criterion first asked for a picture from the iPhone Simulator. The machine that builds keel has none, and the Simulator may not keep a file's protection.
 
 ## Boundaries and mutants
 

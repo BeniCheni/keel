@@ -12,6 +12,8 @@
 		A91000000000000000000013 /* Copy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91000000000000000000023 /* Copy.swift */; };
 		A91000000000000000000014 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91000000000000000000024 /* AppModel.swift */; };
 		A91000000000000000000015 /* Verification.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91000000000000000000025 /* Verification.swift */; };
+		A91000000000000000000019 /* OpeningView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91000000000000000000029 /* OpeningView.swift */; };
+		A9100000000000000000001A /* Switches.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9100000000000000000002A /* Switches.swift */; };
 		A91000000000000000000016 /* core.js in Resources */ = {isa = PBXBuildFile; fileRef = A91000000000000000000026 /* core.js */; };
 		A91000000000000000000017 /* example-autocall.yaml in Resources */ = {isa = PBXBuildFile; fileRef = A91000000000000000000027 /* example-autocall.yaml */; };
 		A91000000000000000000018 /* KeelCoreHost in Frameworks */ = {isa = PBXBuildFile; productRef = A91000000000000000000032 /* KeelCoreHost */; };
@@ -24,6 +26,8 @@
 		A91000000000000000000023 /* Copy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Copy.swift; sourceTree = "<group>"; };
 		A91000000000000000000024 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		A91000000000000000000025 /* Verification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Verification.swift; sourceTree = "<group>"; };
+		A91000000000000000000029 /* OpeningView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpeningView.swift; sourceTree = "<group>"; };
+		A9100000000000000000002A /* Switches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Switches.swift; sourceTree = "<group>"; };
 		A91000000000000000000026 /* core.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = core.js; path = Keel/Resources/core.js; sourceTree = "<group>"; };
 		A91000000000000000000027 /* example-autocall.yaml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; name = "example-autocall.yaml"; path = ../../fixtures/synthetic/terms/valid/example-autocall.yaml; sourceTree = "<group>"; };
 		A91000000000000000000028 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -47,6 +51,7 @@
 			children = (
 				A91000000000000000000021 /* KeelApp.swift */,
 				A91000000000000000000022 /* RootView.swift */,
+				A91000000000000000000029 /* OpeningView.swift */,
 				A91000000000000000000023 /* Copy.swift */,
 				A91000000000000000000061 /* Snapshot */,
 				A91000000000000000000028 /* Info.plist */,
@@ -77,6 +82,7 @@
 			children = (
 				A91000000000000000000024 /* AppModel.swift */,
 				A91000000000000000000025 /* Verification.swift */,
+				A9100000000000000000002A /* Switches.swift */,
 			);
 			path = Snapshot;
 			sourceTree = "<group>";
@@ -166,6 +172,8 @@
 				A91000000000000000000013 /* Copy.swift in Sources */,
 				A91000000000000000000014 /* AppModel.swift in Sources */,
 				A91000000000000000000015 /* Verification.swift in Sources */,
+				A91000000000000000000019 /* OpeningView.swift in Sources */,
+				A9100000000000000000001A /* Switches.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

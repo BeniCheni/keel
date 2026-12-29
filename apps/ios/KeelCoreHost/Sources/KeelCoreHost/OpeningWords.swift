@@ -117,9 +117,14 @@ public struct OpeningWords: Equatable, Sendable {
     public var button: OpeningButton
     public var buttonTitle: String
 
+    /// The call status and its value, read as one.
+    public var callSpoken: String {
+        callLabel + " " + callValue
+    }
+
     /// What VoiceOver reads, in its order.
     public var spoken: [String] {
-        [above, tag, bigSpoken, days, callLabel + " " + callValue, sentence, buttonTitle].compactMap { $0 }
+        [above, tag, bigSpoken, days, callSpoken, sentence, buttonTitle].compactMap { $0 }
     }
 
     /// Everything a reader can see.

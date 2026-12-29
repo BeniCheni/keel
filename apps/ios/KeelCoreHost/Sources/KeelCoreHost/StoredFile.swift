@@ -195,14 +195,28 @@ public final class AppFlow {
     /// The New York day that the screen stands on. Nil when the clock gives no such day.
     public private(set) var day: String?
     private let core: ScreenCore?
-    private let clock: DayClock
+    private let clock: DayClock?
 
-    /// `core` is nil when the bundled core failed to start.
-    public init(store: SnapshotStore, core: ScreenCore?, clock: DayClock) {
+    /// `core` is nil when the bundled core failed to start. `clock` is nil when the app has no
+    /// clock that it may use: it then has no day, and shows no date.
+    public init(store: SnapshotStore, core: ScreenCore?, clock: DayClock?) {
         self.store = store
         self.core = core
         self.clock = clock
-        day = NewYorkDay.iso(at: clock.now())
+        day = today()
+    }
+
+    private func today() -> String? {
+        clock.flatMap { NewYorkDay.iso(at: $0.now()) }
+    }
+
+    /// The seconds from now to just after the clock's next whole minute, when `tick` is due.
+    /// New York's time is a whole number of minutes from Greenwich's, so its midnight is one of them.
+    public func untilNextMinute() -> Double {
+        guard let clock else { return 60 }
+        let seconds = clock.now().timeIntervalSince1970
+        let into = seconds - (seconds / 60).rounded(.down) * 60
+        return 60 - into + 0.05
     }
 
     /// Reads the stored file on the day that stands.
@@ -212,14 +226,14 @@ public final class AppFlow {
 
     /// The app starts or becomes active: the day is worked out again, and the file is read again.
     public func becameActive() {
-        day = NewYorkDay.iso(at: clock.now())
+        day = today()
         read()
     }
 
     /// Once a minute while the app is open. Returns whether the day changed.
     @discardableResult
     public func tick() -> Bool {
-        let now = NewYorkDay.iso(at: clock.now())
+        let now = today()
         guard now != day else { return false }
         day = now
         read()

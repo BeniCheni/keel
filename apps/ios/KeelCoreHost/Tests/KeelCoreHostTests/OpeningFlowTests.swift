@@ -188,6 +188,47 @@ final class OpeningFlowTests: XCTestCase {
         XCTAssertNil(shown.days)
     }
 
+    func testTheNextTickIsDueJustAfterTheClocksNextWholeMinute() throws {
+        let clock = try TestClock(local: "2026-08-31T23:59")
+        let flow = start(DeskFiling(), try Made.core(), clock)
+        XCTAssertEqual(flow.untilNextMinute(), 60.05, accuracy: 0.001)
+        clock.instant += 20
+        XCTAssertEqual(flow.untilNextMinute(), 40.05, accuracy: 0.001)
+        clock.instant += 39.5
+        XCTAssertEqual(flow.untilNextMinute(), 0.55, accuracy: 0.001)
+        // Waiting that long from any second of the minute before midnight lands in the new day.
+        for second in stride(from: 0.0, to: 60.0, by: 0.25) {
+            try clock.set(local: "2026-08-31T23:59")
+            clock.instant += second
+            XCTAssertEqual(NewYorkDay.iso(at: clock.now()), "2026-08-31")
+            clock.instant += flow.untilNextMinute()
+            XCTAssertEqual(NewYorkDay.iso(at: clock.now()), "2026-09-01", "\(second)")
+            XCTAssertLessThan(clock.now().timeIntervalSince(try XCTUnwrap(NewYorkDay.instant(local: "2026-09-01T00:00"))), 0.1)
+        }
+    }
+
+    func testAnAppWithNoClockHasNoDayAndShowsNoDate() throws {
+        let files = DeskFiling()
+        let good = start(files, try Made.core(), try TestClock(local: "2026-12-23T12:00"))
+        XCTAssertNotNil(good.importFile(bytes: try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", importedAt: "t1"))
+        let whole = files.state
+        let flow = AppFlow(store: SnapshotStore(folder: folder, files: files), core: try Made.core(), clock: nil)
+        flow.becameActive()
+        XCTAssertNil(flow.day)
+        XCTAssertFalse(flow.tick())
+        XCTAssertEqual(flow.untilNextMinute(), 60)
+        XCTAssertEqual(flow.state, .notReadable(coreFailed: true))
+        let shown = try words(flow)
+        XCTAssertEqual(shown.shown, [
+            "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+            "keel cannot read the stored terms file right now, so it shows no date.", "Whole term",
+        ])
+        XCTAssertEqual(shown.callSpoken, "Call status UNKNOWN")
+        // The file stays, and the next start with a clock shows its date.
+        XCTAssertEqual(files.state, whole)
+        XCTAssertEqual(try words(start(files, try Made.core(), try TestClock(local: "2026-12-23T12:00"))).big, "Mon, Mar 1, 2027")
+    }
+
     func testAClockStartedAtAChosenMinuteRunsOn() throws {
         let pace = TestClock(Date(timeIntervalSince1970: 1_000_000))
         let start = try XCTUnwrap(NewYorkDay.instant(local: "2027-02-28T23:58"))

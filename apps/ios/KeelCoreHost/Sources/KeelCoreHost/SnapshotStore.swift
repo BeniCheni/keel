@@ -99,11 +99,16 @@ public final class SnapshotStore {
     private let retired: URL
     private var removedForProtection = false
 
+    /// Where the stored terms file is, in a store's folder.
+    public static func termsFile(in folder: URL) -> URL {
+        folder.appendingPathComponent("active")
+    }
+
     public init(folder: URL, files: SnapshotFiling) {
         self.folder = folder
         self.files = files
         incoming = folder.appendingPathComponent("incoming")
-        active = folder.appendingPathComponent("active")
+        active = SnapshotStore.termsFile(in: folder)
         record = folder.appendingPathComponent("record.json")
         staging = folder.appendingPathComponent("staging", isDirectory: true)
         rollback = folder.appendingPathComponent("rollback", isDirectory: true)

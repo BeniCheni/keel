@@ -1,22 +1,38 @@
 import Foundation
 import KeelCoreHost
 
+/// The pages that the opening screen leads to.
+enum Page: Hashable {
+    case list
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var rows: [ScreenRow] = []
+    /// The opening screen's words. Nil when nothing is stored: the app then opens on the list page.
+    @Published var opening: OpeningWords?
+    @Published var path: [Page] = []
     @Published var picking = false
     let title: String
     private let copy = Copy.screen
-    private let store: SnapshotStore
-    private var session: CoreSession?
-    private var screen = ScreenModel()
+    private let flow: AppFlow
+    private var started = false
 
     init(store: SnapshotStore = SnapshotStore(folder: AppModel.folder(), files: FoundationFiling())) {
-        self.store = store
         title = copy.title
-        launch()
-        reloadStored()
+        let session = AppModel.launch()
+        Switches.damage(in: AppModel.folder())
+        flow = AppFlow(store: store, core: session, clock: Switches.clock())
+        flow.becameActive()
         refresh()
+        started = true
+        // Once a minute while the app is open, just after each whole minute of its clock.
+        Task { [weak self] in
+            while let wait = self?.flow.untilNextMinute() {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                self?.minutePassed()
+            }
+        }
     }
 
     func finishPick(_ result: Result<[URL], Error>) {
@@ -31,7 +47,22 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func launch() {
+    /// The app became active: the day is worked out again, and the stored file is read again.
+    func becameActive() {
+        flow.becameActive()
+        refresh()
+    }
+
+    private func minutePassed() {
+        if flow.tick() { refresh() }
+    }
+
+    /// Whole term, and Import a terms file: both open the list page.
+    func openList() {
+        path = [.list]
+    }
+
+    private static func launch() -> CoreSession? {
         let count = UserDefaults.standard.integer(forKey: "keel.launch.count") + 1
         UserDefaults.standard.set(count, forKey: "keel.launch.count")
         guard let coreURL = Bundle.main.url(forResource: "core", withExtension: "js"),
@@ -42,34 +73,11 @@ final class AppModel: ObservableObject {
               let exampleText = String(data: example, encoding: .utf8),
               let measured = try? Timing.measure(bundleSource: source, exampleText: exampleText)
         else {
-            return
+            return nil
         }
-        session = measured.1
         let pid = ProcessInfo.processInfo.processIdentifier
         print(LaunchLog.line(count: count, pid: pid, sample: measured.0))
-    }
-
-    private func reloadStored() {
-        guard let stored = store.activeTerms(), let text = String(data: stored.bytes, encoding: .utf8) else { return }
-        guard let session else {
-            screen.active = ActiveDocument(name: stored.name, importedAt: stored.importedAt)
-            screen.failure = .core
-            return
-        }
-        do {
-            let loaded = try ScreenDecode.load(try session.screenJSON(text: text, file: stored.name, today: today()))
-            switch loaded {
-            case .invalid(let diagnostics):
-                screen.active = ActiveDocument(name: stored.name, importedAt: stored.importedAt)
-                screen.failure = .invalid(diagnostics)
-            case .valid(let summary, let schedule):
-                screen.active = ActiveDocument(name: stored.name, importedAt: stored.importedAt, summary: summary, schedule: schedule)
-                screen.failure = nil
-            }
-        } catch {
-            screen.active = ActiveDocument(name: stored.name, importedAt: stored.importedAt)
-            screen.failure = .core
-        }
+        return measured.1
     }
 
     private func importURL(_ url: URL) {
@@ -90,54 +98,39 @@ final class AppModel: ObservableObject {
     }
 
     private func accept(bytes: Data, name: String) {
-        guard let text = String(data: bytes, encoding: .utf8) else {
-            show(.utf8)
-            return
-        }
-        guard let session else {
-            show(.core)
-            return
-        }
-        let loaded: EngineLoad
-        do {
-            loaded = try ScreenDecode.load(try session.screenJSON(text: text, file: name, today: today()))
-        } catch {
-            show(.core)
-            return
-        }
-        switch loaded {
-        case .invalid(let diagnostics):
-            show(.invalid(diagnostics))
-        case .valid(let summary, let schedule):
-            let importedAt = ISO8601DateFormatter().string(from: Date())
-            switch store.importFile(bytes: bytes, name: name, importedAt: importedAt) {
-            case .failed:
-                show(.store)
-            case .stored(let seal):
-                screen.active = ActiveDocument(name: name, importedAt: importedAt, summary: summary, schedule: schedule)
-                screen.failure = nil
-                refresh()
-                VerificationLog.record(bytes: bytes, seal: seal)
-            }
+        let importedAt = ISO8601DateFormatter().string(from: Date())
+        if let seal = flow.importFile(bytes: bytes, name: name, importedAt: importedAt) {
+            refresh()
+            VerificationLog.record(bytes: bytes, seal: seal)
+        } else {
+            refresh()
+            recordStored()
         }
     }
 
     private func show(_ kind: FailureKind) {
-        let stored = store.activeTerms()
-        screen.showFailure(kind, storedTerms: stored)
+        flow.fail(kind)
         refresh()
-        if let stored {
-            VerificationLog.record(bytes: stored.bytes, seal: stored.seal)
+        recordStored()
+    }
+
+    private func recordStored() {
+        if case .ready(let file) = flow.state {
+            VerificationLog.record(bytes: file.terms.bytes, seal: file.terms.seal)
         }
     }
 
-    /// The New York day, whatever the iPhone is set to. Without it the core gives no next date.
-    private func today() -> String {
-        NewYorkDay.iso(at: Date()) ?? String()
-    }
-
     private func refresh() {
-        rows = ScreenRender.rows(model: screen, copy: copy)
+        rows = flow.listRows(copy: copy, stored: Copy.stored, words: Copy.next)
+        let had = opening != nil
+        opening = flow.openingWords(copy: Copy.next, stored: Copy.stored)
+        if opening == nil {
+            // Nothing is stored, so the list page is the first page again.
+            path = []
+        } else if started && !had {
+            // A first import: the list page stays in front, and its way back leads to the opening screen.
+            path = [.list]
+        }
     }
 
     private static func folder() -> URL {
