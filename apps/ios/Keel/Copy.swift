@@ -91,7 +91,7 @@ enum Copy {
         copy.tagAdvisor = "Unverified: advisor"
         copy.tagUser = "Unverified: your own entry"
         copy.tagAssumed = "Unverified: assumed"
-        copy.callLabel = "Call status"
+        copy.callLabel = "Call status:"
         copy.notCalled = "NOT CALLED"
         copy.unknown = "UNKNOWN"
         copy.sentenceNotCalled = "The first observation date has not come yet."

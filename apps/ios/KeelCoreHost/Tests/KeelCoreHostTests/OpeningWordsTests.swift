@@ -60,7 +60,7 @@ final class OpeningWordsTests: XCTestCase {
         XCTAssertEqual(shown.big, "Mon, Mar 1, 2027")
         XCTAssertEqual(shown.bigSpoken, "Monday, March 1, 2027")
         XCTAssertEqual(shown.days, "In 68 days")
-        XCTAssertEqual(shown.callLabel, "Call status")
+        XCTAssertEqual(shown.callLabel, "Call status:")
         XCTAssertEqual(shown.callValue, "UNKNOWN")
         XCTAssertTrue(shown.callIsUnknown)
         XCTAssertEqual(shown.sentence, "No closes yet, so keel cannot tell if the note was called.")
@@ -68,11 +68,11 @@ final class OpeningWordsTests: XCTestCase {
         XCTAssertEqual(shown.buttonTitle, "Whole term")
         // VoiceOver's order: the line above, the tag, the date in full, the days, the call status, the sentence, the button.
         XCTAssertEqual(shown.spoken, [
-            "Next observation date", "ESTIMATE", "Monday, March 1, 2027", "In 68 days", "Call status UNKNOWN",
+            "Next observation date", "ESTIMATE", "Monday, March 1, 2027", "In 68 days", "Call status: UNKNOWN",
             "No closes yet, so keel cannot tell if the note was called.", "Whole term",
         ])
         XCTAssertEqual(shown.shown, [
-            "Next observation date", "ESTIMATE", "Mon, Mar 1, 2027", "In 68 days", "Call status", "UNKNOWN",
+            "Next observation date", "ESTIMATE", "Mon, Mar 1, 2027", "In 68 days", "Call status:", "UNKNOWN",
             "No closes yet, so keel cannot tell if the note was called.", "Whole term",
         ])
     }
@@ -92,7 +92,7 @@ final class OpeningWordsTests: XCTestCase {
         XCTAssertEqual(today.callValue, "UNKNOWN")
         XCTAssertEqual(today.sentence, "No closes for today yet, so keel cannot tell if the note is called.")
         XCTAssertEqual(today.spoken[2], "Today, September 1, 2026")
-        XCTAssertEqual(today.spoken[3], "Call status UNKNOWN")
+        XCTAssertEqual(today.spoken[3], "Call status: UNKNOWN")
 
         for (count, text) in [(2, "In 2 days"), (68, "In 68 days"), (999, "In 999 days"), (1000, "In 1,000 days"), (1206, "In 1,206 days"), (1246, "In 1,246 days"), (1234567, "In 1,234,567 days")] {
             XCTAssertEqual(words(settled("2030-05-22", count)).days, text)
@@ -326,7 +326,7 @@ final class OpeningWordsTests: XCTestCase {
         ]
         for (call, value, sentence) in sentences {
             let shown = words(settled("2027-03-01", 68), call: call)
-            XCTAssertEqual(shown.callLabel, "Call status")
+            XCTAssertEqual(shown.callLabel, "Call status:")
             XCTAssertEqual(shown.callValue, value)
             XCTAssertEqual(shown.callIsUnknown, value == "UNKNOWN")
             XCTAssertEqual(shown.sentence, sentence)
@@ -363,7 +363,7 @@ final class OpeningWordsTests: XCTestCase {
         XCTAssertNil(shown.days)
         XCTAssertEqual(shown.callValue, "UNKNOWN")
         XCTAssertEqual(shown.sentence, "No closes yet, so keel cannot tell if the note was called.")
-        XCTAssertEqual(shown.spoken, ["These terms have", "No later date", "Call status UNKNOWN", shown.sentence, "Whole term"])
+        XCTAssertEqual(shown.spoken, ["These terms have", "No later date", "Call status: UNKNOWN", shown.sentence, "Whole term"])
     }
 
     func testAStoredFileThatCannotBeShown() throws {
@@ -386,7 +386,7 @@ final class OpeningWordsTests: XCTestCase {
             XCTAssertEqual(shown.sentence, sentence)
             XCTAssertEqual(shown.button, button)
             XCTAssertEqual(shown.buttonTitle, title)
-            XCTAssertEqual(shown.spoken, ["The stored terms file", "Cannot be read", "Call status UNKNOWN", sentence, title])
+            XCTAssertEqual(shown.spoken, ["The stored terms file", "Cannot be read", "Call status: UNKNOWN", sentence, title])
             XCTAssertFalse(shown.shown.contains { $0.contains("202") || $0.contains("NOT CALLED") })
         }
         // Nothing stored: the app opens on the list page.

@@ -220,10 +220,10 @@ final class OpeningFlowTests: XCTestCase {
         XCTAssertEqual(flow.state, .notReadable(coreFailed: true))
         let shown = try words(flow)
         XCTAssertEqual(shown.shown, [
-            "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+            "The stored terms file", "Cannot be read", "Call status:", "UNKNOWN",
             "keel cannot read the stored terms file right now, so it shows no date.", "Whole term",
         ])
-        XCTAssertEqual(shown.callSpoken, "Call status UNKNOWN")
+        XCTAssertEqual(shown.callSpoken, "Call status: UNKNOWN")
         // The file stays, and the next start with a clock shows its date.
         XCTAssertEqual(files.state, whole)
         XCTAssertEqual(try words(start(files, try Made.core(), try TestClock(local: "2026-12-23T12:00"))).big, "Mon, Mar 1, 2027")
@@ -275,7 +275,7 @@ final class OpeningFlowTests: XCTestCase {
             XCTAssertEqual(locked.state, .notReadable(coreFailed: false))
             let shown = try words(locked)
             XCTAssertEqual(shown.shown, [
-                "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+                "The stored terms file", "Cannot be read", "Call status:", "UNKNOWN",
                 "keel cannot read the stored terms file right now, so it shows no date.", "Whole term",
             ])
             XCTAssertEqual(shown.button, .wholeTerm)
@@ -301,7 +301,7 @@ final class OpeningFlowTests: XCTestCase {
         files.state.files[active.path]?.data = try Made.fixture("invalid/missing-required-top.yaml")
         let refused = try words(start(files, core, clock))
         XCTAssertEqual(refused.shown, [
-            "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+            "The stored terms file", "Cannot be read", "Call status:", "UNKNOWN",
             "The stored terms file is not valid in this build, so keel shows no date.", "Import a terms file",
         ])
         XCTAssertEqual(refused.button, .importFile)
@@ -311,7 +311,7 @@ final class OpeningFlowTests: XCTestCase {
         let damaged = start(files, core, clock)
         let shown = try words(damaged)
         XCTAssertEqual(shown.shown, [
-            "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+            "The stored terms file", "Cannot be read", "Call status:", "UNKNOWN",
             "The stored terms file is damaged, so keel shows no date.", "Import a terms file",
         ])
         XCTAssertEqual(shown.button, .importFile)
@@ -357,7 +357,7 @@ final class OpeningFlowTests: XCTestCase {
                     XCTAssertTrue(flow.tick(), label)
                 }
                 let shown = try words(flow)
-                XCTAssertEqual(shown.shown, ["The stored terms file", "Cannot be read", "Call status", "UNKNOWN", sentence, shown.buttonTitle], "\(label) \(wake)")
+                XCTAssertEqual(shown.shown, ["The stored terms file", "Cannot be read", "Call status:", "UNKNOWN", sentence, shown.buttonTitle], "\(label) \(wake)")
                 XCTAssertEqual(shown.button, button, "\(label) \(wake)")
                 XCTAssertNil(shown.tag, "\(label) \(wake)")
                 XCTAssertNil(shown.days, "\(label) \(wake)")

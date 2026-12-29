@@ -117,12 +117,12 @@ struct OpeningBlock: View {
     private func tagView(_ tag: String) -> some View {
         let label = Text(tag).font(.system(size: sizes.small)).foregroundStyle(Paint.quiet)
         if words.tagIsEstimate {
-            // An estimate stands in a dashed outline.
+            // An estimate stands in a dashed outline with fully rounded ends.
             label
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 3)
+                    Capsule()
                         .strokeBorder(Paint.estimate, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
                 )
         } else {
@@ -170,7 +170,7 @@ struct OpeningBlock: View {
                     minWidth: words.button == .importFile ? Fit.importWidth : Fit.wholeTermWidth,
                     minHeight: Fit.buttonHeight
                 )
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Paint.outline, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Paint.outline, lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
