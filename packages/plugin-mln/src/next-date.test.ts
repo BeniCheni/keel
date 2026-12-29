@@ -899,8 +899,13 @@ function askedDays(made: Made): number[] {
 
 type CallRule = (terms: Terms, today: string) => boolean;
 
+/** Call note `index`, the same note at every call. */
+function callDraw(index: number, counts: { drawn: number; refused: number }): Drawn {
+  return drawUntilLoaded(6203 * 7919 + index * 104729, (random) => callNote(random, index), counts);
+}
+
 function callCase(index: number, counts: CallCounts, notCalledBy: CallRule): void {
-  const { made, terms } = drawUntilLoaded(6203 * 7919 + index * 104729, (random) => callNote(random, index), counts);
+  const { made, terms } = callDraw(index, counts);
   counts.notes += 1;
   counts.made[made.made] = (counts.made[made.made] ?? 0) + 1;
   if (made.list) counts.withList += 1;
@@ -1011,5 +1016,41 @@ describe("NOT CALLED and the engine's live, without closes", () => {
     expect(withList).toBeGreaterThan(0);
     expect(withoutList).toBeGreaterThan(0);
     expect(failing(() => false)).toEqual(provenLive);
+  });
+
+  test("control: a rule that is silent on the day before the first observation field fails", () => {
+    // The first exception excuses a day only from the first observation field's own day on. The control above
+    // compares whole notes, so a day that is wrongly excused could hide behind the other days of its note. Here the
+    // rule differs on one day only: the day before the field's day, where it does not say NOT CALLED. It must fail in
+    // exactly the notes where the engine says live on that day and the rule itself says NOT CALLED.
+    const CONTROL_NOTES = 48;
+    const expected: number[] = [];
+    const failed: number[] = [];
+    let listStillAhead = 0;
+    for (let index = 0; index < CONTROL_NOTES; index += 1) {
+      const { made, terms } = callDraw(index, emptyCall());
+      const field = daysOf(made.first);
+      const fieldDay = field.length === 1 ? (field[0] as number) : null;
+      const before = fieldDay === null ? null : isoAt(fieldDay - 1);
+      if (fieldDay !== null && before !== null) {
+        const engine = evaluateNote(terms, nyse, [], before);
+        const live = engine.kind === "evaluated" && engine.status === "live";
+        if (live && ruleNotCalled(terms, before)) {
+          expected.push(index);
+          // The notes in which an exception that began one day early would excuse that day.
+          const firstListed = made.list ? daysOf(made.listed[0] as Given) : [];
+          if (firstListed.length > 0 && firstListed.every((day) => day >= fieldDay)) listStillAhead += 1;
+        }
+      }
+      const silent: CallRule = (note, today) => today !== before && ruleNotCalled(note, today);
+      try {
+        callCase(index, emptyCall(), silent);
+      } catch {
+        failed.push(index);
+      }
+    }
+    print(`control, the day before the first observation field: ${expected.length} of the first ${CONTROL_NOTES} call notes fail, ${listStillAhead} of them with the first listed observation still ahead`);
+    expect(listStillAhead).toBeGreaterThan(0);
+    expect(failed).toEqual(expected);
   });
 });
