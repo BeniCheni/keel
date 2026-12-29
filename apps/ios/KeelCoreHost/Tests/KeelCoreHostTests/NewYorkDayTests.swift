@@ -34,6 +34,22 @@ final class NewYorkDayTests: XCTestCase {
         }
     }
 
+    func testTheDayIsNewYorksAroundBothClockChanges() throws {
+        // The clocks go forward on 2027-03-14 and back on 2027-11-07. Before and after each, midnight in New York
+        // is at 05:00 or at 04:00 in Greenwich, and through the rest of November it is at 05:00.
+        let changes: [(stamp: String, day: String)] = [
+            ("2027-03-14T04:59:59Z", "2027-03-13"), ("2027-03-14T05:00:00Z", "2027-03-14"),
+            ("2027-03-15T03:59:59Z", "2027-03-14"), ("2027-03-15T04:00:00Z", "2027-03-15"),
+            ("2027-11-07T03:59:59Z", "2027-11-06"), ("2027-11-07T04:00:00Z", "2027-11-07"),
+            ("2027-11-08T04:00:00Z", "2027-11-07"), ("2027-11-08T04:59:59Z", "2027-11-07"), ("2027-11-08T05:00:00Z", "2027-11-08"),
+            ("2027-11-30T04:59:59Z", "2027-11-29"), ("2027-11-30T05:00:00Z", "2027-11-30"),
+            ("2027-12-01T04:59:59Z", "2027-11-30"), ("2027-12-01T05:00:00Z", "2027-12-01"),
+        ]
+        for change in changes {
+            XCTAssertEqual(NewYorkDay.iso(at: try instant(change.stamp)), change.day, change.stamp)
+        }
+    }
+
     func testTheDeviceZoneAndCalendarDoNotChangeTheDay() throws {
         let host = try hostBinary()
         var ownDayDiffers = 0

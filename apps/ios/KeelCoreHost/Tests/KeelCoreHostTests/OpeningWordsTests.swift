@@ -87,11 +87,11 @@ final class OpeningWordsTests: XCTestCase {
 
         let today = words(settled("2026-09-01", 0), call: .noClosesToday)
         XCTAssertEqual(today.big, "Today, Sep 1, 2026")
-        XCTAssertEqual(today.bigSpoken, "Today, September 1, 2026")
+        XCTAssertEqual(today.bigSpoken, "Today, Tuesday, September 1, 2026")
         XCTAssertNil(today.days)
         XCTAssertEqual(today.callValue, "UNKNOWN")
         XCTAssertEqual(today.sentence, "No closes for today yet, so keel cannot tell if the note is called.")
-        XCTAssertEqual(today.spoken[2], "Today, September 1, 2026")
+        XCTAssertEqual(today.spoken[2], "Today, Tuesday, September 1, 2026")
         XCTAssertEqual(today.spoken[3], "Call status: UNKNOWN")
 
         for (count, text) in [(2, "In 2 days"), (68, "In 68 days"), (999, "In 999 days"), (1000, "In 1,000 days"), (1206, "In 1,206 days"), (1246, "In 1,246 days"), (1234567, "In 1,234,567 days")] {

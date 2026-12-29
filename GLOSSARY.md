@@ -66,9 +66,9 @@ nothing infers it.
 
 **Next date**:
 The earliest of a **note**'s **observation dates**, its final valuation date and its maturity date
-that is today or later, as the terms give it. keel shows it with its **term status** when the date
-is one single day, and says so when it is **not settled** or when the dates clash. Today counts as
-ahead, and no **close** is read to find it.
+that is today or later, as the terms give it or keel's schedule estimates it. keel shows it with
+its **term status** when the date is one single day, and says so when it is **not settled** or when
+the dates clash. Today counts as ahead, and no **close** is read to find it.
 
 **Possible day**:
 A day on which one of a **note**'s dates can fall, given the order that the dates keep: the day

@@ -131,6 +131,10 @@ final class FileStateTests: XCTestCase {
         let damages: [(String, (DeskFiling) -> Void)] = [
             ("bytes that are not text", { $0.state.files[self.active.path]?.data = Data([0xFF, 0xFE, 0x00, 0x80]) }),
             ("a broken record", { $0.state.files[self.record.path]?.data = Data("{".utf8) }),
+            // A record that is whole JSON and lacks one of its two fields is broken too.
+            ("a record without its import time", { $0.state.files[self.record.path]?.data = Data(#"{"name":"minimal.yaml"}"#.utf8) }),
+            ("a record without its name", { $0.state.files[self.record.path]?.data = Data(#"{"importedAt":"t1"}"#.utf8) }),
+            ("a record whose import time is no text", { $0.state.files[self.record.path]?.data = Data(#"{"name":"minimal.yaml","importedAt":1}"#.utf8) }),
         ]
         for (label, damage) in damages {
             let files = DeskFiling()
@@ -185,12 +189,19 @@ final class FileStateTests: XCTestCase {
         XCTAssertEqual(rows.map(\.text), plainPage(with: lines))
         XCTAssertFalse(rows.contains { $0.role == "failure" || $0.role == "arrived" })
         XCTAssertFalse(rows.map(\.text).contains(copy.noFile))
-        // After a failed import, its message has S91's place and the sentence says what is stored.
+        // After a failed import, its message has S91's place. The stored file keeps its message and line
+        // numbers, and a sentence before them says that they are about the stored file.
         flow.fail(.read)
         let after = flow.listRows(copy: copy, stored: stored, words: Copy.next)
         XCTAssertEqual(after.filter { $0.role == "failure" }.map(\.text), [copy.failureRead])
-        XCTAssertEqual(after.filter { $0.role == "stored" }.map(\.text), [stored.refused])
+        XCTAssertEqual(after.filter { $0.role == "stored" }.map(\.text), [stored.refused] + lines)
+        XCTAssertEqual(after.map(\.text), plainPage(with: [stored.refused] + lines, failure: .read))
         XCTAssertFalse(after.map(\.text).contains(copy.noFile))
+        // A refused import has line numbers of its own, in S91's place, and the stored file's stay under the sentence.
+        XCTAssertNil(flow.importFile(bytes: try fixture("invalid/missing-required-top.yaml"), name: "bad.yaml", importedAt: "t2"))
+        let twice = flow.listRows(copy: copy, stored: stored, words: Copy.next)
+        XCTAssertEqual(twice.filter { $0.role == "failure" }.map(\.text), lines)
+        XCTAssertEqual(twice.filter { $0.role == "stored" }.map(\.text), [stored.refused] + lines)
     }
 
     func testWhenTheCoreFailsToRunTheFileStaysAndThePageSaysSo() throws {

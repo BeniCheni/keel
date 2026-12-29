@@ -215,7 +215,7 @@ public enum Opening {
             words.tagIsEstimate = settled.source == .estimate
             if settled.daysAway == 0 {
                 words.big = Fill.of(copy.todayFormat, [DateWords.short(settled.date, copy)])
-                words.bigSpoken = Fill.of(copy.todayFormat, [DateWords.long(settled.date, copy)])
+                words.bigSpoken = Fill.of(copy.todayFormat, [DateWords.spoken(settled.date, copy)])
             } else {
                 words.big = DateWords.withWeekday(settled.date, copy)
                 words.bigSpoken = DateWords.spoken(settled.date, copy)

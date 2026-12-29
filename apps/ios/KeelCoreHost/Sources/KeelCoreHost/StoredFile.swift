@@ -119,8 +119,8 @@ public enum ListPage {
         case .damaged(let refused):
             if let refused {
                 // S91's own message and line numbers. After a failed import, whose message has
-                // S91's place, the sentence says which words are about the stored file.
-                inPlace = failure == nil ? failureLines(.invalid(refused), copy: copy) : [stored.refused]
+                // S91's place, a sentence before them says that these words are about the stored file.
+                inPlace = (failure == nil ? [] : [stored.refused]) + failureLines(.invalid(refused), copy: copy)
             } else {
                 inPlace = [stored.damaged]
             }

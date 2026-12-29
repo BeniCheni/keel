@@ -144,6 +144,21 @@ final class OpeningFlowTests: XCTestCase {
         XCTAssertFalse(flow.tick())
     }
 
+    func testAClockThatGoesBackADayTakesTheScreenBackToo() throws {
+        // The day is the clock's in either direction: an iPhone's clock can be set back.
+        let (flow, clock, _) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-09-01T00:00")
+        XCTAssertEqual(flow.day, "2026-09-01")
+        XCTAssertEqual(try words(flow).big, "Today, Sep 1, 2026")
+        try clock.set(local: "2026-08-31T23:59")
+        XCTAssertTrue(flow.tick())
+        XCTAssertEqual(flow.day, "2026-08-31")
+        let shown = try words(flow)
+        XCTAssertEqual(shown.big, "Tue, Sep 1, 2026")
+        XCTAssertEqual(shown.days, "Tomorrow")
+        XCTAssertEqual(shown.callValue, "NOT CALLED")
+        XCTAssertFalse(flow.tick())
+    }
+
     func testMidnightWhileTheAppIsInTheBackground() throws {
         let (flow, clock, files) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-08-31T23:59")
         let before = try words(flow)
@@ -407,6 +422,13 @@ final class OpeningFlowTests: XCTestCase {
         XCTAssertEqual(oneFile.next.leftOut, 1)
         XCTAssertEqual(one.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.last?.text,
                        "1 observation date after the final valuation is left out.")
+
+        // Two dates left out are counted with the words for several.
+        let (two, _, _) = try opened(try Made.minimal(finalValuation: "2030-09-03"), name: "minimal.yaml", at: "2026-12-23T12:00")
+        guard case .ready(let twoFile) = two.state else { return XCTFail("\(two.state)") }
+        XCTAssertEqual(twoFile.next.leftOut, 2)
+        XCTAssertEqual(two.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.last?.text,
+                       "2 observation dates after the final valuation are left out.")
     }
 
     func testAFileWithoutAFinalValuationDateSaysSoOnTheListPage() throws {
@@ -428,6 +450,23 @@ final class OpeningFlowTests: XCTestCase {
         guard case .ready(let givenFile) = given.state else { return XCTFail("\(given.state)") }
         XCTAssertEqual(given.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next),
                        ScreenRender.rows(model: ScreenModel(active: givenFile.document), copy: Copy.screen))
+
+        // A file that gives two days for it does give it: the line stands only for a date that is not given.
+        let marked = try Made.minimal(replacing: "schema: mln-terms/0.1", with: "schema: mln-terms/0.2")
+        let block = [
+            "  final_valuation:", "    status: conflict", "    candidates:",
+            "      - value: 2030-12-02", "        status: primary", "        source: supplement",
+            "      - value: 2030-12-04", "        status: user", "  maturity:", "",
+        ].joined(separator: "\n")
+        let text = String(decoding: marked, as: UTF8.self)
+        XCTAssertEqual(text.components(separatedBy: "  maturity:\n").count, 2)
+        let conflict = Data(text.replacingOccurrences(of: "  maturity:\n", with: block).utf8)
+        let (both, _, _) = try opened(conflict, name: "minimal.yaml", at: "2026-12-23T12:00")
+        guard case .ready(let bothFile) = both.state else { return XCTFail("\(both.state)") }
+        XCTAssertEqual(bothFile.next.dates.first { $0.ref.what == .finalValuation }?.given, "conflict")
+        // Its later day leaves one date of keel's schedule out, and that is the only line under the schedule.
+        let notes = both.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.id.contains("-note-") }.map(\.text)
+        XCTAssertEqual(notes, ["1 observation date after the final valuation is left out."])
     }
 
     func testAnAnswerThatThisBuildCannotReadIsNotShownAsAnother() throws {
