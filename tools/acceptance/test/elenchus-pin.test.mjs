@@ -49,8 +49,9 @@ import { describe, expect, test } from "vitest";
 // main. So each such value is also read whole and by itself, without its tabs and line breaks,
 // with the characters this test stops at elsewhere written as their codes, and with nothing cut
 // off its end: a full stop that ends a value is a part of the address. A value is one that stands
-// in a tag (LINK_VALUE below). The text is still read as it is written, that value included: a
-// value can hold a second address, and `href=` in a path or in a sentence opens none.
+// in a tag, past any `<` or `>` in an earlier attribute's quoted value (LINK_VALUE below). The
+// text is still read as it is written, that value included: a value can hold a second address,
+// and `href=` in a path or in a sentence opens none.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -66,9 +67,11 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 // A browser resolves a `.` part between the two, written out or as `%2e`, before it asks, so that is read as one slash.
 const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+(?:(?:\.|%2e)\/+)*elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
 // The value of an `href` or a `src` in an HTML tag: in double quotes, in single quotes, or bare up to a space or the tag's
-// end, where a quote inside a bare value is a part of it. The name stands in a tag: after `<`, a letter and anything but `<`
-// or `>`, and right after a space, a quote or a slash. So `src=` in a path or a sentence is none, and neither is `data-href`.
-const LINK_VALUE = /(?<=<[a-z][^<>]*[\s"'/])(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*))/gi;
+// end, where a quote inside a bare value is a part of it. The name stands in a tag, right after a space, a quote or a slash.
+// What stands between the tag's `<` with its letter and the name is read in two ways, and either is enough: anything but
+// `<` or `>`, or attributes whose quoted values may hold `<` and `>`, as in `<a title="a>b" href="…">`. So `src=` in a
+// path or a sentence is none, and neither is `data-href`.
+const LINK_VALUE = /(href|src)(?<=<[a-z](?:[^<>]*[\s"'/]|(?:"[^"]*"|'[^']*'|[^<>"'])*(?:[\s/]|(?<=["'])))(?:href|src))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*))/gi;
 // What a browser reads such a value as: without its tabs and line breaks, and without the spaces and control characters
 // around it. The characters at which ADDRESS stops are then written as their codes, so that the value is read to its end.
 const STOP = /[\s)`'"<>\]},]/g;
@@ -1113,6 +1116,23 @@ describe("the check fails when an address of elenchus names another ref, whateve
       for (const tag of written) expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names ${names}, not ${pinned()}`]);
       expect(pinProblems(withAddress(name, `See ${SITE}/tree/${pinned()}${end}`)), end).toEqual([]);
     }
+  });
+  // A browser reads `<` and `>` inside a quoted value as a part of that value, so the tag goes on past them to the `href`.
+  // Each address opens main, and as it is written it stops at its space, at the pinned commit: the value alone names it.
+  test.each(Object.keys(FILES))("an HTML link after another attribute whose quoted value holds a less-than or a greater-than sign is read, in the %s", (name) => {
+    const address = `${SITE}/blob/${pinned()}/a b/../../main/a.md`;
+    const before = ["title='a>b'", "title='a<b'", "title='<b>' class='c>d'", "title='a>b'/", ...(name === "manifest" ? [] : ['title="a>b"', 'title="a<b"', 'title="it\'s > that"'])];
+    for (const attribute of before) {
+      for (const tag of [`<a ${attribute} href='${address}'>x</a>`, `<img ${attribute} src='${address}'>`, `<a ${attribute}href='${address}'>x</a>`]) {
+        expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names /blob/${pinned()}/a%20b/../../main/a.md, not ${pinned()}`]);
+        expect(pinProblems(withAddress(name, tag.replace("/a b/../../main/a.md", "/a b/c.md"))), tag).toEqual([]);
+      }
+    }
+    // A quote with no partner before the name: the tag is still one, by the first way of reading it.
+    const unpaired = `<a title=it's href='${address}'>x</a>`;
+    expect(pinProblems(withAddress(name, unpaired)), unpaired).toEqual([`${name}: names /blob/${pinned()}/a%20b/../../main/a.md, not ${pinned()}`]);
+    // Outside a tag such signs open none: the text is read as it is written alone, and stops at the space.
+    for (const text of [`a > b, href='${address}'`, `"a>b" href='${address}'`, `<3 "a>b" href='${address}'`]) expect(pinProblems(withAddress(name, text)), text).toEqual([]);
   });
   test.each(Object.keys(FILES))("the spaces around an HTML link's value are no part of the address, in the %s", (name) => {
     const written = tags(name, `  ${SITE}/tree/${pinned()}  `);
