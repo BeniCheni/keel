@@ -57,7 +57,7 @@ final class AppModel: ObservableObject {
             return
         }
         do {
-            let loaded = try ScreenDecode.load(try session.screenJSON(text: text, file: stored.name))
+            let loaded = try ScreenDecode.load(try session.screenJSON(text: text, file: stored.name, today: today()))
             switch loaded {
             case .invalid(let diagnostics):
                 screen.active = ActiveDocument(name: stored.name, importedAt: stored.importedAt)
@@ -100,7 +100,7 @@ final class AppModel: ObservableObject {
         }
         let loaded: EngineLoad
         do {
-            loaded = try ScreenDecode.load(try session.screenJSON(text: text, file: name))
+            loaded = try ScreenDecode.load(try session.screenJSON(text: text, file: name, today: today()))
         } catch {
             show(.core)
             return
@@ -129,6 +129,11 @@ final class AppModel: ObservableObject {
         if let stored {
             VerificationLog.record(bytes: stored.bytes, seal: stored.seal)
         }
+    }
+
+    /// The New York day, whatever the iPhone is set to. Without it the core gives no next date.
+    private func today() -> String {
+        NewYorkDay.iso(at: Date()) ?? String()
     }
 
     private func refresh() {

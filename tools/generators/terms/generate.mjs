@@ -425,6 +425,46 @@ function buildMinimal(bag) {
   ]);
 }
 
+function setEntry(node, entryName, value) {
+  findEntry(node, entryName).value = value;
+}
+
+// The two notes below are minimal.yaml with other dates. They take nothing from the seeded
+// source, so the files that draw from it stay as they are.
+function buildNextFar(minimal, bag) {
+  const tree = structuredClone(minimal);
+  setEntry(tree, "id", scalar("note-far"));
+  const dates = descend(tree, ["dates"]);
+  setEntry(dates, "trade", dateTerm("2026-05-20", "primary", "supplement"));
+  setEntry(dates, "settlement", dateTerm("2026-05-22", "primary", "supplement"));
+  setEntry(dates, "maturity", dateTerm("2031-05-22", "primary", "supplement"));
+  setEntry(dates, "first_call_observation", dateTerm("2030-05-22", "primary", "supplement"));
+  setEntry(descend(tree, ["call"]), "non_call_months", sourcedInt(bag, "far-non-call", 48, "primary", "supplement"));
+  return tree;
+}
+
+function buildNextTwoDates(minimal, bag) {
+  const tree = structuredClone(minimal);
+  setEntry(tree, "id", scalar("note-two"));
+  setEntry(
+    descend(tree, ["dates"]),
+    "first_call_observation",
+    map([
+      key("status", scalar("conflict")),
+      key(
+        "candidates",
+        seq([dateTerm("2028-03-01", "document", "confirm-a"), dateTerm("2028-03-03", "advisor", "email-b")]),
+      ),
+    ]),
+  );
+  setEntry(descend(tree, ["call"]), "non_call_months", sourcedInt(bag, "two-non-call", 24, "primary", "supplement"));
+  descend(tree, ["sources"]).entries.push(
+    sourceEntry("confirm-a", "document", "sources/confirm-a.pdf"),
+    sourceEntry("email-b", "advisor", "sources/email-b.txt"),
+  );
+  return tree;
+}
+
 function makeCusip(rng) {
   let body = "ZZZ";
   for (let i = 0; i < 5; i += 1) body += CUSIP_ALPHABET[Math.floor(rng() * CUSIP_ALPHABET.length)];
@@ -894,16 +934,20 @@ function build() {
       text: rendered.text,
     };
   });
+  const nextFar = buildNextFar(minimal, bag);
+  const nextTwoDates = buildNextTwoDates(minimal, bag);
   const files = [
     { rel: "valid/example-autocall.yaml", text: renderTree(example.tree) },
     { rel: "valid/minimal.yaml", text: renderTree(minimal) },
+    { rel: "valid/next-far.yaml", text: renderTree(nextFar) },
+    { rel: "valid/next-two-dates.yaml", text: renderTree(nextTwoDates) },
     ...invalid.map((item) => ({ rel: item.rel, text: item.text })),
   ];
   const manifest = {
     name,
     version,
     seed,
-    valid: ["example-autocall.yaml", "minimal.yaml"],
+    valid: ["example-autocall.yaml", "minimal.yaml", "next-far.yaml", "next-two-dates.yaml"],
     invalid: invalid.map((item) => ({
       file: item.file,
       code: item.code,

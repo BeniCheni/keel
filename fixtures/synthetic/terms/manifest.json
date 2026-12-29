@@ -4,7 +4,9 @@
   "seed": "keel-s01-terms-1",
   "valid": [
     "example-autocall.yaml",
-    "minimal.yaml"
+    "minimal.yaml",
+    "next-far.yaml",
+    "next-two-dates.yaml"
   ],
   "invalid": [
     {
