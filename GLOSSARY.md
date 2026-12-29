@@ -64,6 +64,23 @@ the first call observation at the call frequency up to maturity; an estimated da
 **verified**. The final valuation date is a term of its own, with its own **term status**, and
 nothing infers it.
 
+**Next date**:
+The earliest of a **note**'s **observation dates**, its final valuation date and its maturity date
+that is today or later, as the terms give it. keel shows it with its **term status** when the date
+is one single day, and says so when it is **not settled** or when the dates clash. Today counts as
+ahead, and no **close** is read to find it.
+
+**Possible day**:
+A day on which one of a **note**'s dates can fall, given the order that the dates keep: the day
+itself for a date with one single day, each candidate that fits for a date in conflict, and every
+day that the order leaves for a date that the terms do not give. It is a word of the rule behind
+the **next date** and never stands on a screen.
+
+**Not settled**:
+Said of the **next date** when a date in conflict, or one that the terms do not give, has a
+**possible day** from today on and before the earliest date that is one single day. keel then names
+that date and shows no day as the next one. It is a word of the rule and never stands on a screen.
+
 **Call**:
 The early end of a **note**: on a call observation date, a **worst-of** at or above the call level
 ends it, and it pays its principal plus its **premium**. The terms set the call level, the non-call

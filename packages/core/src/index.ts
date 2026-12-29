@@ -1,4 +1,4 @@
-/** Load terms, flag dates, summarize verification, build an observation schedule, and evaluate alerts. */
+/** Load terms, flag dates, summarize verification, build an observation schedule, evaluate alerts, and name the next date. */
 export { dateFlags } from "./terms/dates.ts";
 export { loadTerms } from "./terms/load.ts";
 export { verificationSummary } from "./terms/summary.ts";
@@ -48,3 +48,21 @@ export type {
   Severity,
   SkipReason,
 } from "./alerts/types.ts";
+export { nextDate } from "./next/next.ts";
+export type {
+  CallStatus,
+  CandidateDay,
+  ChainRef,
+  Clash,
+  DaySource,
+  DayState,
+  InPlay,
+  Next,
+  NextAnswer,
+  NextResult,
+  NextUnavailable,
+  NoteDay,
+  OpenFirst,
+  SameDay,
+  SettledNext,
+} from "./next/types.ts";

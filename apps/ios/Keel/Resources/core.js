@@ -7522,6 +7522,7 @@ var KeelCore = (() => {
     evaluateAlerts: () => evaluateAlerts,
     inWindow: () => inWindow,
     loadTerms: () => loadTerms,
+    nextDate: () => nextDate,
     nyseRulesCalendar: () => nyseRulesCalendar,
     observationSchedule: () => observationSchedule,
     scheduleDateFlags: () => scheduleDateFlags,
@@ -20383,6 +20384,379 @@ ${end.comment}` : end.comment;
       },
       suppressed,
       skipped
+    };
+  }
+
+  // packages/core/src/next/days.ts
+  function serialOf(isoDay) {
+    const civil = parseIso(isoDay);
+    if (civil === null) return null;
+    const marchShift = Math.floor((14 - civil.month) / 12);
+    const shiftedYear = civil.year + 4800 - marchShift;
+    const shiftedMonth = civil.month + 12 * marchShift - 3;
+    return civil.day + Math.floor((153 * shiftedMonth + 2) / 5) + 365 * shiftedYear + Math.floor(shiftedYear / 4) - Math.floor(shiftedYear / 100) + Math.floor(shiftedYear / 400) - 32045;
+  }
+  function twoDigits2(value) {
+    return value < 10 ? `0${value}` : `${value}`;
+  }
+  function isoOf(serial) {
+    const shifted = serial + 32044;
+    const era = Math.floor((4 * shifted + 3) / 146097);
+    const dayOfEra = shifted - Math.floor(146097 * era / 4);
+    const yearOfEra = Math.floor((4 * dayOfEra + 3) / 1461);
+    const dayOfYear = dayOfEra - Math.floor(1461 * yearOfEra / 4);
+    const monthIndex = Math.floor((5 * dayOfYear + 2) / 153);
+    const day = dayOfYear - Math.floor((153 * monthIndex + 2) / 5) + 1;
+    const month = monthIndex + 3 - 12 * Math.floor(monthIndex / 10);
+    const year = 100 * era + yearOfEra - 4800 + Math.floor(monthIndex / 10);
+    return `${`${year}`.padStart(4, "0")}-${twoDigits2(month)}-${twoDigits2(day)}`;
+  }
+
+  // packages/core/src/next/chain.ts
+  var SOURCE_ORDER = ["estimate", "assumed", "user", "advisor", "document", "primary"];
+  function leastCertain(sources) {
+    for (const source of SOURCE_ORDER) {
+      if (sources.includes(source)) return source;
+    }
+    return null;
+  }
+  function ascending2(left, right) {
+    return left - right;
+  }
+  function distinct(days) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const day of days) seen.add(day);
+    return [...seen].sort(ascending2);
+  }
+  function slot(ref, gap, days, source, evidenced) {
+    const given = days.length === 0 ? "missing" : days.length === 1 ? "day" : "conflict";
+    return {
+      ref,
+      gap,
+      given,
+      days,
+      source: given === "day" ? source : null,
+      evidenced: given !== "missing" && evidenced,
+      lo: -Infinity,
+      hi: Infinity,
+      possible: []
+    };
+  }
+  function readSlot(term, ref, gap) {
+    if (term === void 0 || term.status === "unknown") return slot(ref, gap, [], null, false);
+    if (term.status === "conflict") {
+      const days = [];
+      const sources = [];
+      for (const candidate of term.candidates) {
+        const day2 = serialOf(candidate.value);
+        if (day2 === null) continue;
+        days.push(day2);
+        sources.push(candidate.status);
+      }
+      return slot(ref, gap, distinct(days), leastCertain(sources), true);
+    }
+    const day = serialOf(term.value);
+    if (day === null) return slot(ref, gap, [], null, false);
+    const evidenced = term.status !== "estimate" && term.status !== "assumed";
+    return slot(ref, gap, [day], term.status, evidenced);
+  }
+  function fitChain(chain) {
+    const least = [];
+    let before = -Infinity;
+    for (const place of chain) {
+      const floor = before + place.gap;
+      least.push(floor);
+      if (place.given === "missing") {
+        before = floor;
+        continue;
+      }
+      const first = place.days.find((day) => day >= floor);
+      if (first === void 0) return false;
+      before = first;
+    }
+    let after = Infinity;
+    let gapAfter = 0;
+    for (let index = chain.length - 1; index >= 0; index -= 1) {
+      const place = chain[index];
+      const floor = least[index];
+      if (place === void 0 || floor === void 0) continue;
+      const ceiling = after - gapAfter;
+      if (place.given === "missing") {
+        place.lo = floor;
+        place.hi = ceiling;
+        place.possible = [];
+      } else {
+        place.possible = place.days.filter((day) => day >= floor && day <= ceiling);
+        place.lo = Math.min(...place.possible);
+        place.hi = Math.max(...place.possible);
+      }
+      after = place.hi;
+      gapAfter = place.gap;
+    }
+    return true;
+  }
+  function findClash(chain) {
+    for (let later = 1; later < chain.length; later += 1) {
+      const second = chain[later];
+      if (second === void 0 || second.given === "missing") continue;
+      let room = 0;
+      for (let earlier = later - 1; earlier >= 0; earlier -= 1) {
+        room += chain[earlier + 1]?.gap ?? 0;
+        const first = chain[earlier];
+        if (first === void 0 || first.given === "missing") continue;
+        const firstDay = Math.min(...first.days);
+        const secondDay = Math.max(...second.days);
+        if (secondDay - firstDay >= room) continue;
+        if (first.given === "day" && second.given === "day") {
+          if (firstDay > secondDay) {
+            return { form: "after", first: first.ref, firstDay: isoOf(firstDay), second: second.ref, secondDay: isoOf(secondDay) };
+          }
+          if (firstDay === secondDay) {
+            return { form: "same-day", first: first.ref, firstDay: isoOf(firstDay), second: second.ref, secondDay: isoOf(secondDay) };
+          }
+        }
+        return { form: "pair", first: first.ref, second: second.ref };
+      }
+    }
+    return { form: "together" };
+  }
+
+  // packages/core/src/next/next.ts
+  var KIND_ORDER = { observation: 0, "final-valuation": 2, maturity: 3 };
+  var NAME_ORDER = ["observation", "final-valuation", "maturity"];
+  function playOf(slot2, what, index, origin) {
+    return {
+      what,
+      index,
+      origin,
+      given: slot2.given,
+      day: slot2.given === "day" ? slot2.days[0] ?? null : null,
+      source: slot2.source,
+      days: slot2.days,
+      possible: slot2.possible,
+      lo: slot2.lo,
+      hi: slot2.hi,
+      generated: false,
+      leftOut: false,
+      merged: false
+    };
+  }
+  function candidateDays(play, today) {
+    return play.days.map((day) => ({ date: isoOf(day), fits: play.possible.includes(day), passed: day < today }));
+  }
+  function compareOpen(left, right) {
+    if (left.rank !== right.rank) return left.rank - right.rank;
+    if (left.earliest !== right.earliest) return left.earliest - right.earliest;
+    if (left.kind !== right.kind) return left.kind - right.kind;
+    return left.index - right.index;
+  }
+  function missingRank(what) {
+    if (what === "final-valuation") return 1;
+    if (what === "maturity") return 2;
+    return 0;
+  }
+  function openItems(plays, later, today, settled) {
+    const before = (day) => settled === null || day < settled;
+    const onSettled = plays.filter((play) => play.day !== null && play.day === settled && !play.leftOut);
+    const generatedOnSettled = onSettled.some((play) => play.generated);
+    const onlyGeneratedOnSettled = generatedOnSettled && onSettled.every((play) => play.generated);
+    const items = [];
+    for (const play of plays) {
+      if (play.merged || play.leftOut) continue;
+      const kind = KIND_ORDER[play.what];
+      const index = play.index ?? 0;
+      if (play.given === "conflict") {
+        const earliest = play.possible.find((day) => day >= today);
+        if (earliest === void 0) continue;
+        const removesTheObservation = play.what === "final-valuation" && settled !== null && onlyGeneratedOnSettled && play.lo < settled;
+        if (!before(earliest) && !removesTheObservation) continue;
+        const first = { what: play.what, index: play.index, why: "conflict", days: candidateDays(play, today) };
+        items.push({ rank: 0, earliest, kind, index, first });
+      } else if (play.given === "missing") {
+        const earliest = Math.max(play.lo, today);
+        if (earliest > play.hi || !before(earliest)) continue;
+        if (play.what === "final-valuation" && generatedOnSettled) continue;
+        const first = { what: play.what, index: play.index, why: "missing", earliest: isoOf(earliest) };
+        items.push({ rank: missingRank(play.what), earliest, kind, index, first });
+      }
+    }
+    if (later !== null) {
+      const earliest = Math.max(later.from, today);
+      if (earliest <= later.to && before(earliest)) {
+        const first = { what: "later-observations", reason: later.reason, earliest: isoOf(earliest) };
+        items.push({ rank: 0, earliest, kind: 1, index: 0, first });
+      }
+    }
+    return items.sort(compareOpen);
+  }
+  function settledNext(plays, today, settled, listLength) {
+    const finalPlay = plays.find((play) => play.what === "final-valuation");
+    const finalOnDay = finalPlay !== void 0 && finalPlay.day === settled;
+    const finalMissing = finalPlay !== void 0 && finalPlay.given === "missing";
+    const finalMayBeOnDay = finalPlay !== void 0 && finalPlay.given === "conflict" && finalPlay.possible.includes(settled);
+    const things = plays.filter(
+      (play) => play.day === settled && !play.leftOut && !(play.what === "observation" && finalOnDay)
+    );
+    const observation = things.find((play) => play.what === "observation");
+    let keptFromItsName = false;
+    if (observation !== void 0 && finalMissing) {
+      const lastListed = observation.origin === "listed" && listLength !== null && observation.index === listLength - 1;
+      keptFromItsName = lastListed || observation.origin === "stated";
+    }
+    const observationCertain = observation !== void 0 && !finalMayBeOnDay && !keptFromItsName;
+    const named = things.filter((play) => play.what !== "observation" || observationCertain);
+    const names = NAME_ORDER.filter((name) => named.some((play) => play.what === name));
+    const sources = [];
+    for (const play of named.length > 0 ? named : things) {
+      if (play.source !== null) sources.push(play.source);
+    }
+    const observationMarked = observation !== void 0 && observation.generated && finalMissing;
+    const maturityOnDay = things.some((play) => play.what === "maturity");
+    let sameDay = null;
+    for (const play of plays) {
+      if (play.given !== "conflict" || !play.possible.includes(settled)) continue;
+      sameDay = { what: play.what, index: play.index, why: "conflict", days: candidateDays(play, today) };
+      break;
+    }
+    if (sameDay === null && keptFromItsName) sameDay = { what: "final-valuation", index: null, why: "missing" };
+    return {
+      kind: "settled",
+      date: isoOf(settled),
+      daysAway: settled - today,
+      names,
+      source: leastCertain(sources) ?? "estimate",
+      observationMarked,
+      dayMarked: observationMarked && !(maturityOnDay && settled === today),
+      sameDay
+    };
+  }
+  function callStatus(first, listed, final, fits, today, next) {
+    if (!fits) return { status: "unknown", why: "no-closes" };
+    const firstListed = listed[0];
+    const dated = first.given !== "missing" || firstListed !== void 0 && firstListed.given !== "missing";
+    const evidenced = first.evidenced || firstListed !== void 0 && firstListed.evidenced;
+    const slots = [first, ...listed, final];
+    const allAhead = slots.every((slot2) => slot2.days.every((day) => day > today));
+    const fittingAhead = slots.every((slot2) => slot2.possible.every((day) => day > today));
+    if (evidenced && allAhead) return { status: "not-called" };
+    if (dated && !evidenced && fittingAhead) return { status: "unknown", why: "first-observation-unconfirmed" };
+    if (evidenced && fittingAhead) {
+      let found = null;
+      for (const slot2 of slots) {
+        for (const day of slot2.days) {
+          if (day > today || slot2.possible.includes(day)) continue;
+          if (found === null || day < found.day) found = { slot: slot2, day };
+        }
+      }
+      if (found !== null && found.slot.ref.what !== "trade" && found.slot.ref.what !== "settlement" && found.slot.ref.what !== "maturity") {
+        return { status: "unknown", why: "unfit-passed", what: found.slot.ref.what, index: found.slot.ref.index, date: isoOf(found.day) };
+      }
+    }
+    if (next.kind === "settled" && next.daysAway === 0 && next.names.includes("observation") && !next.observationMarked) {
+      return { status: "unknown", why: "no-closes-today" };
+    }
+    return { status: "unknown", why: "no-closes" };
+  }
+  function stateOf(play, fits, today, settled) {
+    if (play.leftOut) return "left-out";
+    if (play.day !== null) {
+      if (play.day < today) return "passed";
+      return settled !== null && play.day === settled ? "next" : "ahead";
+    }
+    if (!fits) return "open";
+    return play.hi < today ? "passed" : "open";
+  }
+  function nextDate(terms, calendar, today) {
+    const now = serialOf(today);
+    if (now === null) return { ok: false, code: "today-invalid" };
+    const list = terms.dates.observation_schedule;
+    const trade = readSlot(terms.dates.trade, { what: "trade", index: null }, 0);
+    const settlement = readSlot(terms.dates.settlement, { what: "settlement", index: null }, 0);
+    const first = readSlot(terms.dates.first_call_observation, { what: "first-observation", index: null }, 1);
+    const listed = (list ?? []).map((term, index) => readSlot(term, { what: "observation", index }, index === 0 ? 0 : 1));
+    const final = readSlot(terms.dates.final_valuation, { what: "final-valuation", index: null }, 0);
+    const maturity = readSlot(terms.dates.maturity, { what: "maturity", index: null }, 0);
+    const chain = [trade, settlement, first, ...listed, final, maturity];
+    const fits = fitChain(chain);
+    const plays = [];
+    let later = null;
+    if (list !== void 0) {
+      listed.forEach((slot2, index) => plays.push(playOf(slot2, "observation", index, "listed")));
+    } else {
+      const stated = playOf(first, "observation", 0, "stated");
+      plays.push(stated);
+      const schedule = observationSchedule(terms, calendar);
+      if (schedule.kind === "estimated") {
+        const limit = fits ? final.hi : Infinity;
+        for (const entry of schedule.entries) {
+          if (entry.origin !== "generated") continue;
+          const day = serialOf(entry.date);
+          if (day === null) continue;
+          plays.push({
+            what: "observation",
+            index: entry.index,
+            origin: "generated",
+            given: "day",
+            day,
+            source: "estimate",
+            days: [day],
+            possible: [day],
+            lo: day,
+            hi: day,
+            generated: true,
+            leftOut: day > limit,
+            merged: false
+          });
+        }
+      } else if (schedule.kind === "unavailable" && fits) {
+        const reason = schedule.reasons[0];
+        if (reason !== void 0) {
+          stated.merged = first.given === "missing";
+          later = {
+            reason,
+            from: first.given === "missing" ? first.lo : first.lo + 1,
+            to: final.given === "missing" ? maturity.hi : final.hi - 1
+          };
+        }
+      }
+    }
+    plays.push(playOf(final, "final-valuation", null, "term"));
+    plays.push(playOf(maturity, "maturity", null, "term"));
+    let settled = null;
+    let next;
+    if (!fits) {
+      next = { kind: "clash", clash: findClash(chain) };
+    } else {
+      for (const play of plays) {
+        if (play.day === null || play.leftOut || play.day < now) continue;
+        if (settled === null || play.day < settled) settled = play.day;
+      }
+      const open = openItems(plays, later, now, settled)[0];
+      if (open !== void 0) {
+        settled = null;
+        next = { kind: "open", first: open.first };
+      } else if (settled === null) {
+        next = { kind: "none" };
+      } else {
+        next = settledNext(plays, now, settled, list === void 0 ? null : list.length);
+      }
+    }
+    const dates = plays.map((play) => ({
+      what: play.what,
+      index: play.index,
+      origin: play.origin,
+      given: play.given,
+      date: play.day === null ? null : isoOf(play.day),
+      source: play.source,
+      state: stateOf(play, fits, now, settled)
+    }));
+    return {
+      ok: true,
+      today,
+      next,
+      call: callStatus(first, listed, final, fits, now, next),
+      dates,
+      leftOut: plays.filter((play) => play.leftOut).length
     };
   }
   return __toCommonJS(index_exports);
