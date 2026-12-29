@@ -255,7 +255,15 @@ test("next sources pass the purity checker", () => {
   const globbed = files.map(([file]) => file).sort();
   expect(globbed).toEqual(listed);
   // The folder below the first level pins that the listing and the glob both recurse.
-  expect(listed).toEqual(["./chain.ts", "./days.ts", "./next.ts", "./test-support/load.ts", "./test-support/note.ts", "./types.ts"]);
+  expect(listed).toEqual([
+    "./chain.ts",
+    "./days.ts",
+    "./next.ts",
+    "./test-support/load.ts",
+    "./test-support/note.ts",
+    "./test-support/sets.ts",
+    "./types.ts",
+  ]);
   const joined = files.map(([, text]) => text).join("\n");
   expect(joined).toContain("export function nextDate");
   expect(joined).toContain("export function fitChain");
@@ -264,6 +272,17 @@ test("next sources pass the purity checker", () => {
     expect(file.endsWith(".test.ts"), file).toBe(false);
     expect(purityHits(text), `${file} ${purityHits(text).join(" ")}`).toEqual([]);
   }
+});
+
+test("the plain side of the outcome test imports nothing, so it cannot lean on the rule", () => {
+  const plain = sources["./test-support/sets.ts"];
+  if (plain === undefined) throw new Error("sets.ts was not found");
+  expect(plain).toContain("export function orderHolds");
+  expect(plain).toContain("export function plainNext");
+  expect(/\bimport\b/.test(plain)).toBe(false);
+  expect(/\bfrom\s+["']/.test(plain)).toBe(false);
+  // The same check finds an import when one is there.
+  expect(/\bimport\b/.test(`import { nextDate } from "../next.ts";\n${plain}`)).toBe(true);
 });
 
 test("the checker reads every file: a clock read planted in the rule's own text is a hit", () => {
