@@ -4,6 +4,7 @@
 - What was removed: every detail of the owner's holding and accounts (identifiers, issuer, broker, adviser, amounts, dates, underlyings and document references) and every figure derived from them. Worked numbers are restated per $1,000 of notional under illustrative terms, and underlyings use the synthetic tickers ALFA, BRVO, CHRL and DLTA.
 - What is here: Sections 1 to 4, 8 and 11 of the original, with their numbering kept, because specs cite story IDs (such as 11.3) and alert IDs (such as A3) from them.
 - What is not here: Sections 5 (data and integration feasibility), 6 (architecture options), 7 (open-source plan), 9 (landscape) and 10 (risks and open questions). Section 6's decisions are recorded as ADR-0001 to 0008 in `docs/adr/`; provider research is redone per connector in `docs/providers/`. Cross-references to those sections below point to the private original.
+- Order since 2026-12-23: this research plans a desktop app as `v0.1.0`, with no mobile app in Milestone 1. Beni ruled that the iPhone app is `v0.1.0` and a native Mac app `v0.2.0` (ADR-0009, "Amendment of 2026-12-28"). Sections 8 and 11 stay as they were written. What the Mac app takes from Section 11 is ruled when `v0.2.0` is planned.
 - Authority: the slice specs in `docs/specs/` are the build authority. Where this proposal and a spec differ, the spec wins. This document explains mechanics only and recommends nothing.
 
 ## 1. Personas and jobs-to-be-done
