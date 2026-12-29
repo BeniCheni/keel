@@ -1,6 +1,6 @@
 # S92: Next date
 
-- **Status:** Beni approved this text on December 27, 2026, after the corrections from Codex's review. Later that day Beni approved 13 repaired phones, and then the changes that bring this text into line with them. Codex read it twice on the spec pull request, PR #117, on December 28, as the plan challenge and as its first re-read. This text carries the fixes for what it found.
+- **Status:** Beni approved this text on December 27, 2026, after the corrections from Codex's review. Later that day Beni approved 13 repaired phones, and then the changes that bring this text into line with them. Codex read it three times on the spec pull request, PR #117, on December 28, as the plan challenge and in two re-reads. This text carries the fixes for what it found here.
 - **Release:** toward v0.1.0. It ships no version of its own.
 - **Branch:** `s92/next-date`, one draft pull request.
 - **Stories:** S90's Today screen, and stories 3.4 (estimated dates carry ESTIMATE) and 4.1 (call status, Unknown when closes are missing), each in part.
@@ -85,7 +85,7 @@ What this adds to the old draft:
 - **A missing final valuation or maturity date waits its turn.** The screen names it only when nothing else is open. It still keeps the next date open: when the last observation may have passed already, the final valuation can be any day from today on.
 - **Dates that clash are never shown as a next date.** That is rule 4. keel's engine refuses such a note too.
 - **A candidate that cannot be right opens nothing.** That is rule 5. If one source puts the final valuation before the first observation, that candidate does not hide the first observation date.
-- **A certain day can have an uncertain name.** Say December 1 is an estimated observation and also a candidate of the final valuation. The day is certain, but not which of the two it is. The line above then reads Next date, and the sentence gives the candidates. The last observation in the file's list has the same trouble when the file does not give the final valuation date, because that date may be the same day.
+- **A certain day can have an uncertain name.** Say December 1 is an estimated observation and also a candidate of the final valuation. The day is certain, but not which of the two it is. The line above then reads Next date, and the sentence gives the candidates. When the file does not give the final valuation date, two other days have the same trouble, because that date may be the same day: the last observation in the file's list, and the first observation date of a file without a list.
 
 ## The call status without closes
 
@@ -124,9 +124,9 @@ The line above names only what is certain to happen on that day. By rule 1 an ob
 
 - the final valuation date is in conflict, and one of its possible days is that day;
 - the file does not give the final valuation date, and the observation is the last one in the file's list. keel's engine leaves the role of that day open too;
-- the file has no list and does not give the final valuation date, and the first observation falls on the latest possible day of the maturity. The final valuation can then only be on that same day.
+- the file has no list and does not give the final valuation date, and the observation is the first one, on the day that the file gives. The order in rule 4 lets the final valuation share that day.
 
-If the maturity is certain on that day, the line then reads Maturity date, and if nothing is, it reads Next date. Every other observation of a file without a list and without a final valuation date keeps its name, because Beni's ruling shows keel's schedule as it stands. That includes an estimated observation on the maturity day, as in the row of `minimal.yaml` on 2031-03-03.
+If the maturity is certain on that day, the line then reads Maturity date, and if nothing is, it reads Next date. In a file without a final valuation date, two kinds of observation keep their name. A listed one before the last one does, because the final valuation cannot come before the last. One that keel's schedule worked out does too: Beni's ruling shows it with ESTIMATE, and it has the mark of rule 8. That includes one on the maturity day, as in the row of `minimal.yaml` on 2031-03-03.
 
 A tag stands after the line above only when the big line shows a date. It says where the date comes from: ESTIMATE in its dashed outline, From a primary source, or one of Unverified: document, Unverified: advisor, Unverified: your own entry and Unverified: assumed. When the line names two things, the tag gives the least certain source of the two. Under Next date it gives the source of the date that makes the day certain. From least to most certain, the order is estimate, assumed, your own entry, advisor, document, primary.
 
@@ -203,8 +203,8 @@ The third column gives the whole answer, and a test fails when the core's answer
 
 | Made-up terms | Today | Next date | Call status |
 | --- | --- | --- | --- |
-| minimal.yaml | 2026-08-31 | 2026-09-01, primary, 1 day | NOT CALLED |
-| minimal.yaml | 2026-09-01 | today, primary | UNKNOWN |
+| minimal.yaml | 2026-08-31 | 2026-09-01, primary, 1 day, name uncertain, same day: final valuation missing | NOT CALLED |
+| minimal.yaml | 2026-09-01 | today, primary, name uncertain, same day: final valuation missing | UNKNOWN |
 | minimal.yaml | 2026-09-02 | 2026-12-01, ESTIMATE, 90 days, marked | UNKNOWN |
 | minimal.yaml | 2026-12-23 | 2027-03-01, ESTIMATE, 68 days, marked | UNKNOWN |
 | minimal.yaml | 2031-03-02 | 2031-03-03, observation and maturity, ESTIMATE, 1 day, marked | UNKNOWN |
@@ -235,14 +235,14 @@ The third column gives the whole answer, and a test fails when the core's answer
 | First observation unknown, listed 2026-09-01, 2026-12-01 | 2026-08-31 | 2026-09-01, primary, 1 day | NOT CALLED |
 | First observation unknown, listed no date, 2026-12-01, 2027-03-01 | 2026-09-02 | not settled: observation 1 missing | UNKNOWN |
 | First observation 2031-04-01 | 2026-10-01 | dates clash: first observation and maturity | UNKNOWN |
-| First observation 2030-05-22 | 2027-02-01 | 2030-05-22, primary, 1,206 days | NOT CALLED |
+| First observation 2030-05-22 | 2027-02-01 | 2030-05-22, primary, 1,206 days, name uncertain, same day: final valuation missing | NOT CALLED |
 | Call frequency unknown | 2026-12-23 | not settled: later observations, call frequency missing | UNKNOWN |
 | Maturity unknown | 2026-12-23 | not settled: later observations, maturity missing | UNKNOWN |
 | First observation unknown, listed 2026-03-04, 2026-12-01 | 2026-03-01 | dates clash: settlement and observation 1, the same day | UNKNOWN |
 | First observation unknown, listed 2026-03-05, 2026-12-01 | 2026-03-01 | 2026-03-05, primary, 4 days | NOT CALLED |
-| First observation 2026-09-01, an estimate | 2026-08-31 | 2026-09-01, ESTIMATE, 1 day | UNKNOWN |
-| First observation 2026-09-01, assumed | 2026-08-31 | 2026-09-01, assumed, 1 day | UNKNOWN |
-| First observation 2026-09-01, your own entry | 2026-08-31 | 2026-09-01, your own entry, 1 day | NOT CALLED |
+| First observation 2026-09-01, an estimate | 2026-08-31 | 2026-09-01, ESTIMATE, 1 day, name uncertain, same day: final valuation missing | UNKNOWN |
+| First observation 2026-09-01, assumed | 2026-08-31 | 2026-09-01, assumed, 1 day, name uncertain, same day: final valuation missing | UNKNOWN |
+| First observation 2026-09-01, your own entry | 2026-08-31 | 2026-09-01, your own entry, 1 day, name uncertain, same day: final valuation missing | NOT CALLED |
 | First observation 2026-09-01, an estimate, listed 2026-09-01, 2026-12-01 | 2026-08-31 | 2026-09-01, primary, 1 day | NOT CALLED |
 | Listed 2026-09-15, 2026-12-01 | 2026-08-31 | 2026-09-15, primary, 15 days | NOT CALLED |
 | Listed 2026-09-15, 2026-12-01 | 2026-09-01 | 2026-09-15, primary, 14 days | UNKNOWN |
@@ -311,7 +311,7 @@ Each is checked at the head of the pull request, with `KEEL_DATA_DIR` set to an 
    - When the day carries the mark of rule 8, every set gives that day, except those whose final valuation comes before it, and there is at least one of those. When only the observation carries it, every set gives the day.
    - When a date in conflict or a missing date leaves the next date open, two sets give different next dates. A note is exempt while any of its open dates has only one possible day left, because rule 12 keeps such a date open, whichever date the answer names first. The row with the final valuation 2026-08-03 or 2026-12-02 shows it. Later observations that keel cannot work out are exempt too.
    - The possible days that the core gives for the first open thing are the ones that the sets hold: every candidate that fits, or the earliest day from today on.
-   - Everything that the line above would name happens on that day in every set. An observation on the final valuation date counts as the final valuation here, as rule 1 says. Only an observation with the mark of rule 8 is exempt.
+   - Everything that the line above would name happens on that day in every set. An observation on the final valuation date counts as the final valuation here, as rule 1 says. Only an observation with the mark of rule 8 is exempt, and it happens on that day in every set whose final valuation comes later.
    - The date that the same-day sentence names falls on that day in at least one set. When a date in conflict falls on that day in some sets and not in others, there is such a sentence.
    - When the big line counts possible dates, each of them is today or later, and some set holds it. When a sentence gives the days of a date in conflict and no set holds one of them, the sentence says that it does not fit.
    - The dates clash exactly when no set is left.
@@ -362,7 +362,7 @@ Each is checked at the head of the pull request, with `KEEL_DATA_DIR` set to an 
 This slice's required boundaries are the day before a date, the day itself and the day after, for an observation, the final valuation and the maturity. For the order of the dates they are also the settlement day and the day after it, for the first observation, with the first observation field given and missing. The four level boundaries of `AGENTS.md` (95.00%, 94.99%, 60.00% and 59.99%) cannot occur, because the slice reads no level. Each line below is a claim, with the mutants that the suite must kill at least. A mutant is killed when a test fails an assertion about it: a row under Worked examples, a promise of criterion 3 or a named test. An output that only changes kills nothing. The pull request names the test that kills each one.
 
 1. **The next date is right.** Today counts as passed. A candidate is picked. An open date is ignored, one mutant each for an observation without a date, a conflict, the later observations, the final valuation and the maturity. The first observation field shows as a next date although the file has a list. A missing first observation field drops the day between settlement and the first listed observation. A missing listed date drops its day between its neighbours. A candidate that does not fit opens the next date. A date in conflict counts as settled when only one candidate fits. An observation from keel's schedule after the final valuation is kept, or the cut uses the earliest possible day and not the latest. An observation that the file lists as an estimate is removed like one from keel's schedule. A passed candidate of the final valuation is ignored. A missing final valuation waits for a conflicting observation that may have passed already. A candidate on the settled day itself makes that day unsettled. Dates that clash are not noticed.
-2. **The screen says how sure the date is.** ESTIMATE is dropped, or a primary date gets it. On a day with two things, the more certain source is named. The mark of rule 8 is dropped from the observation, dropped from the day, dropped from the day before the maturity day, or kept on the day itself when that is the maturity day. An uncertain name is shown as Next observation date, one mutant each for a final valuation in conflict and for one that the file does not give. The same-day sentence is dropped, hides that one of its days does not fit, or names the later of two dates in conflict. A candidate is dropped from the sentence. Two possible dates stands although one of them has passed, or although one does not fit. The sentence does not say which date does not fit. The big line counts sources and not days. A missing date reads as possible dates.
+2. **The screen says how sure the date is.** ESTIMATE is dropped, or a primary date gets it. On a day with two things, the more certain source is named. The mark of rule 8 is dropped from the observation, dropped from the day, dropped from the day before the maturity day, or kept on the day itself when that is the maturity day. An uncertain name is shown as Next observation date, one mutant each for a final valuation in conflict, for one that a file with a list does not give, and for one that a file without a list does not give. The same-day sentence is dropped, hides that one of its days does not fit, or names the later of two dates in conflict. A candidate is dropped from the sentence. Two possible dates stands although one of them has passed, or although one does not fit. The sentence does not say which date does not fit. The big line counts sources and not days. A missing date reads as possible dates.
 3. **The call status claims no more than the dates prove.** NOT CALLED still stands on the first observation day. UNKNOWN stands the day before it. A missing first observation date counts as not called. A first observation that is an estimate or an assumption proves NOT CALLED, one mutant each. A passed candidate that does not fit is ignored. Only the latest candidate is compared with today. Dates that clash keep NOT CALLED.
 4. **The day is today's, in New York.** The day comes from the iPhone's own time zone. The year comes from the iPhone's own calendar. The clock is read once, when the app opens. The day is not worked out again when the app becomes active. The timer is missing while the app is open.
 5. **An unreadable file is never shown as no file.** A failed read opens the list page as if nothing was stored. An unreadable protection mark deletes the pair, one mutant each for the start, the recovery and a failed import. An import goes on although the copies of the old pair cannot be read back. The list page says that nothing is stored although a file is. An unfinished recovery shows as no file. A new file counts although its protection cannot be read back. A damaged file leaves the last date on the screen. A damaged file offers no import, or opens the picker without S91's words about cloud providers. A file that is not readable right now offers one.
