@@ -209,7 +209,7 @@ final class SnapshotDiskTests: XCTestCase {
             let state = FileState.from(reading: store.reading()) { _, _ in throw MemoryError.injected }
             XCTAssertEqual(state, .notReadable(coreFailed: false))
             let copy = Copy.screen
-            let rows = ListPage.rows(state: state, failure: .store, copy: copy, stored: Copy.stored)
+            let rows = ListPage.rows(state: state, failure: .store, copy: copy, stored: Copy.stored, words: Copy.next)
             XCTAssertFalse(rows.contains { $0.text == copy.noFile })
             XCTAssertTrue(rows.contains { $0.text == Copy.stored.notReadable })
             XCTAssertTrue(rows.contains { $0.text == copy.failureStore })

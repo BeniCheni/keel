@@ -69,6 +69,8 @@ symbol	opaque type descriptor for <<opaque return type of (extension in SwiftUI)
 symbol	static Foundation.URL._unconditionallyBridgeFromObjectiveC(__C.NSURL?) -> Foundation.URL	Bridges Foundation file URLs to Swift.
 symbol	type metadata accessor for Foundation.URL	Loads Swift metadata for Foundation file URLs.
 undefined	_CFAbsoluteTimeGetCurrent	Measures bundled core launch time.
+undefined	_CFBooleanGetTypeID	Tells a yes or no from a number in the bundled core's answer.
+undefined	_CFGetTypeID	Tells a yes or no from a number in the bundled core's answer.
 undefined	_NSCocoaErrorDomain	Recognizes cancellation of the file picker.
 undefined	_NSTemporaryDirectory	Fallback directory for local storage.
 undefined	_NSURLFileProtectionComplete	Required complete protection class.
@@ -80,6 +82,7 @@ undefined	_OBJC_CLASS_$_NSFileHandle	Reads local files.
 undefined	_OBJC_CLASS_$_NSFileManager	Manages the local snapshot and rollback.
 undefined	_OBJC_CLASS_$_NSISO8601DateFormatter	Formats the local import timestamp.
 undefined	_OBJC_CLASS_$_NSJSONSerialization	Encodes and decodes the local import record.
+undefined	_OBJC_CLASS_$_NSNull	Recognizes an empty value in the bundled core's answer.
 undefined	_OBJC_CLASS_$_NSNumber	Unboxes bundled core results.
 undefined	_OBJC_CLASS_$_NSProcessInfo	Reads the process ID for launch timing.
 undefined	_OBJC_CLASS_$_NSRegularExpression	Prepares the synthetic timing input.
@@ -93,6 +96,7 @@ undefined	___chkstk_darwin	Compiler-generated stack probing.
 undefined	___stack_chk_fail	Compiler-generated stack canary failure handler.
 undefined	___stack_chk_guard	Compiler-generated stack canary.
 undefined	__objc_empty_cache	Initializes Objective-C class metadata.
+undefined	_bzero	Compiler-generated zeroing of a value's storage.
 undefined	_malloc_size	Reads the size of an existing allocation.
 undefined	_memcmp	Compares byte buffers.
 undefined	_memcpy	Copies byte buffers.

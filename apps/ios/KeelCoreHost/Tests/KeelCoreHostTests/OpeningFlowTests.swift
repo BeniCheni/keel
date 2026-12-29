@@ -1,0 +1,409 @@
+import XCTest
+import KeelCoreHost
+
+/// A core that changes the real core's JSON before the app reads it.
+private struct ChangedCore: ScreenCore {
+    let real: CoreSession
+    let change: ([String: Any]) -> [String: Any]
+
+    func screenJSON(text: String, file: String, today: String) throws -> String {
+        let json = try real.screenJSON(text: text, file: file, today: today)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        return String(decoding: try JSONSerialization.data(withJSONObject: change(object)), as: UTF8.self)
+    }
+}
+
+/// The opening screen from the bundled core, the store and the clock together.
+final class OpeningFlowTests: XCTestCase {
+    private let folder = URL(fileURLWithPath: "/synthetic/keel", isDirectory: true)
+    private var active: URL { folder.appendingPathComponent("active") }
+    private var record: URL { folder.appendingPathComponent("record.json") }
+
+    /// A new start of the app on the same disk.
+    private func start(_ files: DeskFiling, _ core: ScreenCore?, _ clock: DayClock) -> AppFlow {
+        let flow = AppFlow(store: SnapshotStore(folder: folder, files: files), core: core, clock: clock)
+        flow.becameActive()
+        return flow
+    }
+
+    private func words(_ flow: AppFlow) throws -> OpeningWords {
+        try XCTUnwrap(flow.openingWords(copy: Copy.next, stored: Copy.stored))
+    }
+
+    private func texts(_ flow: AppFlow) -> [String] {
+        flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).map(\.text)
+    }
+
+    private func opened(_ bytes: Data, name: String, at local: String) throws -> (AppFlow, TestClock, DeskFiling) {
+        let clock = try TestClock(local: local)
+        let files = DeskFiling()
+        let flow = start(files, try Made.core(), clock)
+        XCTAssertNotNil(flow.importFile(bytes: bytes, name: name, importedAt: "t1"))
+        return (flow, clock, files)
+    }
+
+    func testTheThreeFilesOfTheIPhoneRunAtNoonOnDecember23() throws {
+        let minimal = try words(try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-12-23T12:00").0)
+        XCTAssertEqual(minimal.above, "Next observation date")
+        XCTAssertEqual(minimal.tag, "ESTIMATE")
+        XCTAssertEqual(minimal.big, "Mon, Mar 1, 2027")
+        XCTAssertEqual(minimal.days, "In 68 days")
+        XCTAssertEqual(minimal.callValue, "UNKNOWN")
+        XCTAssertEqual(minimal.sentence, "No closes yet, so keel cannot tell if the note was called.")
+
+        let far = try words(try opened(try Made.fixture("valid/next-far.yaml"), name: "next-far.yaml", at: "2026-12-23T12:00").0)
+        XCTAssertEqual(far.above, "Next date")
+        XCTAssertEqual(far.tag, "From a primary source")
+        XCTAssertEqual(far.big, "Wed, May 22, 2030")
+        XCTAssertEqual(far.days, "In 1,246 days")
+        XCTAssertEqual(far.callValue, "NOT CALLED")
+        XCTAssertEqual(far.sentence, "The terms file does not give the final valuation date, which may be this same day.")
+
+        let two = try words(try opened(try Made.fixture("valid/next-two-dates.yaml"), name: "next-two-dates.yaml", at: "2026-12-23T12:00").0)
+        XCTAssertEqual(two.above, "Next observation date")
+        XCTAssertNil(two.tag)
+        XCTAssertEqual(two.big, "Two possible dates")
+        XCTAssertNil(two.days)
+        XCTAssertEqual(two.callValue, "NOT CALLED")
+        XCTAssertEqual(two.sentence, "The terms file gives two dates, Mar 1, 2028 and Mar 3, 2028. keel picks neither.")
+    }
+
+    func testOneDayFromTwoSourcesIsThatDayAndADateThatOnlyACandidateGivesIsNotShown() throws {
+        // Two sources in conflict that give the same day: the day stands, with the less certain source.
+        let text = try Made.text("valid/next-two-dates.yaml")
+        XCTAssertEqual(text.components(separatedBy: "2028-03-03").count, 2)
+        let same = Data(text.replacingOccurrences(of: "2028-03-03", with: "2028-03-01").utf8)
+        let one = try words(try opened(same, name: "same-day.yaml", at: "2026-12-23T12:00").0)
+        XCTAssertEqual(one.big, "Wed, Mar 1, 2028")
+        XCTAssertEqual(one.tag, "Unverified: advisor")
+        XCTAssertEqual(one.days, "In 434 days")
+        XCTAssertEqual(one.callValue, "NOT CALLED")
+        // Two different days: neither stands in the big line, on any day up to the first of them.
+        let (flow, clock, _) = try opened(try Made.fixture("valid/next-two-dates.yaml"), name: "next-two-dates.yaml", at: "2026-12-23T12:00")
+        for day in ["2026-12-23T12:00", "2028-02-29T23:59", "2028-03-01T00:00", "2028-03-02T12:00", "2028-03-03T12:00"] {
+            try clock.set(local: day)
+            flow.becameActive()
+            let shown = try words(flow)
+            XCTAssertNil(shown.tag, day)
+            XCTAssertNil(shown.days, day)
+            XCTAssertTrue(["Two possible dates", "Date not known"].contains(shown.big), "\(day) \(shown.big)")
+            XCTAssertFalse(shown.big.contains("2028"), day)
+        }
+        try clock.set(local: "2028-03-01T00:00")
+        flow.becameActive()
+        XCTAssertEqual(try words(flow).big, "Two possible dates")
+        XCTAssertEqual(try words(flow).callValue, "UNKNOWN")
+    }
+
+    func testEveryEstimatedDateOfTheWholeTermCarriesEstimate() throws {
+        // minimal.yaml on the first day of each month of its term: a date in the big line has a
+        // tag, and the tag is ESTIMATE exactly when the core says that the date is an estimate.
+        let (flow, clock, _) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-03-02T12:00")
+        var estimates = 0
+        var others = 0
+        for year in 2026...2031 {
+            for month in 1...12 {
+                let day = String(format: "%04d-%02d-01", year, month)
+                try clock.set(local: day + "T12:00")
+                flow.becameActive()
+                guard case .ready(let file) = flow.state else { return XCTFail(day) }
+                let shown = try words(flow)
+                guard case .settled(let settled) = file.next.next else {
+                    XCTAssertNil(shown.tag, day)
+                    continue
+                }
+                XCTAssertEqual(shown.tag == "ESTIMATE", settled.source == .estimate, day)
+                XCTAssertEqual(shown.tagIsEstimate, settled.source == .estimate, day)
+                XCTAssertNotNil(shown.tag, day)
+                if settled.source == .estimate { estimates += 1 } else { others += 1 }
+            }
+        }
+        XCTAssertEqual(estimates, 54)
+        // January to September 2026: the first observation date, from a primary source.
+        XCTAssertEqual(others, 9)
+    }
+
+    func testMidnightInNewYorkWithTheScreenOpen() throws {
+        let (flow, clock, _) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-08-31T23:59")
+        XCTAssertEqual(flow.day, "2026-08-31")
+        var shown = try words(flow)
+        XCTAssertEqual(shown.days, "Tomorrow")
+        XCTAssertEqual(shown.big, "Tue, Sep 1, 2026")
+        XCTAssertEqual(shown.callValue, "NOT CALLED")
+        // A minute that stays in the same day changes nothing.
+        clock.instant += 59
+        XCTAssertFalse(flow.tick())
+        XCTAssertEqual(try words(flow), shown)
+        try clock.set(local: "2026-09-01T00:00")
+        XCTAssertTrue(flow.tick())
+        XCTAssertEqual(flow.day, "2026-09-01")
+        shown = try words(flow)
+        XCTAssertEqual(shown.big, "Today, Sep 1, 2026")
+        XCTAssertNil(shown.days)
+        XCTAssertEqual(shown.callValue, "UNKNOWN")
+        XCTAssertFalse(flow.tick())
+    }
+
+    func testMidnightWhileTheAppIsInTheBackground() throws {
+        let (flow, clock, files) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-08-31T23:59")
+        let before = try words(flow)
+        XCTAssertEqual(before.days, "Tomorrow")
+        XCTAssertEqual(before.callValue, "NOT CALLED")
+        // In the background nothing ticks. The words stand until the app becomes active.
+        try clock.set(local: "2026-09-01T00:00")
+        XCTAssertEqual(try words(flow), before)
+        flow.becameActive()
+        let after = try words(flow)
+        XCTAssertEqual(after.big, "Today, Sep 1, 2026")
+        XCTAssertNil(after.days)
+        XCTAssertEqual(after.callValue, "UNKNOWN")
+        // A second start of the app after midnight shows the same.
+        XCTAssertEqual(try words(start(files, try Made.core(), clock)), after)
+    }
+
+    func testTwoDaysAcrossTheClockChange() throws {
+        let bytes = try Made.minimal(replacing: "    value: 2026-09-01\n", with: "    value: 2027-03-15\n")
+        let (flow, clock, _) = try opened(bytes, name: "minimal.yaml", at: "2027-03-13T12:00")
+        // New York's clocks go forward on March 14, 2027, so these two noons are 47 hours apart.
+        let from = try XCTUnwrap(NewYorkDay.instant(local: "2027-03-13T12:00"))
+        let to = try XCTUnwrap(NewYorkDay.instant(local: "2027-03-15T12:00"))
+        XCTAssertEqual(to.timeIntervalSince(from), 47 * 3600)
+        var shown = try words(flow)
+        XCTAssertEqual(shown.big, "Mon, Mar 15, 2027")
+        XCTAssertEqual(shown.days, "In 2 days")
+        try clock.set(local: "2027-03-13T23:59")
+        XCTAssertFalse(flow.tick())
+        try clock.set(local: "2027-03-14T00:00")
+        XCTAssertTrue(flow.tick())
+        XCTAssertEqual(try words(flow).days, "Tomorrow")
+        try clock.set(local: "2027-03-14T03:30")
+        XCTAssertFalse(flow.tick())
+        try clock.set(local: "2027-03-14T23:59")
+        XCTAssertFalse(flow.tick())
+        XCTAssertEqual(try words(flow).days, "Tomorrow")
+        try clock.set(local: "2027-03-15T00:00")
+        XCTAssertTrue(flow.tick())
+        shown = try words(flow)
+        XCTAssertEqual(shown.big, "Today, Mar 15, 2027")
+        XCTAssertNil(shown.days)
+    }
+
+    func testAClockStartedAtAChosenMinuteRunsOn() throws {
+        let pace = TestClock(Date(timeIntervalSince1970: 1_000_000))
+        let start = try XCTUnwrap(NewYorkDay.instant(local: "2027-02-28T23:58"))
+        XCTAssertEqual(start, Date(timeIntervalSince1970: 1_803_877_080))
+        let clock = StartedClock(start: start, pace: pace)
+        XCTAssertEqual(clock.now(), start)
+        XCTAssertEqual(NewYorkDay.iso(at: clock.now()), "2027-02-28")
+        pace.instant += 119
+        XCTAssertEqual(NewYorkDay.iso(at: clock.now()), "2027-02-28")
+        pace.instant += 1
+        XCTAssertEqual(clock.now(), start.addingTimeInterval(120))
+        XCTAssertEqual(NewYorkDay.iso(at: clock.now()), "2027-03-01")
+        // Noon on December 23, 2026 in New York is 17:00 in Greenwich, and noon in June is 16:00.
+        XCTAssertEqual(NewYorkDay.instant(local: "2026-12-23T12:00"), Date(timeIntervalSince1970: 1_798_045_200))
+        XCTAssertEqual(NewYorkDay.instant(local: "2027-06-01T12:00"), Date(timeIntervalSince1970: 1_811_865_600))
+        // A value that is no date and time of New York gives no clock.
+        let bad = [
+            "", "2026-12-23", "2026-12-23T", "2026-12-23T12", "2026-12-23T12:0", "2026-12-23T12:000", "2026-12-23T24:00",
+            "2026-12-23T12:60", "2026-12-23 12:00", "2026-12-23T12:00:00", "2026-02-30T12:00", "2026-13-01T12:00",
+            "2026-12-23T1:200", "2026-12-23T::::", "2026-12-23T12-00", "2027-03-14T02:30", "12:00", "tomorrow",
+            "2026-12-23T12:00Z", "20261223T1200",
+        ]
+        for text in bad { XCTAssertNil(NewYorkDay.instant(local: text), text) }
+    }
+
+    func testTheFourFileStatesEachAcrossANewStart() throws {
+        let core = try Made.core()
+        let clock = try TestClock(local: "2026-12-23T12:00")
+        let files = DeskFiling()
+        // None: no opening screen, so the app opens on the list page.
+        XCTAssertNil(start(files, core, clock).openingWords(copy: Copy.next, stored: Copy.stored))
+        XCTAssertEqual(start(files, core, clock).state, .none(lostProtection: false))
+
+        // Ready: the date, also after a new start.
+        XCTAssertNotNil(start(files, core, clock).importFile(bytes: try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", importedAt: "t1"))
+        let ready = try words(start(files, core, clock))
+        XCTAssertEqual(ready.big, "Mon, Mar 1, 2027")
+        XCTAssertEqual(ready.button, .wholeTerm)
+
+        // Not readable right now: no date, no tag and no NOT CALLED. Whole term and no import.
+        for url in [active, record] {
+            files.sealFaults[url.path] = .throwing
+            let locked = start(files, core, clock)
+            XCTAssertEqual(locked.state, .notReadable(coreFailed: false))
+            let shown = try words(locked)
+            XCTAssertEqual(shown.shown, [
+                "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+                "keel cannot read the stored terms file right now, so it shows no date.", "Whole term",
+            ])
+            XCTAssertEqual(shown.button, .wholeTerm)
+            XCTAssertEqual(try words(start(files, core, clock)), shown)
+            // It comes back when it can be read again, in the same run and after a new start.
+            files.unlock()
+            locked.becameActive()
+            XCTAssertEqual(try words(locked), ready)
+            XCTAssertEqual(try words(start(files, core, clock)), ready)
+        }
+
+        // The core does not run: the same words, and the file stays.
+        let whole = files.state
+        let failed = start(files, nil, clock)
+        XCTAssertEqual(failed.state, .notReadable(coreFailed: true))
+        XCTAssertEqual(try words(failed).sentence, "keel cannot read the stored terms file right now, so it shows no date.")
+        XCTAssertEqual(try words(failed).button, .wholeTerm)
+        XCTAssertTrue(texts(failed).contains("The core failed to run."))
+        XCTAssertFalse(texts(failed).contains("No terms file is imported yet."))
+        XCTAssertEqual(files.state, whole)
+
+        // Refused by this build: Import a terms file and nothing else.
+        files.state.files[active.path]?.data = try Made.fixture("invalid/missing-required-top.yaml")
+        let refused = try words(start(files, core, clock))
+        XCTAssertEqual(refused.shown, [
+            "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+            "The stored terms file is not valid in this build, so keel shows no date.", "Import a terms file",
+        ])
+        XCTAssertEqual(refused.button, .importFile)
+
+        // Damaged: the same button, also after a new start, until another file is imported.
+        files.state.files[active.path]?.data = Data([0xFF, 0xFE, 0x00, 0x80])
+        let damaged = start(files, core, clock)
+        let shown = try words(damaged)
+        XCTAssertEqual(shown.shown, [
+            "The stored terms file", "Cannot be read", "Call status", "UNKNOWN",
+            "The stored terms file is damaged, so keel shows no date.", "Import a terms file",
+        ])
+        XCTAssertEqual(shown.button, .importFile)
+        XCTAssertEqual(try words(start(files, core, clock)), shown)
+        // The button leads to the list page, with S91's words about cloud providers above its import action.
+        let rows = damaged.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next)
+        let provider = try XCTUnwrap(rows.firstIndex { $0.role == "fileProvider" })
+        let picker = try XCTUnwrap(rows.firstIndex { $0.role == "picker" })
+        XCTAssertEqual(rows[provider].text, Copy.screen.fileProvider)
+        XCTAssertEqual(rows[picker].text, "Import a terms file")
+        XCTAssertLessThan(provider, picker)
+        // After a good import the way back leads to the opening screen with the new file's date.
+        XCTAssertNotNil(damaged.importFile(bytes: try Made.fixture("valid/next-far.yaml"), name: "next-far.yaml", importedAt: "t2"))
+        XCTAssertEqual(try words(damaged).big, "Wed, May 22, 2030")
+        XCTAssertEqual(try words(start(files, core, clock)).big, "Wed, May 22, 2030")
+    }
+
+    func testTheListPageAndTheOpeningScreenAgreeOnTheSameNoteAndDay() throws {
+        let (flow, clock, _) = try opened(try Made.minimal(finalValuation: "2027-03-01"), name: "minimal.yaml", at: "2026-12-23T12:00")
+        guard case .ready(let file) = flow.state else { return XCTFail("\(flow.state)") }
+        // The opening screen: the observation on the final valuation date is the final valuation.
+        let shown = try words(flow)
+        XCTAssertEqual(shown.above, "Final valuation date")
+        XCTAssertEqual(shown.big, "Mon, Mar 1, 2027")
+        XCTAssertEqual(shown.tag, "From a primary source")
+
+        // The list page: S91's rows for the dates that the answer keeps, and a count of the rest.
+        let s91 = ScreenRender.rows(model: ScreenModel(active: file.document), copy: Copy.screen).filter { $0.role == "schedule" }.map(\.text)
+        let rows = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.map(\.text)
+        let leftOut = file.next.leftOut
+        XCTAssertEqual(leftOut, 16)
+        XCTAssertEqual(file.next.dates.filter { $0.state == .leftOut }.count, leftOut)
+        XCTAssertEqual(rows.count, s91.count - leftOut + 1)
+        XCTAssertEqual(Array(rows.dropLast()), Array(s91.prefix(rows.count - 1)))
+        XCTAssertEqual(rows.last, "16 observation dates after the final valuation are left out.")
+        let dated = rows.filter { $0.hasPrefix("20") }.map { String($0.prefix(10)) }
+        XCTAssertEqual(dated, ["2026-09-01", "2026-12-01", "2027-03-01"])
+        let kept = file.next.dates.filter { $0.ref.what == .observation && $0.state != .leftOut }.compactMap(\.date)
+        XCTAssertEqual(kept, dated)
+        XCTAssertFalse(rows.contains("The terms file does not give the final valuation date."))
+
+        // The day after the final valuation, neither page shows a later observation.
+        try clock.set(local: "2027-03-02T00:00")
+        XCTAssertTrue(flow.tick())
+        let later = try words(flow)
+        XCTAssertEqual(later.above, "Maturity date")
+        XCTAssertEqual(later.big, "Mon, Mar 3, 2031")
+        let after = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.map(\.text)
+        XCTAssertEqual(after, rows)
+
+        // One date left out has its own words.
+        let (one, _, _) = try opened(try Made.minimal(finalValuation: "2030-12-02"), name: "minimal.yaml", at: "2026-12-23T12:00")
+        guard case .ready(let oneFile) = one.state else { return XCTFail("\(one.state)") }
+        XCTAssertEqual(oneFile.next.leftOut, 1)
+        XCTAssertEqual(one.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.last?.text,
+                       "1 observation date after the final valuation is left out.")
+    }
+
+    func testAFileWithoutAFinalValuationDateSaysSoOnTheListPage() throws {
+        let (flow, _, _) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-12-23T12:00")
+        guard case .ready(let file) = flow.state else { return XCTFail("\(flow.state)") }
+        let s91 = ScreenRender.rows(model: ScreenModel(active: file.document), copy: Copy.screen)
+        let rows = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next)
+        XCTAssertEqual(file.next.leftOut, 0)
+        // S91's page as it was, with one line after its schedule.
+        let lastSchedule = try XCTUnwrap(s91.lastIndex { $0.role == "schedule" })
+        var expected = s91.map(\.text)
+        expected.insert("The terms file does not give the final valuation date.", at: lastSchedule + 1)
+        XCTAssertEqual(rows.map(\.text), expected)
+        XCTAssertEqual(rows[lastSchedule + 1].role, "schedule")
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+
+        // A file that gives it has no such line, and nothing else is added.
+        let (given, _, _) = try opened(try Made.fixture("valid/example-autocall.yaml"), name: "example-autocall.yaml", at: "2026-12-23T12:00")
+        guard case .ready(let givenFile) = given.state else { return XCTFail("\(given.state)") }
+        XCTAssertEqual(given.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next),
+                       ScreenRender.rows(model: ScreenModel(active: givenFile.document), copy: Copy.screen))
+    }
+
+    func testAnAnswerThatThisBuildCannotReadIsNotShownAsAnother() throws {
+        let real = try Made.core()
+        let clock = try TestClock(local: "2026-12-23T12:00")
+        func next(_ object: [String: Any], _ change: (inout [String: Any]) -> Void) -> [String: Any] {
+            var object = object
+            var answer = object["next"] as? [String: Any] ?? [:]
+            change(&answer)
+            object["next"] = answer
+            return object
+        }
+        func inner(_ answer: inout [String: Any], _ key: String, _ change: (inout [String: Any]) -> Void) {
+            var part = answer[key] as? [String: Any] ?? [:]
+            change(&part)
+            answer[key] = part
+        }
+        let changes: [(String, ([String: Any]) -> [String: Any])] = [
+            ("no answer", { var object = $0; object["next"] = nil; return object }),
+            ("today is no real day", { var object = $0; object["next"] = ["ok": false, "code": "today-invalid"]; return object }),
+            ("a count of left-out dates that the dates do not show", { next($0) { $0["leftOut"] = 1 } }),
+            ("no list of dates", { next($0) { $0["dates"] = nil } }),
+            ("a kind of next date that this build does not know", { next($0) { inner(&$0, "next") { $0["kind"] = "paid" } } }),
+            ("a source that this build does not know", { next($0) { inner(&$0, "next") { $0["source"] = "guess" } } }),
+            ("a date that is no real day", { next($0) { inner(&$0, "next") { $0["date"] = "2027-02-30" } } }),
+            ("a date in another form", { next($0) { inner(&$0, "next") { $0["date"] = "Mar 1, 2027" } } }),
+            ("days in the past", { next($0) { inner(&$0, "next") { $0["daysAway"] = -1 } } }),
+            ("days that are no whole number", { next($0) { inner(&$0, "next") { $0["daysAway"] = 67.5 } } }),
+            ("days as words", { next($0) { inner(&$0, "next") { $0["daysAway"] = "68" } } }),
+            ("a name that is no date in play", { next($0) { inner(&$0, "next") { $0["names"] = ["observation", "settlement"] } } }),
+            ("a mark that is no yes or no", { next($0) { inner(&$0, "next") { $0["dayMarked"] = 1 } } }),
+            ("a call status that this build does not know", { next($0) { inner(&$0, "call") { $0["status"] = "called" } } }),
+            ("a reason for the call status that this build does not know", { next($0) { inner(&$0, "call") { $0["why"] = "later" } } }),
+            ("an answer for another day's words", { next($0) { $0["today"] = "yesterday" } }),
+        ]
+        for (label, change) in changes {
+            let files = DeskFiling()
+            let good = start(files, real, clock)
+            XCTAssertNotNil(good.importFile(bytes: try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", importedAt: "t1"), label)
+            let whole = files.state
+            let flow = start(files, ChangedCore(real: real, change: change), clock)
+            XCTAssertEqual(flow.state, .notReadable(coreFailed: true), label)
+            let shown = try words(flow)
+            XCTAssertEqual(shown.big, "Cannot be read", label)
+            XCTAssertNil(shown.tag, label)
+            XCTAssertEqual(shown.button, .wholeTerm, label)
+            XCTAssertEqual(files.state, whole, label)
+            // No import counts either, and the file stays.
+            XCTAssertNil(flow.importFile(bytes: try Made.fixture("valid/minimal.yaml"), name: "again.yaml", importedAt: "t2"), label)
+            XCTAssertEqual(flow.failure, .core, label)
+            XCTAssertEqual(files.state, whole, label)
+        }
+        // The same core unchanged shows the date.
+        let files = DeskFiling()
+        let flow = start(files, ChangedCore(real: real, change: { $0 }), clock)
+        XCTAssertNotNil(flow.importFile(bytes: try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", importedAt: "t1"))
+        XCTAssertEqual(try words(flow).big, "Mon, Mar 1, 2027")
+    }
+}

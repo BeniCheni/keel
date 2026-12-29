@@ -735,7 +735,7 @@ final class SnapshotRecoveryTests: XCTestCase {
         XCTAssertEqual(names(locked.state), ["active", "record.json"])
         let state = FileState.from(reading: lockedStore.reading()) { _, _ in throw LedgerFiling.Fault.injected }
         XCTAssertEqual(state, .notReadable(coreFailed: false))
-        let lockedRows = ListPage.rows(state: state, failure: .store, copy: Copy.screen, stored: Copy.stored)
+        let lockedRows = ListPage.rows(state: state, failure: .store, copy: Copy.screen, stored: Copy.stored, words: Copy.next)
         XCTAssertEqual(lockedRows.filter { $0.role == "stored" }.map(\.text), [Copy.stored.notReadable])
         XCTAssertFalse(lockedRows.contains { $0.role == "empty" || $0.text == Copy.screen.noFile })
         XCTAssertEqual(lockedRows.filter { $0.role == "failure" }.map(\.text), [Copy.screen.failureStore])

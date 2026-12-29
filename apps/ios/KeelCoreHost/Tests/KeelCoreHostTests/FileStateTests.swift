@@ -21,13 +21,16 @@ final class FileStateTests: XCTestCase {
 
     /// A new start of the app on the same disk.
     private func start(_ files: DeskFiling, core: ScreenCore?, today: String? = "2026-12-23") -> AppFlow {
-        let flow = AppFlow(store: SnapshotStore(folder: folder, files: files), core: core, today: { today })
-        flow.read()
+        // Without a day the clock stands in a year that New York's calendar cannot write.
+        let clock = TestClock(today.flatMap { NewYorkDay.instant(local: $0 + "T12:00") } ?? Date(timeIntervalSince1970: 1e15))
+        let flow = AppFlow(store: SnapshotStore(folder: folder, files: files), core: core, clock: clock)
+        XCTAssertEqual(flow.day, today)
+        flow.becameActive()
         return flow
     }
 
     private func texts(_ flow: AppFlow) -> [String] {
-        flow.listRows(copy: copy, stored: stored).map(\.text)
+        flow.listRows(copy: copy, stored: stored, words: Copy.next).map(\.text)
     }
 
     /// S91's page with nothing stored, with these lines in place of its line about no file.
@@ -54,7 +57,7 @@ final class FileStateTests: XCTestCase {
     func testNothingStoredIsS91sPageAsItWas() throws {
         let flow = start(DeskFiling(), core: try core())
         XCTAssertEqual(flow.state, .none(lostProtection: false))
-        XCTAssertEqual(flow.listRows(copy: copy, stored: stored), ScreenRender.rows(model: ScreenModel(), copy: copy))
+        XCTAssertEqual(flow.listRows(copy: copy, stored: stored, words: Copy.next), ScreenRender.rows(model: ScreenModel(), copy: copy))
         XCTAssertTrue(texts(flow).contains(copy.noFile))
     }
 
@@ -67,7 +70,10 @@ final class FileStateTests: XCTestCase {
         XCTAssertNil(first.failure)
         let again = start(files, core: session)
         XCTAssertEqual(again.state, first.state)
-        XCTAssertEqual(again.listRows(copy: copy, stored: stored), ScreenRender.rows(model: ScreenModel(active: file.document), copy: copy))
+        // S91's rows as they were. The lines that S92 adds after the schedule have their own test.
+        let rows = again.listRows(copy: copy, stored: stored, words: Copy.next)
+        XCTAssertEqual(rows.filter { !$0.id.contains("-note-") }, ScreenRender.rows(model: ScreenModel(active: file.document), copy: copy))
+        XCTAssertEqual(rows.filter { $0.id.contains("-note-") }.map(\.text), [Copy.next.finalValuationMissing])
         XCTAssertFalse(texts(again).contains(copy.noFile))
     }
 
@@ -135,7 +141,7 @@ final class FileStateTests: XCTestCase {
             XCTAssertEqual(flow.state, .damaged(refused: nil), label)
             XCTAssertEqual(files.state, damaged, label)
             XCTAssertEqual(start(files, core: session).state, .damaged(refused: nil), label)
-            let rows = flow.listRows(copy: copy, stored: stored)
+            let rows = flow.listRows(copy: copy, stored: stored, words: Copy.next)
             XCTAssertEqual(rows.map(\.text), plainPage(with: [stored.damaged]), label)
             XCTAssertFalse(rows.map(\.text).contains(copy.noFile), label)
             // S91's words about cloud providers stand above its import action.
@@ -174,14 +180,14 @@ final class FileStateTests: XCTestCase {
         XCTAssertEqual(lines.first, copy.failureInvalid)
         XCTAssertTrue(lines.dropFirst().allSatisfy { line in diagnostics.contains { line.hasPrefix("\($0.line) ") } })
         XCTAssertEqual(lines.count, diagnostics.count + 1)
-        let rows = flow.listRows(copy: copy, stored: stored)
+        let rows = flow.listRows(copy: copy, stored: stored, words: Copy.next)
         XCTAssertEqual(rows.filter { $0.role == "stored" }.map(\.text), lines)
         XCTAssertEqual(rows.map(\.text), plainPage(with: lines))
         XCTAssertFalse(rows.contains { $0.role == "failure" || $0.role == "arrived" })
         XCTAssertFalse(rows.map(\.text).contains(copy.noFile))
         // After a failed import, its message has S91's place and the sentence says what is stored.
         flow.fail(.read)
-        let after = flow.listRows(copy: copy, stored: stored)
+        let after = flow.listRows(copy: copy, stored: stored, words: Copy.next)
         XCTAssertEqual(after.filter { $0.role == "failure" }.map(\.text), [copy.failureRead])
         XCTAssertEqual(after.filter { $0.role == "stored" }.map(\.text), [stored.refused])
         XCTAssertFalse(after.map(\.text).contains(copy.noFile))
@@ -201,7 +207,7 @@ final class FileStateTests: XCTestCase {
             XCTAssertEqual(flow.failure, .core, label)
             XCTAssertEqual(flow.state, .notReadable(coreFailed: true), label)
             XCTAssertEqual(files.state, before, label)
-            let rows = flow.listRows(copy: copy, stored: stored)
+            let rows = flow.listRows(copy: copy, stored: stored, words: Copy.next)
             XCTAssertEqual(rows.filter { $0.role == "failure" }.map(\.text), [copy.failureCore], label)
             XCTAssertEqual(rows.filter { $0.role == "stored" }.map(\.text), [stored.notReadable], label)
             XCTAssertFalse(rows.map(\.text).contains(copy.noFile), label)
@@ -218,7 +224,7 @@ final class FileStateTests: XCTestCase {
             let flow = start(files, core: session)
             XCTAssertEqual(flow.state, .none(lostProtection: true))
             XCTAssertTrue(files.state.files.isEmpty)
-            let rows = flow.listRows(copy: copy, stored: stored)
+            let rows = flow.listRows(copy: copy, stored: stored, words: Copy.next)
             let empty = try XCTUnwrap(rows.firstIndex { $0.text == copy.noFile })
             XCTAssertEqual(rows[empty + 1].text, stored.lostProtection)
             var plain = ScreenRender.rows(model: ScreenModel(), copy: copy).map(\.text)

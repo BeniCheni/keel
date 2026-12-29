@@ -5,15 +5,37 @@ public struct ReadyFile: Equatable {
     public var terms: StoredTerms
     public var summary: SummaryModel
     public var schedule: ScheduleBody
+    /// The core's next-date answer for the day it was asked.
+    public var next: NextAnswer
 
-    public init(terms: StoredTerms, summary: SummaryModel, schedule: ScheduleBody) {
+    public init(terms: StoredTerms, summary: SummaryModel, schedule: ScheduleBody, next: NextAnswer) {
         self.terms = terms
         self.summary = summary
         self.schedule = schedule
+        self.next = next
     }
 
     public var document: ActiveDocument {
         ActiveDocument(name: terms.name, importedAt: terms.importedAt, summary: summary, schedule: schedule)
+    }
+}
+
+/// What the core returns for one terms text on one day.
+public enum ScreenLoad: Equatable {
+    case invalid([DiagnosticLine])
+    case valid(SummaryModel, ScheduleBody, NextAnswer)
+
+    /// Reads the JSON of `keelScreen`. Terms that load need a next-date answer that agrees with
+    /// the schedule beside it, or the whole reading fails.
+    public static func decode(_ json: String) throws -> ScreenLoad {
+        switch try ScreenDecode.load(json) {
+        case .invalid(let diagnostics):
+            return .invalid(diagnostics)
+        case .valid(let summary, let schedule):
+            let next = try NextDecode.answer(inScreenJSON: json)
+            guard ListPage.leftOut(schedule, next) != nil else { throw NextDecodeError.malformed }
+            return .valid(summary, schedule, next)
+        }
     }
 }
 
@@ -29,7 +51,7 @@ public enum FileState: Equatable {
     case ready(ReadyFile)
 
     /// `load` runs the core on the text. It throws when the core cannot run.
-    public static func from(reading: StoredReading, load: (_ text: String, _ file: String) throws -> EngineLoad) -> FileState {
+    public static func from(reading: StoredReading, load: (_ text: String, _ file: String) throws -> ScreenLoad) -> FileState {
         switch reading {
         case .none:
             return .none(lostProtection: false)
@@ -50,8 +72,8 @@ public enum FileState: Equatable {
             switch loaded {
             case .invalid(let diagnostics):
                 return .damaged(refused: diagnostics)
-            case .valid(let summary, let schedule):
-                return .ready(ReadyFile(terms: terms, summary: summary, schedule: schedule))
+            case .valid(let summary, let schedule, let next):
+                return .ready(ReadyFile(terms: terms, summary: summary, schedule: schedule, next: next))
             }
         }
     }
@@ -77,10 +99,16 @@ public struct StoredCopy: Equatable, Sendable {
 /// stored file stand in that line's place, in rows with the role "stored".
 public enum ListPage {
     /// `failure` is what the last import attempt gave, if it failed. Its message keeps S91's place.
-    public static func rows(state: FileState, failure: FailureKind?, copy: ScreenCopy, stored: StoredCopy) -> [ScreenRow] {
+    /// The observation dates of a ready file are those of its next-date answer: one that the
+    /// answer leaves out has no row, a line counts them, and another line says when the file
+    /// gives no final valuation date.
+    public static func rows(
+        state: FileState, failure: FailureKind?, copy: ScreenCopy, stored: StoredCopy, words: NextCopy
+    ) -> [ScreenRow] {
         var model = ScreenModel(failure: failure)
         var inPlace: [String] = []
         var after: [String] = []
+        var notes: [String] = []
         switch state {
         case .none(let lostProtection):
             if lostProtection { after = [stored.lostProtection] }
@@ -97,22 +125,52 @@ public enum ListPage {
                 inPlace = [stored.damaged]
             }
         case .ready(let file):
-            model.active = file.document
+            var document = file.document
+            let gone = leftOut(file.schedule, file.next) ?? []
+            if case .estimated(let entries) = file.schedule, !gone.isEmpty {
+                document.schedule = .estimated(entries: entries.enumerated().filter { !gone.contains($0.offset) }.map(\.element))
+            }
+            model.active = document
+            if gone.count == 1 { notes.append(words.leftOutOne) }
+            if gone.count > 1 { notes.append(Fill.of(words.leftOutFormat, [String(gone.count)])) }
+            if file.next.dates.contains(where: { $0.ref.what == .finalValuation && $0.given == "missing" }) {
+                notes.append(words.finalValuationMissing)
+            }
         }
         var rows: [ScreenRow] = []
-        func add(_ text: String) {
-            rows.append(ScreenRow(id: "stored-\(rows.count)", role: "stored", text: text))
+        func add(_ role: String, _ text: String) {
+            rows.append(ScreenRow(id: "\(role)-note-\(rows.count)", role: role, text: text))
         }
-        for row in ScreenRender.rows(model: model, copy: copy) {
-            guard row.role == "empty" else {
+        let plain = ScreenRender.rows(model: model, copy: copy)
+        let lastSchedule = plain.lastIndex { $0.role == "schedule" }
+        for (index, row) in plain.enumerated() {
+            if row.role == "empty" {
+                if inPlace.isEmpty { rows.append(row) }
+                inPlace.forEach { add("stored", $0) }
+                after.forEach { add("stored", $0) }
+            } else {
                 rows.append(row)
-                continue
             }
-            if inPlace.isEmpty { rows.append(row) }
-            inPlace.forEach(add)
-            after.forEach(add)
+            if index == lastSchedule { notes.forEach { add("schedule", $0) } }
         }
         return rows
+    }
+
+    /// The places in keel's schedule that the answer leaves out. Nil when the two do not agree:
+    /// each of them must be a generated entry on the same date, and their number the answer's count.
+    public static func leftOut(_ schedule: ScheduleBody, _ next: NextAnswer) -> Set<Int>? {
+        let days = next.dates.filter { $0.state == .leftOut }
+        guard days.count == next.leftOut else { return nil }
+        if days.isEmpty { return [] }
+        guard case .estimated(let entries) = schedule else { return nil }
+        var places: Set<Int> = []
+        for day in days {
+            guard day.ref.what == .observation, let index = day.ref.index, entries.indices.contains(index),
+                  entries[index].origin == "generated", entries[index].date == day.date, day.date != nil
+            else { return nil }
+            places.insert(index)
+        }
+        return places.count == days.count ? places : nil
     }
 
     /// S91's lines for a failure, as its own page writes them.
@@ -134,19 +192,38 @@ public final class AppFlow {
     /// What the last import attempt gave, if it failed.
     public private(set) var failure: FailureKind?
     private let store: SnapshotStore
+    /// The New York day that the screen stands on. Nil when the clock gives no such day.
+    public private(set) var day: String?
     private let core: ScreenCore?
-    private let today: () -> String?
+    private let clock: DayClock
 
-    /// `core` is nil when the bundled core failed to start. `today` gives the New York day.
-    public init(store: SnapshotStore, core: ScreenCore?, today: @escaping () -> String?) {
+    /// `core` is nil when the bundled core failed to start.
+    public init(store: SnapshotStore, core: ScreenCore?, clock: DayClock) {
         self.store = store
         self.core = core
-        self.today = today
+        self.clock = clock
+        day = NewYorkDay.iso(at: clock.now())
     }
 
-    /// Reads the stored file, as the app does when it starts and each time it becomes active.
+    /// Reads the stored file on the day that stands.
     public func read() {
         state = FileState.from(reading: store.reading(), load: load)
+    }
+
+    /// The app starts or becomes active: the day is worked out again, and the file is read again.
+    public func becameActive() {
+        day = NewYorkDay.iso(at: clock.now())
+        read()
+    }
+
+    /// Once a minute while the app is open. Returns whether the day changed.
+    @discardableResult
+    public func tick() -> Bool {
+        let now = NewYorkDay.iso(at: clock.now())
+        guard now != day else { return false }
+        day = now
+        read()
+        return true
     }
 
     /// An import attempt failed. The stored file is read again, since the attempt may have changed it.
@@ -182,12 +259,16 @@ public final class AppFlow {
         }
     }
 
-    public func listRows(copy: ScreenCopy, stored: StoredCopy) -> [ScreenRow] {
-        ListPage.rows(state: state, failure: failure, copy: copy, stored: stored)
+    public func listRows(copy: ScreenCopy, stored: StoredCopy, words: NextCopy) -> [ScreenRow] {
+        ListPage.rows(state: state, failure: failure, copy: copy, stored: stored, words: words)
     }
 
-    private func load(_ text: String, _ file: String) throws -> EngineLoad {
-        guard let core, let day = today() else { throw CoreError.noContext }
-        return try ScreenDecode.load(try core.screenJSON(text: text, file: file, today: day))
+    public func openingWords(copy: NextCopy, stored: StoredCopy) -> OpeningWords? {
+        Opening.words(for: state, copy: copy, stored: stored)
+    }
+
+    private func load(_ text: String, _ file: String) throws -> ScreenLoad {
+        guard let core, let day else { throw CoreError.noContext }
+        return try ScreenLoad.decode(try core.screenJSON(text: text, file: file, today: day))
     }
 }
