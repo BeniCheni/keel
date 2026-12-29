@@ -40,6 +40,7 @@ final class DeskFiling: SnapshotFiling {
     var onFailure: (() -> Void)?
     var beforeChange: ((State) -> Void)?
     var movesThatFail: Set<String> = []
+    var removesThatFail: Set<String> = []
     /// The marks can be read and the bytes cannot.
     var bytesLocked = false
     private(set) var failed = false
@@ -63,6 +64,7 @@ final class DeskFiling: SnapshotFiling {
         sealFaults = [:]
         stepFault = nil
         movesThatFail = []
+        removesThatFail = []
         bytesLocked = false
     }
 
@@ -158,6 +160,7 @@ final class DeskFiling: SnapshotFiling {
     }
 
     func remove(_ url: URL) throws {
+        if removesThatFail.contains(url.path) { throw Fault.injected }
         beforeChange?(state)
         state.files[url.path] = nil
         if state.folders.remove(url.path) != nil {
@@ -262,6 +265,37 @@ final class StoredStateTests: XCTestCase {
                 XCTAssertNil(store.activeTerms(), label)
                 XCTAssertEqual(store.reading(), .removed, label)
                 // A new start has nothing to say any more.
+                XCTAssertEqual(nextStart(files), StoredReading.none, label)
+            }
+        }
+    }
+
+    /// A pair whose protection reads as wrong, and that the disk will not remove, is still
+    /// there: the state is not readable right now, and never no file.
+    func testAWrongPairThatCannotBeRemovedIsNotShownAsNoFile() {
+        for url in [active, record] {
+            for fault in wrong {
+                let label = "\(url.lastPathComponent) \(fault)"
+                let files = seeded()
+                let whole = files.state
+                files.sealFaults[url.path] = fault
+                files.removesThatFail = [active.path, record.path]
+                let store = SnapshotStore(folder: folder, files: files)
+                XCTAssertEqual(store.reading(), .notReadable, label)
+                XCTAssertEqual(files.state, whole, label)
+                XCTAssertNil(store.activeTerms(), label)
+                // A new start on the same disk finds the same.
+                XCTAssertEqual(SnapshotStore(folder: folder, files: files).reading(), .notReadable, label)
+                XCTAssertEqual(files.state, whole, label)
+                // No import counts over it either, and the state stays not readable right now.
+                XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .failed, label)
+                XCTAssertEqual(store.reading(), .notReadable, label)
+                XCTAssertNil(store.activeTerms(), label)
+                XCTAssertEqual(SnapshotStore(folder: folder, files: files).reading(), .notReadable, label)
+                // Once the disk removes files again, the wrong pair goes, and keel says so.
+                files.removesThatFail = []
+                XCTAssertEqual(store.reading(), .removed, label)
+                XCTAssertEqual(names(files.state), [], label)
                 XCTAssertEqual(nextStart(files), StoredReading.none, label)
             }
         }

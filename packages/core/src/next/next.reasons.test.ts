@@ -5,6 +5,7 @@ import { observationSchedule } from "../schedule/schedule.ts";
 import type { ExchangeCalendar, ExchangeClosure, UnavailableReason } from "../schedule/types.ts";
 import type { Term, Terms } from "../terms/types.ts";
 import { nextDate } from "./next.ts";
+import { loadNote } from "./test-support/load.ts";
 import type { Next } from "./types.ts";
 
 // The schedule has six reason codes and three inputs. Twelve payloads follow: the three input codes with each of
@@ -160,6 +161,45 @@ describe("the twelve reason payloads of the schedule", () => {
     const answer = nextDate(terms, nyse, "2026-08-31");
     if (!answer.ok) throw new Error("the rule gave no answer");
     expect(answer.next).toEqual(later({ code: "input-unknown", path: FIRST }, "2026-08-31"));
+  });
+
+  test("the later observations end the day before the final valuation's latest day, and begin the day after the first observation", () => {
+    // The call frequency is unknown, so keel cannot work out the later observations. One of them on the final
+    // valuation's own day would be the final valuation, so on that day they are not open any more.
+    const terms = loadNote({
+      frequency: null,
+      final: { conflict: [{ day: "2030-12-02", status: "document" }, { day: "2030-12-04", status: "advisor" }] },
+    });
+    const reason: UnavailableReason = { code: "input-unknown", path: FREQUENCY };
+    const first = (today: string): Next => {
+      const answer = nextDate(terms, nyse, today);
+      if (!answer.ok) throw new Error("the rule gave no answer");
+      return answer.next;
+    };
+    // On the first observation's own day, 2026-09-01, that day is the next date. From the day after, the later ones are open.
+    expect(first("2026-09-01").kind).toBe("settled");
+    expect(first("2026-09-02")).toEqual(later(reason, "2026-09-02"));
+    expect(first("2030-12-03")).toEqual(later(reason, "2030-12-03"));
+    expect(first("2030-12-04")).toEqual({
+      kind: "open",
+      first: {
+        what: "final-valuation",
+        index: null,
+        why: "conflict",
+        days: [
+          { date: "2030-12-02", fits: true, passed: true },
+          { date: "2030-12-04", fits: true, passed: false },
+        ],
+      },
+    });
+    // With one final valuation day the later observations end the day before it, and the day itself is settled.
+    const single = loadNote({ frequency: null, final: "2030-12-04" });
+    const onDay = nextDate(single, nyse, "2030-12-04");
+    const before = nextDate(single, nyse, "2030-12-03");
+    if (!onDay.ok || !before.ok) throw new Error("the rule gave no answer");
+    expect(before.next).toEqual(later(reason, "2030-12-03"));
+    expect(onDay.next.kind).toBe("settled");
+    if (onDay.next.kind === "settled") expect(onDay.next.names).toEqual(["final-valuation"]);
   });
 
   test("a schedule that keel can work out leaves no later observations open", () => {

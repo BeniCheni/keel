@@ -329,6 +329,45 @@ final class OpeningFlowTests: XCTestCase {
         XCTAssertEqual(try words(start(files, core, clock)).big, "Wed, May 22, 2030")
     }
 
+    /// The app stays open while the stored file changes under it. At the next reading the last
+    /// date leaves the screen: when the app becomes active, and when the day changes.
+    func testAFileThatTurnsUnreadableWhileTheAppIsOpenLosesItsDate() throws {
+        let minimal = try Made.fixture("valid/minimal.yaml")
+        let cases: [(String, Data?, String, OpeningButton)] = [
+            ("damaged", Data([0xFF, 0xFE, 0x00, 0x80]), "The stored terms file is damaged, so keel shows no date.", .importFile),
+            ("refused", try Made.fixture("invalid/missing-required-top.yaml"), "The stored terms file is not valid in this build, so keel shows no date.", .importFile),
+            ("locked", nil, "keel cannot read the stored terms file right now, so it shows no date.", .wholeTerm),
+        ]
+        for (label, bytes, sentence, button) in cases {
+            for wake in ["active", "midnight"] {
+                let (flow, clock, files) = try opened(minimal, name: "minimal.yaml", at: "2027-02-28T23:59")
+                XCTAssertEqual(try words(flow).big, "Mon, Mar 1, 2027", label)
+                XCTAssertEqual(try words(flow).days, "Tomorrow", label)
+                if let bytes {
+                    files.state.files[active.path]?.data = bytes
+                } else {
+                    files.sealFaults[active.path] = .throwing
+                }
+                // Nothing has read the file again yet.
+                XCTAssertEqual(try words(flow).big, "Mon, Mar 1, 2027", label)
+                if wake == "active" {
+                    flow.becameActive()
+                } else {
+                    try clock.set(local: "2027-03-01T00:00")
+                    XCTAssertTrue(flow.tick(), label)
+                }
+                let shown = try words(flow)
+                XCTAssertEqual(shown.shown, ["The stored terms file", "Cannot be read", "Call status", "UNKNOWN", sentence, shown.buttonTitle], "\(label) \(wake)")
+                XCTAssertEqual(shown.button, button, "\(label) \(wake)")
+                XCTAssertNil(shown.tag, "\(label) \(wake)")
+                XCTAssertNil(shown.days, "\(label) \(wake)")
+                let rows = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next)
+                XCTAssertFalse(rows.contains { $0.role == "schedule" || $0.role == "empty" }, "\(label) \(wake)")
+                XCTAssertFalse(rows.contains { $0.text.contains("2027") }, "\(label) \(wake)")
+            }
+        }
+    }
+
     func testTheListPageAndTheOpeningScreenAgreeOnTheSameNoteAndDay() throws {
         let (flow, clock, _) = try opened(try Made.minimal(finalValuation: "2027-03-01"), name: "minimal.yaml", at: "2026-12-23T12:00")
         guard case .ready(let file) = flow.state else { return XCTFail("\(flow.state)") }
@@ -446,5 +485,38 @@ final class OpeningFlowTests: XCTestCase {
         let flow = start(files, ChangedCore(real: real, change: { $0 }), clock)
         XCTAssertNotNil(flow.importFile(bytes: try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", importedAt: "t1"))
         XCTAssertEqual(try words(flow).big, "Mon, Mar 1, 2027")
+
+        // An answer that leaves dates out must agree with the schedule beside it: each of them is
+        // a date that keel's schedule worked out, at its own place, on its own day.
+        func leftOut(_ object: [String: Any], _ change: (inout [String: Any]) -> Void) -> [String: Any] {
+            next(object) { answer in
+                var dates = answer["dates"] as? [[String: Any]] ?? []
+                guard let at = dates.firstIndex(where: { $0["state"] as? String == "left-out" }) else { return }
+                change(&dates[at])
+                answer["dates"] = dates
+            }
+        }
+        let disagreements: [(String, ([String: Any]) -> [String: Any])] = [
+            ("a date left out on another day than the schedule's", { leftOut($0) { $0["date"] = "2027-06-02" } }),
+            ("a date left out at the place of the first observation, which the file states", { leftOut($0) { $0["index"] = 0; $0["date"] = "2026-09-01" } }),
+            ("a date left out at a place that the schedule does not have", { leftOut($0) { $0["index"] = 999 } }),
+            ("a date left out that is no observation", { leftOut($0) { $0["what"] = "maturity"; $0["index"] = NSNull() } }),
+        ]
+        let cut = try Made.minimal(finalValuation: "2027-03-01")
+        for (label, change) in disagreements {
+            let files = DeskFiling()
+            XCTAssertNotNil(start(files, real, clock).importFile(bytes: cut, name: "cut.yaml", importedAt: "t1"), label)
+            let whole = files.state
+            let flow = start(files, ChangedCore(real: real, change: change), clock)
+            XCTAssertEqual(flow.state, .notReadable(coreFailed: true), label)
+            XCTAssertEqual(try words(flow).big, "Cannot be read", label)
+            XCTAssertFalse(texts(flow).contains { $0.contains("left out") }, label)
+            XCTAssertEqual(files.state, whole, label)
+        }
+        // Unchanged, that note leaves 16 dates out on both pages.
+        let cutFiles = DeskFiling()
+        let cutFlow = start(cutFiles, ChangedCore(real: real, change: { leftOut($0) { _ in } }), clock)
+        XCTAssertNotNil(cutFlow.importFile(bytes: cut, name: "cut.yaml", importedAt: "t1"))
+        XCTAssertTrue(texts(cutFlow).contains("16 observation dates after the final valuation are left out."))
     }
 }

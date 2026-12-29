@@ -614,6 +614,8 @@ interface CallCounts {
   notCalled: number;
   notCalledNotLive: number;
   made: Record<string, number>;
+  /** The notes that have a list of observations. */
+  withList: number;
   exceptions: Record<Exception, { days: number; notes: Set<number> }>;
   reasons: Record<Allowed, number>;
 }
@@ -623,7 +625,7 @@ function emptyCall(): CallCounts {
   for (const name of EXCEPTIONS) exceptions[name] = { days: 0, notes: new Set() };
   const reasons = {} as CallCounts["reasons"];
   for (const name of ALLOWED) reasons[name] = 0;
-  return { notes: 0, drawn: 0, refused: 0, days: 0, live: 0, liveNotCalled: 0, notCalled: 0, notCalledNotLive: 0, made: {}, exceptions, reasons };
+  return { notes: 0, drawn: 0, refused: 0, days: 0, live: 0, liveNotCalled: 0, notCalled: 0, notCalledNotLive: 0, made: {}, withList: 0, exceptions, reasons };
 }
 
 /** A date as the note may give it: one day with any status, two candidates, or no date. */
@@ -901,6 +903,7 @@ function callCase(index: number, counts: CallCounts, notCalledBy: CallRule): voi
   const { made, terms } = drawUntilLoaded(6203 * 7919 + index * 104729, (random) => callNote(random, index), counts);
   counts.notes += 1;
   counts.made[made.made] = (counts.made[made.made] ?? 0) + 1;
+  if (made.list) counts.withList += 1;
   for (const today of askedDays(made)) {
     const day = isoAt(today);
     counts.days += 1;
@@ -974,21 +977,39 @@ describe("NOT CALLED and the engine's live, without closes", () => {
   });
 
   test("control: a rule that says NOT CALLED wherever the engine says nothing against it fails", () => {
-    const failures = (rule: CallRule): number => {
-      let failed = 0;
-      for (let index = 0; index < 48; index += 1) {
+    const CONTROL_NOTES = 48;
+    /** The notes among the first 48 that fail under a rule. */
+    const failing = (rule: CallRule): number[] => {
+      const failed: number[] = [];
+      for (let index = 0; index < CONTROL_NOTES; index += 1) {
         try {
           callCase(index, emptyCall(), rule);
         } catch {
-          failed += 1;
+          failed.push(index);
         }
       }
       return failed;
     };
-    expect(failures(ruleNotCalled)).toBe(0);
+    expect(failing(ruleNotCalled)).toEqual([]);
     // NOT CALLED on every day: after the first observation the engine gives reasons that are not allowed.
-    expect(failures(() => true)).toBeGreaterThan(0);
-    // NOT CALLED on no day: the engine says live where none of the three exceptions holds.
-    expect(failures(() => false)).toBeGreaterThan(0);
+    expect(failing(() => true).length).toBeGreaterThan(0);
+    // NOT CALLED on no day: the engine says live where none of the three exceptions holds. That is so in every note
+    // with a day on which the rule says NOT CALLED and the engine says live, and in no other note. An exception that
+    // held on such a day would swallow a difference that it does not name, and the note would pass.
+    const provenLive: number[] = [];
+    let withList = 0;
+    let withoutList = 0;
+    for (let index = 0; index < CONTROL_NOTES; index += 1) {
+      const counts = emptyCall();
+      callCase(index, counts, ruleNotCalled);
+      if (counts.liveNotCalled === 0) continue;
+      provenLive.push(index);
+      if (counts.withList > 0) withList += 1;
+      else withoutList += 1;
+    }
+    print(`control: of the first ${CONTROL_NOTES} call notes, ${provenLive.length} have a day with NOT CALLED and live, ${withList} with a list and ${withoutList} without`);
+    expect(withList).toBeGreaterThan(0);
+    expect(withoutList).toBeGreaterThan(0);
+    expect(failing(() => false)).toEqual(provenLive);
   });
 });
