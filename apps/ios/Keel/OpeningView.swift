@@ -361,18 +361,25 @@ struct SentenceLines: Layout {
         return lines
     }
 
+    /// The room that a proposal gives the lines. Measuring and placing both break the lines in it, so the
+    /// words are placed in the lines that were measured. The measured width is no room: sums of word widths
+    /// in thirds of a point can differ in their last digit, and the widest line would then not fit itself.
+    private func room(_ proposal: ProposedViewSize) -> CGFloat? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        return width
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = arrange(subviews, room: room(proposal))
         // Asked for no width at all, the sentence answers with its widest word.
         if let width = proposal.width, width <= 0 {
-            let lines = arrange(subviews, room: nil)
             return CGSize(width: lines.widest, height: lines.height)
         }
-        let lines = arrange(subviews, room: proposal.width)
         return CGSize(width: proposal.width.map { min($0, max(lines.width, 0)) } ?? lines.width, height: lines.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let lines = arrange(subviews, room: bounds.size.width)
+        let lines = arrange(subviews, room: room(proposal))
         var y = bounds.origin.y
         for (row, height) in zip(lines.rows, lines.heights) {
             for item in row {
@@ -387,7 +394,7 @@ struct SentenceLines: Layout {
 }
 
 /// The sentence and the button. The button stands beside the sentence while both columns fit.
-/// When they do not, it moves under the sentence.
+/// When they do not, it moves under the sentence, and is never wider than the block.
 struct SentenceAndButton: Layout {
     let screen: CGFloat
     /// Between the sentence and the button under it.
@@ -402,10 +409,12 @@ struct SentenceAndButton: Layout {
     private func arrange(_ subviews: LayoutSubviews) -> Plan {
         guard let sentence = subviews.first(.sentence), let button = subviews.first(.button) else { return Plan() }
         let margin = CGFloat(Fit.margin)
-        let buttonSize = button.sizeThatFits(.unspecified)
+        let ideal = button.sizeThatFits(.unspecified)
         let widest = sentence.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
-        let beside = Fit.buttonBeside(screen: Double(screen), button: Double(buttonSize.width), widestWord: Double(widest))
+        let beside = Fit.buttonBeside(screen: Double(screen), button: Double(ideal.width), widestWord: Double(widest))
         let room = CGFloat(Fit.sentenceRoom(screen: Double(screen), beside: beside))
+        // Under the sentence the button has the block's whole width at most. Wider words wrap inside it.
+        let buttonSize = beside ? ideal : fitted(button, room: room)
         let size = sentence.sizeThatFits(ProposedViewSize(width: room, height: nil))
         var plan = Plan()
         if beside {
