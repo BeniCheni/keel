@@ -77,11 +77,12 @@ describe("NOT CALLED and its boundary", () => {
     expect(callOf(edit, "2026-09-14")).toEqual(NO_CLOSES);
   });
 
-  test("the final valuation counts, with the day before it and the day itself", () => {
+  test("the final valuation counts, with the day before it, the day itself and the day after", () => {
     // A final valuation on the first observation's own day: the day before proves, the day does not.
     const edit: NoteEdit = { first: "2026-09-01", final: "2026-09-01", listed: ["2026-09-01"] };
     expect(callOf(edit, "2026-08-31")).toEqual(NOT_CALLED);
     expect(callOf(edit, "2026-09-01")).toEqual(NO_CLOSES);
+    expect(callOf(edit, "2026-09-02")).toEqual(NO_CLOSES);
   });
 
   test("dates that clash keep no NOT CALLED", () => {

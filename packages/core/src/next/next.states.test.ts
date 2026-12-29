@@ -145,6 +145,57 @@ describe("the dates of the note and their states", () => {
     });
   });
 
+  test("a first observation field on the settlement day clashes, and one a day later is the next date", () => {
+    // Settlement is 2026-03-04. Rows 36 and 37 of the worked examples ask the same of a first listed observation.
+    // The final valuation date is given, so that the first observation day has a certain name.
+    const onTheDay = answerOf(loadNote({ first: "2026-03-04", final: "2030-12-02" }), "2026-03-01");
+    expect(onTheDay.next).toEqual({
+      kind: "clash",
+      clash: {
+        form: "same-day",
+        first: { what: "settlement", index: null },
+        firstDay: "2026-03-04",
+        second: { what: "first-observation", index: null },
+        secondDay: "2026-03-04",
+      },
+    });
+    expect(onTheDay.call).toEqual({ status: "unknown", why: "no-closes" });
+    const fits = loadNote({ first: "2026-03-05", final: "2030-12-02" });
+    const dayAfter = answerOf(fits, "2026-03-01");
+    expect(dayAfter.next).toEqual({
+      kind: "settled",
+      date: "2026-03-05",
+      daysAway: 4,
+      names: ["observation"],
+      source: "primary",
+      observationMarked: false,
+      dayMarked: false,
+      sameDay: null,
+    });
+    expect(dayAfter.call).toEqual({ status: "not-called" });
+    // On the first observation day itself the date is still next, and the day after it has passed.
+    expect(answerOf(fits, "2026-03-05").dates[0]?.state).toBe("next");
+    expect(answerOf(fits, "2026-03-06").dates[0]?.state).toBe("passed");
+  });
+
+  test("the day before a final valuation names it as the next date, one day away", () => {
+    // The day itself and the day after are rows 13 and 14 of the worked examples.
+    const terms = loadNote({ final: "2030-12-02" });
+    expect(answerOf(terms, "2030-12-01").next).toEqual({
+      kind: "settled",
+      date: "2030-12-02",
+      daysAway: 1,
+      names: ["final-valuation"],
+      source: "primary",
+      observationMarked: false,
+      dayMarked: false,
+      sameDay: null,
+    });
+    const state = (today: string): string | undefined =>
+      answerOf(terms, today).dates.find((item) => item.what === "final-valuation")?.state;
+    expect([state("2030-12-01"), state("2030-12-02"), state("2030-12-03")]).toEqual(["next", "next", "passed"]);
+  });
+
   test("when the dates clash none is next, and the page shows what the terms give", () => {
     const terms = loadNote({ listed: ["2026-09-01", "2026-12-01", "2027-03-01"], final: "2027-02-26" });
     const answer = answerOf(terms, "2026-10-01");
