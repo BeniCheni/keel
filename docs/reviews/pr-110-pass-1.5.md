@@ -441,3 +441,16 @@ Then message the PM session (`local_32d48da0-d342-45d7-9361-317e1ed25b3c`) with:
 - the full executive brief as text, the handoff block included;
 - each finding's number, group, severity and status.
 ````
+
+## The records PR's merge
+
+Added on 2026-12-28 (America/New_York) by the PM's records session (Claude Sonnet 5.6 High), in the records PR for #109, #113, #114 and #116. #113 recorded #110.
+
+- **The merge:** Beni merged #113 at 12:25:45 EST on 2026-12-23 (17:25:45Z) as squash `6109f581da93c3b6843c9a958d91051c78c7dc9a`, from head `7228aea81bbba3b03c82c4f5c1139b687a029ed8` (`gh api repos/BeniCheni/keel/pulls/113 --jq '.merged_at, .merged_by.login, .merge_commit_sha, .head.sha'`).
+  - Its parent is `13a8aa4`, #110's squash, and its tree is `221016986d6041c5ea582a225933920da8c3fac6`, the merged head's (`git fetch origin pull/113/head`, then `git rev-parse '6109f58^' '6109f58^{tree}' '7228aea^{tree}'`).
+  - It changes 6 files, with 783 insertions (`git diff --shortstat 6109f58^ 6109f58`).
+  - It carries both `Co-authored-by:` trailers, Claude and Codex (`git log -1 --format=%B 6109f58 | grep -i co-authored-by`).
+- **The reviews,** two Codex comments on #113, GPT-6.2 Sol at High requested in both, with neither model nor effort reported:
+  - The records cold read ([7997281453](https://github.com/BeniCheni/keel/pull/113#issuecomment-7997281453)), posted at 09:59:04 EST at `416f9b8`, said Mergeable after fixes: F1 to F4, all Medium.
+  - Its re-read ([8002030150](https://github.com/BeniCheni/keel/pull/113#issuecomment-8002030150)), posted at 12:24:03 EST at `7228aea`, the merged head, said Mergeable now: F1 to F7 fixed.
+- **CI on the push to `main` was red.** Run 51394046822, attempt 1, ended in failure at 12:41:03 EST. `macos` got no runner: it was cancelled at 12:40:50 EST with no runner name and no steps, so `verify` failed. Both Linux jobs passed, and no job failed on a step of its own but `verify`'s check of the jobs it needs (`gh api 'repos/BeniCheni/keel/actions/runs/51394046822/attempts/1/jobs?per_page=50'`). That is issue #99.
