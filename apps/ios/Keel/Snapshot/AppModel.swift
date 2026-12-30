@@ -1,22 +1,14 @@
 import Foundation
 import KeelCoreHost
 
-/// The pages that the opening screen leads to.
-enum Page: Hashable {
-    case list
-}
-
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var rows: [ScreenRow] = []
-    /// The opening screen's words. Nil when nothing is stored: the app then opens on the list page.
-    @Published var opening: OpeningWords?
-    @Published var path: [Page] = []
+    /// Both pages and which of them is in front. `Shown` decides all of it, and this model passes it on.
+    @Published var shown = Shown()
     @Published var picking = false
     let title: String
     private let copy = Copy.screen
     private let flow: AppFlow
-    private var started = false
 
     init(store: SnapshotStore = SnapshotStore(folder: AppModel.folder(), files: FoundationFiling())) {
         title = copy.title
@@ -25,7 +17,6 @@ final class AppModel: ObservableObject {
         flow = AppFlow(store: store, core: session, clock: Switches.clock())
         flow.becameActive()
         refresh()
-        started = true
         // Once a minute while the app is open, just after each whole minute of its clock.
         Task { [weak self] in
             while let wait = self?.flow.untilNextMinute() {
@@ -59,7 +50,7 @@ final class AppModel: ObservableObject {
 
     /// Whole term, and Import a terms file: both open the list page.
     func openList() {
-        path = [.list]
+        shown = shown.withList()
     }
 
     private static func launch() -> CoreSession? {
@@ -121,16 +112,7 @@ final class AppModel: ObservableObject {
     }
 
     private func refresh() {
-        rows = flow.listRows(copy: copy, stored: Copy.stored, words: Copy.next)
-        let had = opening != nil
-        opening = flow.openingWords(copy: Copy.next, stored: Copy.stored)
-        if opening == nil {
-            // Nothing is stored, so the list page is the first page again.
-            path = []
-        } else if started && !had {
-            // A first import: the list page stays in front, and its way back leads to the opening screen.
-            path = [.list]
-        }
+        shown = shown.refreshed(from: flow, copy: copy, stored: Copy.stored, words: Copy.next)
     }
 
     private static func folder() -> URL {

@@ -175,7 +175,7 @@ public enum NextDecodeError: Error {
 public enum NextDecode {
     public static func answer(_ value: Any?) throws -> NextAnswer {
         let object = try dictionary(value)
-        guard object["ok"] as? Bool == true else { throw NextDecodeError.malformed }
+        guard try bool(object["ok"]) else { throw NextDecodeError.malformed }
         let rows = try array(object["dates"])
         return NextAnswer(
             today: try day(object["today"]),

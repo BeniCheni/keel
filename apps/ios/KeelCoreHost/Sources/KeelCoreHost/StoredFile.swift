@@ -101,7 +101,10 @@ public enum ListPage {
     /// `failure` is what the last import attempt gave, if it failed. Its message keeps S91's place.
     /// The observation dates of a ready file are those of its next-date answer: one that the
     /// answer leaves out has no row, a line counts them, and another line says when the file
-    /// gives no final valuation date.
+    /// gives no final valuation date. Where S91's schedule has no day for an observation and
+    /// the answer has one, the page shows the answer's day in S91's form: a listed date keeps
+    /// its own status, and the first observation of a schedule that keel cannot work out
+    /// stands with its source above S91's reasons. No later observation is made up.
     public static func rows(
         state: FileState, failure: FailureKind?, copy: ScreenCopy, stored: StoredCopy, words: NextCopy
     ) -> [ScreenRow] {
@@ -109,6 +112,7 @@ public enum ListPage {
         var inPlace: [String] = []
         var after: [String] = []
         var notes: [String] = []
+        var first: [String] = []
         switch state {
         case .none(let lostProtection):
             if lostProtection { after = [stored.lostProtection] }
@@ -127,8 +131,20 @@ public enum ListPage {
         case .ready(let file):
             var document = file.document
             let gone = leftOut(file.schedule, file.next) ?? []
-            if case .estimated(let entries) = file.schedule, !gone.isEmpty {
-                document.schedule = .estimated(entries: entries.enumerated().filter { !gone.contains($0.offset) }.map(\.element))
+            switch file.schedule {
+            case .estimated(let entries):
+                if !gone.isEmpty {
+                    document.schedule = .estimated(entries: entries.enumerated().filter { !gone.contains($0.offset) }.map(\.element))
+                }
+            case .listed(let entries):
+                document.schedule = .listed(entries: entries.enumerated().map { place, entry in
+                    guard entry.date == nil, let day = answerDay(file.next, place: place, origin: "listed") else { return entry }
+                    return ScheduleEntry(date: day.date, status: entry.status, origin: entry.origin)
+                })
+            case .unavailable:
+                if let day = answerDay(file.next, place: 0, origin: "stated") {
+                    first = ["\(day.date) \(day.source.rawValue)"]
+                }
             }
             model.active = document
             if gone.count == 1 { notes.append(words.leftOutOne) }
@@ -142,6 +158,7 @@ public enum ListPage {
             rows.append(ScreenRow(id: "\(role)-note-\(rows.count)", role: role, text: text))
         }
         let plain = ScreenRender.rows(model: model, copy: copy)
+        let firstSchedule = plain.firstIndex { $0.role == "schedule" }
         let lastSchedule = plain.lastIndex { $0.role == "schedule" }
         for (index, row) in plain.enumerated() {
             if row.role == "empty" {
@@ -151,6 +168,8 @@ public enum ListPage {
             } else {
                 rows.append(row)
             }
+            // S91's heading is its first schedule row, and its reasons follow.
+            if index == firstSchedule { first.forEach { add("schedule", $0) } }
             if index == lastSchedule { notes.forEach { add("schedule", $0) } }
         }
         return rows
@@ -171,6 +190,13 @@ public enum ListPage {
             places.insert(index)
         }
         return places.count == days.count ? places : nil
+    }
+
+    /// The single day and its source that the answer has for the observation at one place.
+    private static func answerDay(_ next: NextAnswer, place: Int, origin: String) -> (date: String, source: DaySource)? {
+        let found = next.dates.filter { $0.ref.what == .observation && $0.ref.index == place && $0.origin == origin }
+        guard found.count == 1, let date = found[0].date, let source = found[0].source else { return nil }
+        return (date, source)
     }
 
     /// S91's lines for a failure, as its own page writes them.
@@ -283,6 +309,9 @@ public final class AppFlow {
 
     private func load(_ text: String, _ file: String) throws -> ScreenLoad {
         guard let core, let day else { throw CoreError.noContext }
-        return try ScreenLoad.decode(try core.screenJSON(text: text, file: file, today: day))
+        let loaded = try ScreenLoad.decode(try core.screenJSON(text: text, file: file, today: day))
+        // An answer for another day than the one asked is an answer that this build cannot read.
+        if case .valid(_, _, let next) = loaded, next.today != day { throw NextDecodeError.malformed }
+        return loaded
     }
 }

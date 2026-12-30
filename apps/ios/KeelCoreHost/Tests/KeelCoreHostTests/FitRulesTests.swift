@@ -77,6 +77,19 @@ final class FitRulesTests: XCTestCase {
         let clash = "The terms file puts observation 3 on Mar 3, 2031, after the final valuation on Feb 26, 2031."
         XCTAssertEqual(Fit.units(clash, months: copy.monthsShort).filter { $0.contains("203") }, ["Mar 3, 2031,", "Feb 26, 2031."])
         XCTAssertEqual(Fit.units("May 22, 2030", months: copy.monthsShort), ["May 22, 2030"])
+        // The date words write a year below 1000 without zeros, and such a date is one word as well.
+        XCTAssertEqual(DateWords.short("0999-01-01", copy), "Jan 1, 999")
+        for after in ["", ".", ","] {
+            XCTAssertEqual(Fit.units("Jan 1, 999" + after, months: copy.monthsShort), ["Jan 1, 999" + after], after)
+            XCTAssertEqual(Fit.units("It is on Jan 1, 999" + after + " keel", months: copy.monthsShort), ["It", "is", "on", "Jan 1, 999" + after, "keel"], after)
+        }
+        for year in ["1", "12", "999", "2030"] {
+            XCTAssertEqual(Fit.units("Mar 3, " + year, months: copy.monthsShort), ["Mar 3, " + year], year)
+        }
+        // Five digits are no year of the date words, and a year needs a digit.
+        XCTAssertEqual(Fit.units("Mar 3, 20300", months: copy.monthsShort).count, 3)
+        XCTAssertEqual(Fit.units("Mar 3, .", months: copy.monthsShort).count, 3)
+        XCTAssertEqual(Fit.units("Mar 3, 20x", months: copy.monthsShort).count, 3)
         // Words that only look like the start of a date stay apart.
         XCTAssertEqual(Fit.units("The file may 3, be 2027 late", months: copy.monthsShort).count, 7)
         XCTAssertEqual(Fit.units("Observation 3 is on Dec 1, 2026 or Dec 2, 2026. keel picks neither.", months: copy.monthsShort).count, 10)

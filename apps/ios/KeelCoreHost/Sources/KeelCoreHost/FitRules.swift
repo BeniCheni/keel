@@ -92,8 +92,9 @@ public enum Fit {
         return (1...31).contains(number)
     }
 
+    /// The date words write a year without leading zeros, so a year has one to four digits.
     private static func isYear(_ word: String) -> Bool {
         let digits = word.prefix { $0.isNumber }
-        return digits.count == 4 && word.dropFirst(4).allSatisfy { ".,".contains($0) }
+        return (1...4).contains(digits.count) && word.dropFirst(digits.count).allSatisfy { ".,".contains($0) }
     }
 }

@@ -6,7 +6,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        NavigationStack(path: $model.path) {
+        NavigationStack(path: $model.shown.path) {
             first
                 .navigationDestination(for: Page.self) { _ in
                     ListPageView(model: model)
@@ -20,7 +20,7 @@ struct RootView: View {
     /// The opening screen when a terms file is stored, and the list page when none is.
     @ViewBuilder
     private var first: some View {
-        if let words = model.opening {
+        if let words = model.shown.opening {
             OpeningView(words: words, months: Copy.next.monthsShort, open: model.openList)
                 // The dark background is the opening screen's alone, and so is the light status bar over it.
                 .toolbarBackground(Paint.ground, for: .navigationBar)
@@ -37,16 +37,18 @@ struct ListPageView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        // Which rows stand in front of the import action and which under About is `ListSections`' to say.
+        let sections = model.shown.sections
         List {
-            ForEach(leading) { row in
+            ForEach(sections.leading) { row in
                 line(row)
             }
             Section {
-                ForEach(aboutBody) { row in
+                ForEach(sections.aboutBody) { row in
                     Text(row.text)
                 }
             } header: {
-                Text(aboutTitle)
+                Text(sections.aboutTitle)
             }
         }
         .navigationTitle(model.title)
@@ -56,18 +58,6 @@ struct ListPageView: View {
             allowsMultipleSelection: false,
             onCompletion: model.finishPick
         )
-    }
-
-    private var leading: [ScreenRow] {
-        model.rows.filter { $0.role != "about" }
-    }
-
-    private var aboutBody: [ScreenRow] {
-        model.rows.filter { $0.role == "about" }.dropFirst().map { $0 }
-    }
-
-    private var aboutTitle: String {
-        model.rows.first { $0.role == "about" }?.text ?? ""
     }
 
     @ViewBuilder

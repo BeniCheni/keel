@@ -144,6 +144,36 @@ final class OpeningFlowTests: XCTestCase {
         XCTAssertFalse(flow.tick())
     }
 
+    /// A tick compares whole days. A clock that moved a month, or a year, lands on the same
+    /// day of the month, and the screen moves with it without any other refresh.
+    func testATickAfterTheClockJumpedAMonthOrAYearChangesTheDayAndTheWords() throws {
+        let (flow, clock, _) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-08-01T12:00")
+        XCTAssertEqual(flow.day, "2026-08-01")
+        var shown = try words(flow)
+        XCTAssertEqual(shown.big, "Tue, Sep 1, 2026")
+        XCTAssertEqual(shown.days, "In 31 days")
+        XCTAssertEqual(shown.callValue, "NOT CALLED")
+        try clock.set(local: "2026-09-01T12:00")
+        XCTAssertTrue(flow.tick())
+        XCTAssertEqual(flow.day, "2026-09-01")
+        shown = try words(flow)
+        XCTAssertEqual(shown.big, "Today, Sep 1, 2026")
+        XCTAssertNil(shown.days)
+        XCTAssertEqual(shown.callValue, "UNKNOWN")
+        XCTAssertFalse(flow.tick())
+        // A year on, the same day of the same month.
+        try clock.set(local: "2027-09-01T12:00")
+        XCTAssertTrue(flow.tick())
+        XCTAssertEqual(flow.day, "2027-09-01")
+        XCTAssertEqual(try words(flow).big, "Today, Sep 1, 2027")
+        // And back by a month, to the day before the first observation's month.
+        try clock.set(local: "2026-08-01T12:00")
+        XCTAssertTrue(flow.tick())
+        XCTAssertEqual(flow.day, "2026-08-01")
+        XCTAssertEqual(try words(flow).days, "In 31 days")
+        XCTAssertEqual(try words(flow).callValue, "NOT CALLED")
+    }
+
     func testAClockThatGoesBackADayTakesTheScreenBackToo() throws {
         // The day is the clock's in either direction: an iPhone's clock can be set back.
         let (flow, clock, _) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-09-01T00:00")
@@ -431,6 +461,104 @@ final class OpeningFlowTests: XCTestCase {
                        "2 observation dates after the final valuation are left out.")
     }
 
+    /// `minimal.yaml` with pieces of its text changed. Each piece must be there once.
+    private func minimal(_ changes: [(String, String)]) throws -> Data {
+        var text = try Made.text("valid/minimal.yaml")
+        for (old, new) in changes {
+            guard text.components(separatedBy: old).count == 2 else { throw MemoryError.injected }
+            text = text.replacingOccurrences(of: old, with: new)
+        }
+        return Data(text.utf8)
+    }
+
+    /// Decision 5: the list page's dates come from the same answer as the opening screen's.
+    /// In each of these notes S91's schedule has no day for the first observation, and the
+    /// answer has one. The list page shows that day, in S91's form, on the day when the
+    /// opening screen shows it.
+    func testTheListPageShowsTheDayThatTheOpeningScreenShowsWhereS91sScheduleHasNone() throws {
+        let firstField = "  first_call_observation:\n    value: 2026-09-01\n    status: primary\n    source: supplement\n"
+        let maturityField = "  maturity:\n    value: 2031-03-03\n    status: primary\n    source: supplement\n"
+        let frequencyField = "  frequency:\n    value: \"quarterly\"\n    status: primary\n    source: supplement\n"
+        let sources = "sources:\n  supplement:\n    kind: primary\n    file: sources/supplement.pdf\n"
+        let more = (sources, sources + "  confirm-a:\n    kind: document\n    file: sources/confirm-a.pdf\n  email-b:\n    kind: advisor\n    file: sources/email-b.txt\n")
+        // One term with two candidates, from a document and from an advisor.
+        func two(_ name: String, _ document: String, _ advisor: String) -> String {
+            [
+                "  \(name):", "    status: conflict", "    candidates:",
+                "      - value: \(document)", "        status: document", "        source: confirm-a",
+                "      - value: \(advisor)", "        status: advisor", "        source: email-b", "",
+            ].joined(separator: "\n")
+        }
+        let list = firstField + [
+            "  observation_schedule:",
+            "    - status: conflict", "      candidates:",
+            "        - value: 2026-09-01", "          status: document", "          source: confirm-a",
+            "        - value: 2026-09-01", "          status: advisor", "          source: email-b",
+            "    - value: 2026-12-01", "      status: primary", "      source: supplement",
+            "    - status: conflict", "      candidates:",
+            "        - value: 2027-03-01", "          status: document", "          source: confirm-a",
+            "        - value: 2027-03-03", "          status: advisor", "          source: email-b",
+            "    - value: null", "      status: unknown",
+            "    - value: 2027-09-01", "      status: primary", "      source: supplement", "",
+        ].joined(separator: "\n")
+        // The note, the opening screen's tag, and the row of the list page.
+        let cases: [(String, [(String, String)], String, String)] = [
+            ("the first observation field with one day from two sources", [(firstField, two("first_call_observation", "2026-09-01", "2026-09-01")), more], "Unverified: advisor", "2026-09-01 advisor"),
+            ("a listed observation with one day from two sources", [(firstField, list), more], "Unverified: advisor", "2026-09-01 conflict"),
+            ("a call frequency that is unknown", [(frequencyField, "  frequency:\n    value: null\n    status: unknown\n")], "From a primary source", "2026-09-01 primary"),
+            ("a maturity that is unknown", [(maturityField, "  maturity:\n    value: null\n    status: unknown\n")], "From a primary source", "2026-09-01 primary"),
+            ("a maturity in conflict", [(maturityField, two("maturity", "2031-03-03", "2031-03-05")), more], "From a primary source", "2026-09-01 primary"),
+            ("a maturity with one day from two sources", [(maturityField, two("maturity", "2031-03-03", "2031-03-03")), more], "From a primary source", "2026-09-01 primary"),
+            ("a schedule that runs past keel's calendar", [(maturityField, maturityField.replacingOccurrences(of: "2031-03-03", with: "2091-03-03"))], "From a primary source", "2026-09-01 primary"),
+        ]
+        for (label, changes, tag, row) in cases {
+            let (flow, clock, _) = try opened(try minimal(changes), name: "changed.yaml", at: "2026-08-01T12:00")
+            guard case .ready(let file) = flow.state else { XCTFail("\(label): \(flow.state)"); continue }
+            // The opening screen on August 1, 2026.
+            let shown = try words(flow)
+            XCTAssertEqual(shown.big, "Tue, Sep 1, 2026", label)
+            XCTAssertEqual(shown.days, "In 31 days", label)
+            XCTAssertEqual(shown.tag, tag, label)
+            // S91's schedule for the same note has no row with that day.
+            let s91 = ScreenRender.rows(model: ScreenModel(active: file.document), copy: Copy.screen).filter { $0.role == "schedule" }.map(\.text)
+            XCTAssertFalse(s91.contains { $0.contains("2026-09-01") }, label)
+            let rows = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.map(\.text)
+            XCTAssertEqual(rows.filter { $0.hasPrefix("2026-09-01") }, [row], label)
+            XCTAssertEqual(rows.first, Copy.screen.scheduleHeading, label)
+            // S91's rows stay as they are, in their order: its reasons, and its other dates.
+            if case .listed = file.schedule {
+                XCTAssertEqual(s91[1], "conflict", label)
+                var expected = s91
+                expected[1] = row
+                XCTAssertEqual(rows, expected + ["The terms file does not give the final valuation date."], label)
+                // A listed date with two different days, and one that is unknown, get no day.
+                XCTAssertEqual(Array(rows[2...5]), ["2026-12-01 primary", "conflict", "unknown", "2027-09-01 primary"], label)
+            } else {
+                guard case .unavailable(let reasons) = file.schedule else { XCTFail("\(label): \(file.schedule)"); continue }
+                XCTAssertFalse(reasons.isEmpty, label)
+                XCTAssertEqual(s91.count, 1 + reasons.count, label)
+                XCTAssertEqual(rows, [s91[0], row] + Array(s91.dropFirst()) + ["The terms file does not give the final valuation date."], label)
+            }
+            // No later observation is made up: one row has a day of 2026, on the day itself and after it too.
+            for day in ["2026-09-01T12:00", "2026-12-23T12:00"] {
+                try clock.set(local: day)
+                XCTAssertTrue(flow.tick(), label)
+                let later = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.map(\.text)
+                XCTAssertEqual(later, rows, "\(label) \(day)")
+            }
+            XCTAssertEqual(Set(flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).map(\.id)).count,
+                           flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).count, label)
+        }
+        // A first observation field with two different days has no day in the answer, and gets no row.
+        let (open, _, _) = try opened(try minimal([(firstField, two("first_call_observation", "2026-09-01", "2026-09-03")), more]), name: "changed.yaml", at: "2026-08-01T12:00")
+        XCTAssertEqual(try words(open).big, "Two possible dates")
+        let none = open.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next).filter { $0.role == "schedule" }.map(\.text)
+        XCTAssertFalse(none.contains { $0.hasPrefix("20") })
+        guard case .ready(let openFile) = open.state else { return XCTFail("\(open.state)") }
+        let plain = ScreenRender.rows(model: ScreenModel(active: openFile.document), copy: Copy.screen).filter { $0.role == "schedule" }.map(\.text)
+        XCTAssertEqual(none, plain + ["The terms file does not give the final valuation date."])
+    }
+
     func testAFileWithoutAFinalValuationDateSaysSoOnTheListPage() throws {
         let (flow, _, _) = try opened(try Made.fixture("valid/minimal.yaml"), name: "minimal.yaml", at: "2026-12-23T12:00")
         guard case .ready(let file) = flow.state else { return XCTFail("\(flow.state)") }
@@ -445,11 +573,25 @@ final class OpeningFlowTests: XCTestCase {
         XCTAssertEqual(rows[lastSchedule + 1].role, "schedule")
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
 
-        // A file that gives it has no such line, and nothing else is added.
+        // A file that gives it has no such line. Its maturity is in conflict, so keel cannot work
+        // out its schedule: the one row added is the first observation's day, above S91's reason.
         let (given, _, _) = try opened(try Made.fixture("valid/example-autocall.yaml"), name: "example-autocall.yaml", at: "2026-12-23T12:00")
         guard case .ready(let givenFile) = given.state else { return XCTFail("\(given.state)") }
-        XCTAssertEqual(given.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next),
-                       ScreenRender.rows(model: ScreenModel(active: givenFile.document), copy: Copy.screen))
+        let givenS91 = ScreenRender.rows(model: ScreenModel(active: givenFile.document), copy: Copy.screen)
+        let heading = try XCTUnwrap(givenS91.firstIndex { $0.role == "schedule" })
+        XCTAssertEqual(givenS91.filter { $0.role == "schedule" }.map(\.text), ["Observation schedule", "This input is in conflict. dates.maturity"])
+        var givenTexts = givenS91.map(\.text)
+        givenTexts.insert("2026-08-01 primary", at: heading + 1)
+        let givenRows = given.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next)
+        XCTAssertEqual(givenRows.map(\.text), givenTexts)
+        XCTAssertEqual(givenRows[heading + 1].role, "schedule")
+        XCTAssertEqual(Set(givenRows.map(\.id)).count, givenRows.count)
+        XCTAssertFalse(givenTexts.contains("The terms file does not give the final valuation date."))
+        // A file with a schedule that keel works out and a final valuation date is S91's page as it was.
+        let (whole, _, _) = try opened(try Made.minimal(finalValuation: "2031-03-03"), name: "minimal.yaml", at: "2026-12-23T12:00")
+        guard case .ready(let wholeFile) = whole.state else { return XCTFail("\(whole.state)") }
+        XCTAssertEqual(whole.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next),
+                       ScreenRender.rows(model: ScreenModel(active: wholeFile.document), copy: Copy.screen))
 
         // A file that gives two days for it does give it: the line stands only for a date that is not given.
         let marked = try Made.minimal(replacing: "schema: mln-terms/0.1", with: "schema: mln-terms/0.2")
@@ -501,6 +643,11 @@ final class OpeningFlowTests: XCTestCase {
             ("a call status that this build does not know", { next($0) { inner(&$0, "call") { $0["status"] = "called" } } }),
             ("a reason for the call status that this build does not know", { next($0) { inner(&$0, "call") { $0["why"] = "later" } } }),
             ("an answer for another day's words", { next($0) { $0["today"] = "yesterday" } }),
+            ("an answer for the day before", { next($0) { $0["today"] = "2026-12-22" } }),
+            ("an answer for the day after", { next($0) { $0["today"] = "2026-12-24" } }),
+            ("an answer for the same day a year on", { next($0) { $0["today"] = "2027-12-23" } }),
+            ("a mark of success that is the number 1", { next($0) { $0["ok"] = 1 } }),
+            ("a mark of success that is a word", { next($0) { $0["ok"] = "true" } }),
         ]
         for (label, change) in changes {
             let files = DeskFiling()
