@@ -266,6 +266,24 @@ function editOf(model: Model): NoteEdit {
 
 // ---- The sets of a note.
 
+type Stop = { code: "input-unknown" | "input-conflict"; path: "dates.first_call_observation" | "dates.maturity" | "call.frequency" };
+
+/**
+ * Where keel's schedule stops on a note without a list, read from the note and from nothing that the rule says.
+ * The schedule needs the first observation field, the maturity and the call frequency. It stops at the first of
+ * them that is not one plain day: a date that the note does not give, and a date in conflict, also when its
+ * candidates all give one day. `null` means that the schedule can be worked out.
+ */
+function scheduleStop(model: Model): Stop | null {
+  const codeOf = (given: Given): Stop["code"] | null => (given.kind === "missing" ? "input-unknown" : given.kind === "conflict" ? "input-conflict" : null);
+  const first = codeOf(model.first);
+  if (first !== null) return { code: first, path: "dates.first_call_observation" };
+  const maturity = codeOf(model.maturity);
+  if (maturity !== null) return { code: maturity, path: "dates.maturity" };
+  if (model.frequency === null) return { code: "input-unknown", path: "call.frequency" };
+  return null;
+}
+
 function distinctDays(given: Given): number[] {
   if (given.kind === "missing") return [];
   const days = given.kind === "day" ? [given.day] : given.days.map((item) => item.day);
@@ -318,7 +336,12 @@ function truthOf(model: Model, set: DateSet): Truth {
   if (set.listed !== null) return { set, observations: set.listed, final: set.final, maturity: set.maturity, wild: false };
   if (model.frequency === null) return { set, observations: [set.first], final: set.final, maturity: set.maturity, wild: true };
   const later = generatedFrom(set.first, set.maturity, model.frequency);
-  if (later === null) return { set, observations: [set.first], final: set.final, maturity: set.maturity, wild: false };
+  if (later === null) {
+    // Only a first observation after the maturity leaves no schedule, and only a control keeps such a set. The
+    // check of the later observations leans on that: no made-up schedule leaves keel's calendar or collides.
+    if (set.first <= set.maturity) throw new Error(`no schedule from ${iso(set.first)} to ${iso(set.maturity)}: it leaves the calendar or collides`);
+    return { set, observations: [set.first], final: set.final, maturity: set.maturity, wild: false };
+  }
   // An observation that keel's schedule worked out does not exist when it is later than the final valuation.
   const observations = [set.first, ...later.filter((day) => day <= set.final)];
   return { set, observations, final: set.final, maturity: set.maturity, wild: false };
@@ -375,7 +398,9 @@ function buildCase(index: number, model: Model, terms: Terms, variant: Variant):
       for (const first of distinctDays(model.first)) {
         for (const maturity of distinctDays(model.maturity)) {
           if (first > maturity) continue;
-          for (const day of generatedFrom(first, maturity, model.frequency) ?? []) dates.add(day);
+          const later = generatedFrom(first, maturity, model.frequency);
+          if (later === null) throw new Error(`no schedule from ${iso(first)} to ${iso(maturity)}: it leaves the calendar or collides`);
+          for (const day of later) dates.add(day);
         }
       }
     }
@@ -424,8 +449,19 @@ interface Tally {
   firstFieldVaried: number;
   days: number;
   sets: number;
+  /** Notes without a list whose schedule keel can work out, and those on which it stops, by the input and the code. */
+  workedOut: number;
+  stops: Record<string, Set<number>>;
   promises: Record<Promise, { days: number; notes: Set<number> }>;
 }
+
+const STOPS = [
+  "input-unknown dates.first_call_observation",
+  "input-conflict dates.first_call_observation",
+  "input-unknown dates.maturity",
+  "input-conflict dates.maturity",
+  "input-unknown call.frequency",
+] as const;
 
 function emptyTally(): Tally {
   const promises = {} as Record<Promise, { days: number; notes: Set<number> }>;
@@ -442,6 +478,8 @@ function emptyTally(): Tally {
     firstFieldVaried: 0,
     days: 0,
     sets: 0,
+    workedOut: 0,
+    stops: Object.fromEntries(STOPS.map((name) => [name, new Set<number>()])),
     promises,
   };
 }
@@ -502,6 +540,12 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
     const day = serial(next.date);
     if (day < today) throw new Broken("a settled date in the past");
     if (next.daysAway !== day - today) throw new Broken("the days away are wrong");
+    if (next.observationMarked || next.dayMarked) {
+      // Rule 8's mark excuses sets below, so the note decides whether it may stand: no list, no final valuation
+      // date, and an observation from keel's schedule on that day in some set.
+      if (note.model.list || note.model.final.kind !== "missing") throw new Broken("rule 8's mark on a note that has a list or gives its final valuation");
+      if (!truths.some((truth) => truth.observations.indexOf(day) > 0)) throw new Broken("rule 8's mark, and no set has an observation from keel's schedule on that day");
+    }
     let earlierFinal = 0;
     for (const truth of truths) {
       if (next.dayMarked && truth.final < day) {
@@ -561,6 +605,16 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
     const first = next.first;
     if (first.what === "later-observations") {
       if (note.model.list) throw new Broken("later observations are open on a note with a list");
+      // Whether keel can work out the later observations is decided from the note, never from the answer that
+      // is checked here. With the first observation field, the maturity and the frequency each given as one
+      // plain day, the schedule stands, and an open answer on the later observations is a broken promise.
+      const stop = scheduleStop(note.model);
+      if (stop === null) throw new Broken("later observations are open, and the note gives the first observation, the maturity and the frequency, each as one plain value");
+      const reason = first.reason;
+      if (reason.code !== stop.code || !("path" in reason) || reason.path !== stop.path) {
+        throw new Broken(`later observations are open for ${JSON.stringify(reason)}, and the note stops the schedule at ${stop.code} ${stop.path}`);
+      }
+      (tally.stops[`${stop.code} ${stop.path}`] as Set<number>).add(note.index);
       const start = Math.min(...note.firstPossible) + (note.model.first.kind === "missing" ? 0 : 1);
       if (serial(first.earliest) !== Math.max(today, start)) throw new Broken("the earliest day of the later observations is wrong");
       hit("open, exempt: later observations that keel cannot work out");
@@ -618,6 +672,14 @@ function noteAt(index: number, variant: Variant, tally: Tally): NoteCase {
     if (given.some((item) => item.kind === "missing")) tally.missing += 1;
     if (given.some((item) => item.kind === "conflict" && single(item))) tally.twoSources += 1;
     if (model.first.kind !== "day") tally.firstFieldVaried += 1;
+    if (!model.list && scheduleStop(model) === null) {
+      // The check of the later observations leans on this: with all three inputs given, keel's schedule stands
+      // unless the first observation comes after the maturity, and then the dates clash.
+      const schedule = observationSchedule(loaded.terms, calendar);
+      const anchorLate = schedule.kind === "unavailable" && schedule.reasons.length === 1 && schedule.reasons[0]?.code === "anchor-after-maturity";
+      if (schedule.kind !== "estimated" && !anchorLate) throw new Error(`note ${index}: the made-up schedule is ${JSON.stringify(schedule)}`);
+      tally.workedOut += 1;
+    }
     return buildCase(index, model, loaded.terms, variant);
   }
   throw new Error(`note ${index} did not load in 50 draws`);
@@ -658,6 +720,7 @@ describe("the outcome test: the rule against every set of single dates", () => {
       `first observation field in conflict, missing or from two sources ${tally.firstFieldVaried}`,
       `estimated observation on the maturity day ${tally.shapes["estimate-on-maturity"]}, last observation in conflict ${tally.shapes["last-in-conflict"]}`,
       `days asked ${tally.days}, sets kept ${tally.sets}`,
+      `without a list, keel can work out the schedule of ${tally.workedOut} notes; later observations open by ${STOPS.map((name) => `${name} ${(tally.stops[name] as Set<number>).size}`).join(", ")}`,
       ...PROMISES.map((promise) => `${promise}: ${tally.promises[promise].notes.size} notes, ${tally.promises[promise].days} days`),
     ];
     print(lines.join("\n"));
@@ -669,6 +732,8 @@ describe("the outcome test: the rule against every set of single dates", () => {
     expect(tally.firstFieldVaried).toBeGreaterThan(0);
     expect(tally.shapes["estimate-on-maturity"]).toBeGreaterThan(0);
     expect(tally.shapes["last-in-conflict"]).toBeGreaterThan(0);
+    expect(tally.workedOut).toBeGreaterThan(0);
+    for (const name of STOPS) expect((tally.stops[name] as Set<number>).size, name).toBeGreaterThan(0);
     for (const promise of PROMISES) {
       expect(tally.promises[promise].days, promise).toBeGreaterThan(0);
       expect(tally.promises[promise].notes.size, promise).toBeGreaterThan(0);
@@ -707,6 +772,26 @@ describe("the outcome test fails when it is given something wrong", () => {
     };
     const broken = runNotes(0, CONTROL, { rule: twoDays }, emptyTally());
     print(`control, one day from two sources counted as two: ${broken} of ${CONTROL} notes fail`);
+    expect(broken).toBeGreaterThan(0);
+  });
+
+  test("control: a broken rule says that keel cannot work out a monthly observation that falls today", () => {
+    // The note gives the first observation, the maturity and a monthly frequency, so keel's schedule stands, and
+    // today is one of its observations. The broken rule calls the later observations open all the same. The check
+    // must not take that from the answer: it decides from the note whether the schedule can be worked out.
+    let changed = 0;
+    const laterOpen = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled") return answer;
+      const next = answer.next;
+      if (next.daysAway !== 0 || next.observationMarked || !next.names.includes("observation")) return answer;
+      if (note.model.frequency !== "monthly" || !answer.dates.some((item) => item.origin === "generated" && item.date === next.date)) return answer;
+      changed += 1;
+      return { ...answer, next: { kind: "open", first: { what: "later-observations", earliest: today, reason: { code: "calendar-collision", date: today } } } };
+    };
+    const broken = runNotes(0, CONTROL, { rule: laterOpen }, emptyTally());
+    print(`control, a monthly observation today called open: ${broken} of ${CONTROL} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
     expect(broken).toBeGreaterThan(0);
   });
 });

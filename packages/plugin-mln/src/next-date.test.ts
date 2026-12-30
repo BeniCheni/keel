@@ -609,6 +609,8 @@ interface CallCounts {
   drawn: number;
   refused: number;
   days: number;
+  /** The days that the notes give after their first observation, each of them asked. */
+  laterDays: number;
   live: number;
   liveNotCalled: number;
   notCalled: number;
@@ -625,7 +627,7 @@ function emptyCall(): CallCounts {
   for (const name of EXCEPTIONS) exceptions[name] = { days: 0, notes: new Set() };
   const reasons = {} as CallCounts["reasons"];
   for (const name of ALLOWED) reasons[name] = 0;
-  return { notes: 0, drawn: 0, refused: 0, days: 0, live: 0, liveNotCalled: 0, notCalled: 0, notCalledNotLive: 0, made: {}, withList: 0, exceptions, reasons };
+  return { notes: 0, drawn: 0, refused: 0, days: 0, laterDays: 0, live: 0, liveNotCalled: 0, notCalled: 0, notCalledNotLive: 0, made: {}, withList: 0, exceptions, reasons };
 }
 
 /** A date as the note may give it: one day with any status, two candidates, or no date. */
@@ -909,7 +911,18 @@ function callCase(index: number, counts: CallCounts, notCalledBy: CallRule): voi
   counts.notes += 1;
   counts.made[made.made] = (counts.made[made.made] ?? 0) + 1;
   if (made.list) counts.withList += 1;
-  for (const today of askedDays(made)) {
+  const asked = askedDays(made);
+  // Every day that the note gives after the first observation is asked itself, the maturity included: the days
+  // of the later listed observations, of the final valuation and of the maturity, with every candidate.
+  const firstDays = [...daysOf(made.trade), ...daysOf(made.settlement), ...daysOf(made.first), ...(made.list ? daysOf(made.listed[0] as Given) : [])];
+  const lastFirstDay = Math.max(...firstDays);
+  for (const given of [made.trade, made.settlement, made.first, ...made.listed, made.final, made.maturity]) {
+    for (const day of daysOf(given)) {
+      if (day > lastFirstDay && !asked.includes(day)) throw new Error(`note ${index}: ${isoAt(day)} is a day of the note after its first observation, and it is not asked`);
+      if (day > lastFirstDay) counts.laterDays += 1;
+    }
+  }
+  for (const today of asked) {
     const day = isoAt(today);
     counts.days += 1;
     const engine = evaluateNote(terms, nyse, [], day);
@@ -958,6 +971,7 @@ describe("NOT CALLED and the engine's live, without closes", () => {
     print(
       [
         `call notes ${call.notes}, drawn ${call.drawn}, refused by the loader ${call.refused}, days asked ${call.days}`,
+        `days that the notes give after their first observation, each one asked: ${call.laterDays}`,
         `made: ${Object.entries(call.made)
           .map(([name, count]) => `${name} ${count}`)
           .join(", ")}`,
@@ -968,6 +982,7 @@ describe("NOT CALLED and the engine's live, without closes", () => {
       ].join("\n"),
     );
     expect(call.notes).toBe(CALL_NOTES);
+    expect(call.laterDays).toBeGreaterThan(0);
     expect(call.live).toBeGreaterThan(0);
     expect(call.liveNotCalled).toBeGreaterThan(0);
     expect(call.notCalledNotLive).toBeGreaterThan(0);

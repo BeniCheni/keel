@@ -85,6 +85,27 @@ describe("NOT CALLED and its boundary", () => {
     expect(callOf(edit, "2026-09-02")).toEqual(NO_CLOSES);
   });
 
+  test("first observation, final valuation and maturity on one day: NOT CALLED the day before, UNKNOWN from the day on", () => {
+    // The day before the maturity is NOT CALLED here, and the day before the final valuation too.
+    const edit: NoteEdit = { first: "2026-09-01", final: "2026-09-01", maturity: "2026-09-01" };
+    expect(callOf(edit, "2026-08-31")).toEqual(NOT_CALLED);
+    expect(callOf(edit, "2026-09-01")).toEqual(NO_CLOSES);
+    expect(callOf(edit, "2026-09-02")).toEqual(NO_CLOSES);
+  });
+
+  test("the same day with an estimated first observation: UNKNOWN the day before the first observation and the final valuation", () => {
+    const edit: NoteEdit = { first: { day: "2026-09-01", status: "estimate" }, final: "2026-09-01", maturity: "2026-09-01" };
+    expect(callOf(edit, "2026-08-31")).toEqual(UNCONFIRMED);
+    expect(callOf(edit, "2026-09-01")).toEqual(NO_CLOSES);
+  });
+
+  test("UNKNOWN on the day before a later observation", () => {
+    // 2027-03-01 is an observation from keel's schedule on minimal.yaml. The first one has passed, so nothing is proved.
+    expect(call(loadMinimal(), "2027-02-28")).toEqual(NO_CLOSES);
+    expect(call(loadMinimal(), "2027-03-01")).toEqual(NO_CLOSES);
+    expect(call(loadMinimal(), "2027-03-02")).toEqual(NO_CLOSES);
+  });
+
   test("dates that clash keep no NOT CALLED", () => {
     expect(callOf({ first: "2031-04-01" }, "2026-03-05")).toEqual(NO_CLOSES);
     expect(callOf({ listed: ["2026-09-01", "2026-12-01", "2027-03-01"], final: "2027-02-26" }, "2026-08-31")).toEqual(NO_CLOSES);
