@@ -244,6 +244,42 @@ final class FileStateTests: XCTestCase {
         }
     }
 
+    /// The list page says that keel removed the file only once both files are gone. While the
+    /// disk keeps one of them, the page has the sentence of not readable right now, and neither
+    /// the line about no file nor the one about a lost protection.
+    func testAFileThatLostItsProtectionAndCannotBeRemovedIsNotShownAsRemoved() throws {
+        let session = try core()
+        for stuck in [active, record] {
+            for fault in [DeskFiling.SealFault.unprotected, .backedUp] {
+                let label = "\(stuck.lastPathComponent) stays, \(fault)"
+                let files = DeskFiling()
+                _ = try imported(files, session)
+                files.sealFaults[active.path] = fault
+                files.removesThatFail = [stuck.path]
+                let flow = start(files, core: session)
+                for _ in 0..<2 {
+                    XCTAssertEqual(flow.state, .notReadable(coreFailed: false), label)
+                    XCTAssertTrue(files.exists(stuck), label)
+                    XCTAssertEqual(texts(flow), plainPage(with: [stored.notReadable]), label)
+                    XCTAssertFalse(texts(flow).contains(stored.lostProtection), label)
+                    XCTAssertFalse(texts(flow).contains(copy.noFile), label)
+                    let words = try XCTUnwrap(flow.openingWords(copy: Copy.next, stored: stored), label)
+                    XCTAssertEqual(words.sentence, stored.notReadable, label)
+                    flow.becameActive()
+                }
+                // A new start says the same.
+                XCTAssertEqual(texts(start(files, core: session)), plainPage(with: [stored.notReadable]), label)
+                // Once the disk removes files again, the page says that keel removed the file.
+                files.removesThatFail = []
+                flow.becameActive()
+                XCTAssertEqual(flow.state, .none(lostProtection: true), label)
+                XCTAssertTrue(files.state.files.isEmpty, label)
+                XCTAssertTrue(texts(flow).contains(stored.lostProtection), label)
+                XCTAssertNil(flow.openingWords(copy: Copy.next, stored: stored), label)
+            }
+        }
+    }
+
     func testARefusedImportKeepsTheOldFileAndAGoodOneShowsTheNewFile() throws {
         let session = try core()
         let files = DeskFiling()

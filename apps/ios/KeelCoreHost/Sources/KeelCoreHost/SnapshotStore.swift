@@ -98,6 +98,8 @@ public final class SnapshotStore {
     private let rollback: URL
     private let retired: URL
     private var removedForProtection = false
+    /// keel found a wrong mark and has not yet seen both files gone.
+    private var removingForProtection = false
 
     /// Where the stored terms file is, in a store's folder.
     public static func termsFile(in folder: URL) -> URL {
@@ -173,6 +175,7 @@ public final class SnapshotStore {
             if hadPrevious { try files.move(rollback, to: retired) }
             cleanTemporaryFiles()
             removedForProtection = false
+            removingForProtection = false
             return .stored(activeSeal)
         } catch {
             if files.exists(rollback) {
@@ -194,6 +197,11 @@ public final class SnapshotStore {
         try files.copy(active, to: savedActive)
         try files.copy(record, to: savedRecord)
         guard case .exact = pairReading(savedActive, savedRecord) else { throw StoreError.seal }
+        // The copies are the way back only if each holds what its original holds. Reading all four
+        // also fails the import while the bytes of the pair cannot be read.
+        guard try files.read(active) == files.read(savedActive), try files.read(record) == files.read(savedRecord) else {
+            throw StoreError.seal
+        }
         // A relaunch sees the rollback directory only after both copies are sealed.
         try files.move(staging, to: rollback)
     }
@@ -257,6 +265,13 @@ public final class SnapshotStore {
         guard files.exists(active), files.exists(record) else {
             // Only one of the two files is no pair.
             removeActivePair()
+            // While either file is still there, keel does not say that nothing is stored, and it
+            // tries again at the next read.
+            guard !files.exists(active), !files.exists(record) else { return .held }
+            if removingForProtection {
+                removingForProtection = false
+                removedForProtection = true
+            }
             return .none
         }
         let seal: FileSeal
@@ -264,8 +279,11 @@ public final class SnapshotStore {
         case .exact(let exact):
             seal = exact
         case .wrong:
+            removingForProtection = true
             removeActivePair()
-            guard !files.exists(active) || !files.exists(record) else { return .held }
+            // keel removed the pair only when neither file is there any more.
+            guard !files.exists(active), !files.exists(record) else { return .held }
+            removingForProtection = false
             removedForProtection = true
             return .none
         case .unreadable:
