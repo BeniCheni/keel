@@ -1,0 +1,73 @@
+# Asks GitHub to try again, by itself, when a `verify` run is red only because a job never got a
+# runner (issue #99). GitHub starts this workflow from `main` each time an attempt of a `verify`
+# run finishes. The job starts only for a red attempt below the sixth of a run of this repository,
+# never of a fork. Its one step reads the jobs of that one attempt. When every job but `verify`
+# either succeeded or never got a runner, and at least one never got a runner, it asks once for
+# the failed jobs to run again, which keeps the successes. A job never got a runner when it was
+# cancelled with no runner and no steps at least 840 seconds after it was created. Anything else
+# stops it: it cancels nothing, runs nothing else again and never makes `verify` pass. A read
+# that fails, an answer that holds no job list and a refused request each fail the step.
+# It checks out nothing and uses no action. The token can write to Actions and to nothing else,
+# and the script takes its three values from the environment, never from text a contributor wrote.
+name: retry-missing-runner
+
+on:
+  workflow_run:
+    workflows: [verify]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: retry
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6 && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Retry when a job never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          : "${REPO:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}"
+          answer="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")"
+          decision="$(jq -rs '
+            if length != 1 then error("the answer is not one JSON document") else .[0] end
+            | if type != "object" or (.total_count | type) != "number" or (.jobs | type) != "array"
+              then error("the answer holds no job list")
+              else .
+              end
+            | (.jobs | length) as $count
+            | if $count == 0 then "stop, the job list is empty"
+              elif $count != .total_count then "stop, the job list holds \($count) of \(.total_count) jobs"
+              else
+                [
+                  .jobs[]
+                  | select(.name != "verify")
+                  | if .conclusion == "success" then "succeeded"
+                    elif .conclusion == "cancelled"
+                      and (.runner_id == 0 or .runner_id == null)
+                      and .steps == []
+                      and (try (((.completed_at | fromdateiso8601) - (.created_at | fromdateiso8601)) >= 840) catch false)
+                    then "no runner"
+                    else "other"
+                    end
+                ] as $kinds
+                | ($kinds | map(select(. == "no runner")) | length) as $missed
+                | ($kinds | map(select(. == "other")) | length) as $other
+                | if $other > 0 then "stop, \($other) of \($kinds | length) jobs besides verify neither succeeded nor went without a runner"
+                  elif $missed == 0 then "stop, no job besides verify went without a runner"
+                  else "retry, \($missed) of \($kinds | length) jobs besides verify never got a runner and the rest succeeded"
+                  end
+              end
+          ' <<<"$answer")"
+          echo "retry-missing-runner: attempt $RUN_ATTEMPT of run $RUN_ID: $decision"
+          case "$decision" in
+            "retry, "*) gh api --method POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs" >/dev/null ;;
+          esac
