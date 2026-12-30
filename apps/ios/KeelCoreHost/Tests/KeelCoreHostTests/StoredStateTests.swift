@@ -318,6 +318,57 @@ final class StoredStateTests: XCTestCase {
         }
     }
 
+    /// An import over a wrong pair that the disk will not remove fails in two ways. When only
+    /// the read of the original gives the wrong mark, the copies read as exact, and the failed
+    /// import leaves S91's rollback folder. When the file itself carries the wrong mark, so does
+    /// its copy, and the import fails before there is a folder. Either way nothing is lost.
+    func testAnImportOverAWrongPairThatCannotBeRemovedFailsWithOrWithoutARollbackFolder() {
+        let marks: [(String, (inout DeskFiling.File) -> Void)] = [("unprotected", { $0.protected = false }), ("backed up", { $0.excluded = false })]
+        var runs = 0
+        for url in [active, record] {
+            for fault in wrong {
+                let label = "\(url.lastPathComponent) reads \(fault)"
+                let files = seeded()
+                let whole = files.state
+                files.sealFaults[url.path] = fault
+                files.removesThatFail = [active.path, record.path]
+                let store = SnapshotStore(folder: folder, files: files)
+                XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .failed, label)
+                // The old pair is whole in the rollback folder, and no read shows the new file.
+                XCTAssertEqual(names(files.state), ["active", "record.json", "rollback", "rollback/active", "rollback/record.json"], label)
+                XCTAssertEqual(files.state.files[rollback.appendingPathComponent("active").path], whole.files[active.path], label)
+                XCTAssertEqual(files.state.files[rollback.appendingPathComponent("record.json").path], whole.files[record.path], label)
+                XCTAssertEqual(store.reading(), .notReadable, label)
+                XCTAssertEqual(SnapshotStore(folder: folder, files: files).reading(), .notReadable, label)
+                // Once the disk removes files again, the wrong pair goes, and keel says so.
+                files.removesThatFail = []
+                XCTAssertEqual(store.reading(), .removed, label)
+                XCTAssertEqual(names(files.state), [], label)
+                runs += 1
+            }
+            for (name, change) in marks {
+                let label = "\(url.lastPathComponent) is \(name)"
+                let files = seeded()
+                change(&files.state.files[url.path]!)
+                let whole = files.state
+                files.removesThatFail = [active.path, record.path]
+                let store = SnapshotStore(folder: folder, files: files)
+                XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .failed, label)
+                // No folder was made, and the disk holds what it held.
+                XCTAssertFalse(files.exists(rollback), label)
+                XCTAssertEqual(files.state, whole, label)
+                XCTAssertEqual(store.reading(), .notReadable, label)
+                XCTAssertEqual(SnapshotStore(folder: folder, files: files).reading(), .notReadable, label)
+                XCTAssertEqual(files.state, whole, label)
+                files.removesThatFail = []
+                XCTAssertEqual(store.reading(), .removed, label)
+                XCTAssertEqual(names(files.state), [], label)
+                runs += 1
+            }
+        }
+        XCTAssertEqual(runs, 8)
+    }
+
     /// keel says that it removed the pair only when neither file is there any more. While one
     /// of the two is left after keel tried to remove it, the state is not readable right now.
     func testAWrongPairOfWhichOneFileCannotBeRemovedIsNotShownAsRemoved() {
@@ -567,6 +618,118 @@ final class StoredStateTests: XCTestCase {
         }
     }
 
+    /// A first import's record reaches its place last, after its marks were read back as exact
+    /// in a temporary place. So a first import that fails leaves no pair, whatever the disk
+    /// will not remove: it is never shown, on the same store or after a new start, and a later
+    /// good import counts.
+    func testAFirstImportThatFailsIsNeverShownWhateverCannotBeRemoved() throws {
+        let arriving = folder.appendingPathComponent("record.incoming")
+        let incoming = folder.appendingPathComponent("incoming")
+        let stuck: [[URL]] = [[active, record], [active], [record], [arriving], [active, record, arriving, incoming]]
+        // Every step that can throw, each read with each of its four faults, and the last step, the
+        // record's arrival. With each: whether the terms file had reached its place by then.
+        let steps = StorageStep.allCases
+        let termsArrive = try XCTUnwrap(steps.firstIndex(of: .replaceActive))
+        XCTAssertEqual(steps.map(\.rawValue), ["writeTemporary", "protectTemporary", "excludeTemporary", "readTemporary", "replaceActive", "protectActive", "excludeActive", "readActive", "writeRecord", "protectRecord", "excludeRecord", "readRecord"])
+        var failures: [(String, Bool, (DeskFiling) -> Void)] = []
+        for (at, step) in steps.enumerated() {
+            failures.append(("\(step.rawValue) throws", at > termsArrive, { $0.failStep = step }))
+        }
+        for step in [StorageStep.readTemporary, .readActive, .readRecord] {
+            for fault in DeskFiling.SealFault.allCases {
+                failures.append(("\(step.rawValue) reads \(fault)", step != .readTemporary, { $0.stepFault = (step, fault) }))
+            }
+        }
+        failures.append(("the record's arrival fails", true, { $0.movesThatFail = [arriving.path] }))
+        var runs = 0
+        var leftBehind = 0
+        for (name, termsArrived, apply) in failures {
+            for kept in stuck {
+                // The terms file stays behind only when it had arrived and the disk will not remove it.
+                let termsStay = termsArrived && kept.contains(active)
+                let label = "\(name), the disk keeps \(kept.map(\.lastPathComponent))"
+                let files = DeskFiling()
+                apply(files)
+                files.removesThatFail = Set(kept.map(\.path))
+                let store = SnapshotStore(folder: folder, files: files)
+                XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .failed, label)
+                // The record never reached its place, so no pair is there.
+                XCTAssertFalse(files.exists(record), label)
+                // Every temporary place is cleaned: what is left is only what the disk keeps.
+                XCTAssertTrue(Set(names(files.state)).isSubset(of: Set(kept.map(\.lastPathComponent))), "\(label): \(names(files.state))")
+                // The same store twice, a new start, and all of them again once every read works:
+                // nothing, or not readable right now while the terms file is left behind. Never the file.
+                for round in 0..<2 {
+                    let readings = [store.reading(), store.reading(), SnapshotStore(folder: folder, files: files).reading()]
+                    for reading in readings {
+                        XCTAssertEqual(reading, termsStay ? .notReadable : StoredReading.none, "\(label), round \(round)")
+                    }
+                    XCTAssertEqual(files.exists(active), termsStay, "\(label), round \(round)")
+                    files.stepFault = nil
+                    files.movesThatFail = []
+                }
+                if termsStay { leftBehind += 1 }
+                XCTAssertFalse(files.exists(record), label)
+                // A later good import counts, while the disk still removes none of those files.
+                XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .stored(exact), label)
+                XCTAssertTrue(isNew(store.reading()), label)
+                XCTAssertEqual(names(files.state), ["active", "record.json"], label)
+                XCTAssertTrue(isNew(nextStart(files)), label)
+                runs += 1
+            }
+        }
+        XCTAssertEqual(failures.count, 25)
+        XCTAssertEqual(runs, 125)
+        // In 16 of the 25 failures the terms file had arrived, and three of the five disks keep it.
+        XCTAssertEqual(failures.filter { $0.1 }.count, 16)
+        XCTAssertEqual(leftBehind, 48)
+    }
+
+    /// A stop before any change of a first import shows nothing at the next start, and no notice
+    /// of a lost protection either. The pair is there only once the last change is made, and
+    /// that change is the arrival of the record, sealed, at its place.
+    func testTheRecordOfAFirstImportReachesItsPlaceLast() throws {
+        let arriving = folder.appendingPathComponent("record.incoming")
+        let files = DeskFiling()
+        var stops: [DeskFiling.State] = []
+        files.beforeChange = { stops.append($0) }
+        let store = SnapshotStore(folder: folder, files: files)
+        XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .stored(exact))
+        files.beforeChange = nil
+        let whole = files.state
+        XCTAssertEqual(names(whole), ["active", "record.json"])
+        // The record is at its place from one stop on. Before it, a new start has nothing, and
+        // says nothing of a lost protection.
+        let arrived = try XCTUnwrap(stops.firstIndex { $0.files[record.path] != nil })
+        XCTAssertGreaterThanOrEqual(arrived, 9)
+        for (index, stop) in stops[..<arrived].enumerated() {
+            let start = SnapshotStore(folder: folder, files: DeskFiling(stop))
+            XCTAssertEqual(start.reading(), StoredReading.none, "stop \(index)")
+            XCTAssertEqual(start.reading(), StoredReading.none, "stop \(index)")
+        }
+        // The change that brought it there is the last one that changes anything: the sealed
+        // record leaves its temporary place for its own, and what follows only cleans up.
+        let last = stops[arrived - 1]
+        let sealed = try XCTUnwrap(last.files[arriving.path])
+        XCTAssertTrue(sealed.protected && sealed.excluded)
+        XCTAssertEqual(names(last), ["active", "record.incoming"])
+        XCTAssertEqual(whole.files[record.path], sealed)
+        XCTAssertEqual(whole.files[active.path], last.files[active.path])
+        for (index, stop) in stops[arrived...].enumerated() {
+            XCTAssertEqual(stop, whole, "after the arrival, stop \(index)")
+        }
+        XCTAssertTrue(isNew(SnapshotStore(folder: folder, files: DeskFiling(whole)).reading()))
+
+        // An import over a pair keeps S91's steps: its record is written at its own place,
+        // under the rollback folder, and the temporary place is never used.
+        let over = seeded()
+        var places: [[String]] = []
+        over.beforeChange = { places.append(self.names($0)) }
+        XCTAssertEqual(importSecond(over), .stored(exact))
+        XCTAssertFalse(places.contains { $0.contains("record.incoming") })
+        XCTAssertTrue(places.contains(["active", "record.json", "rollback", "rollback/active", "rollback/record.json"]))
+    }
+
     func testANewFileWhoseProtectionIsNotExactDoesNotCount() {
         for step in [StorageStep.readTemporary, .readActive, .readRecord] {
             for fault in DeskFiling.SealFault.allCases {
@@ -677,9 +840,10 @@ final class StoredStateTests: XCTestCase {
         files.beforeChange = { stops.append($0) }
         XCTAssertEqual(importSecond(files), .stored(exact))
         let retired = folder.appendingPathComponent("retired", isDirectory: true)
-        // From the move that retires the rollback folder on, the import counts.
+        // From the move that retires the rollback folder on, the import counts: the stops before
+        // each of the four removals that clean up after it, and the end.
         let counted = stops.filter { $0.folders.contains(retired.path) } + [files.state]
-        XCTAssertEqual(counted.count, 4)
+        XCTAssertEqual(counted.count, 5)
         var runs = 0
         for (index, stop) in counted.enumerated() {
             XCTAssertTrue(isNew(SnapshotStore(folder: folder, files: DeskFiling(stop)).reading()), "stop \(index)")
@@ -699,7 +863,7 @@ final class StoredStateTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(runs, 64)
+        XCTAssertEqual(runs, 80)
     }
 
     func testWhileTheRollbackFolderIsThereTheStateIsNotNoneAndAnImportIsRefused() {

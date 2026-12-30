@@ -280,6 +280,49 @@ final class FileStateTests: XCTestCase {
         }
     }
 
+    /// A first import whose last check fails, on a disk that removes neither file: the import
+    /// says that it failed, and no later read shows the file.
+    func testAFirstImportThatFailedAtItsLastCheckIsNotShownAtTheNextRead() throws {
+        let session = try core()
+        for kept in [[active, record], [active], [record]] {
+            let label = "\(kept.map(\.lastPathComponent))"
+            let files = DeskFiling()
+            files.stepFault = (.readRecord, .throwing)
+            files.removesThatFail = Set(kept.map(\.path))
+            let flow = start(files, core: session)
+            XCTAssertNil(flow.importFile(bytes: try fixture("valid/minimal.yaml"), name: "minimal.yaml", importedAt: "t1"), label)
+            XCTAssertEqual(flow.failure, .store, label)
+            // `fail` has read the stored file again already. More reads, and a new start, say the same.
+            // The terms file had arrived. Where the disk keeps it, it is a file without a record:
+            // not readable, and never the note.
+            let termsStay = kept.contains(active)
+            XCTAssertEqual(files.exists(active), termsStay, label)
+            let stored: FileState = termsStay ? .notReadable(coreFailed: false) : .none(lostProtection: false)
+            for other in [flow, flow, start(files, core: session)] {
+                other.becameActive()
+                XCTAssertEqual(other.state, stored, label)
+                let shown = texts(other)
+                XCTAssertFalse(shown.contains { $0.contains("minimal.yaml") }, label)
+                XCTAssertFalse(other.listRows(copy: copy, stored: self.stored, words: Copy.next).contains { $0.role == "schedule" || $0.role == "arrived" }, label)
+                let words = other.openingWords(copy: Copy.next, stored: self.stored)
+                if termsStay {
+                    XCTAssertEqual(words?.big, "Cannot be read", label)
+                    XCTAssertEqual(words?.sentence, "keel cannot read the stored terms file right now, so it shows no date.", label)
+                    XCTAssertNil(try XCTUnwrap(words).tag, label)
+                } else {
+                    XCTAssertNil(words, label)
+                }
+            }
+            XCTAssertTrue(texts(flow).contains(copy.failureStore), label)
+            XCTAssertFalse(files.exists(record), label)
+            // A later good import counts.
+            files.stepFault = nil
+            XCTAssertNotNil(flow.importFile(bytes: try fixture("valid/minimal.yaml"), name: "minimal.yaml", importedAt: "t2"), label)
+            XCTAssertTrue(texts(flow).contains("\(copy.fileLabel) minimal.yaml"), label)
+            XCTAssertTrue(texts(start(files, core: session)).contains("\(copy.fileLabel) minimal.yaml"), label)
+        }
+    }
+
     func testARefusedImportKeepsTheOldFileAndAGoodOneShowsTheNewFile() throws {
         let session = try core()
         let files = DeskFiling()

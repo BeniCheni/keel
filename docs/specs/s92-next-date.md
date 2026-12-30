@@ -7,7 +7,7 @@
 - **Sensitive paths:** `packages/core/**`, `apps/ios/**`, `packages/plugin-mln/**` for one new test, and `tools/ios/allowlist.txt` for the names that the new screen brings.
 - **Design rung:** done. Beni approved the opening screen on December 26, 2026, and its repaired states on December 27. They are phones 1 to 5 on the Pen page Screen · Repairs, and they win where an older page differs. This slice builds the layout and the words, not the picture.
 - **Written by:** the PM (Claude, Opus 5.6 Extra High, by Beni's word of 2026-12-26 for this sensitive-path plan), against `main` at `bd020d5`. The base of this spec's pull request is `561368b`. Between the two, no file under `packages/`, `apps/`, `schemas/`, `fixtures/`, `tools/ios/`, `tools/generators/`, `tools/acceptance/` or `tools/tripwire/` changed.
-- **Amended:** December 28, 2026, in the pull request that builds this slice, by Beni's ruling of that day ("Yes, on my iPhone"). The damaged file of criterion 12 is checked on Beni's iPhone and not in the iPhone Simulator. The Verification build gains a second switch for it, and this file joins criterion 8's list.
+- **Amended:** December 28, 2026, in the pull request that builds this slice, by Beni's ruling of that day ("Yes, on my iPhone"). The damaged file of criterion 12 is checked on Beni's iPhone and not in the iPhone Simulator. The Verification build gains a second switch for it, and this file joins criterion 8's list. Also amended on December 30, 2026, by Beni's ruling of that day ("Yes, fix it in #121"): one step of S91's first import changes.
 - **Before the build:** PR #119, which brings keel's records into line with ruling 1 below, merges first. Without it ADR-0009 allows only one iOS slice beside Milestone 1, S91.
 - **Not in this repository:** the Pen page, because prototypes stay local, and the old draft named under The rule for the next date, which is the PM's first draft of this slice, of 2026-12-23. The build needs neither: the words, sizes, colours and places are all in this file.
 
@@ -296,7 +296,7 @@ In the row with the final valuation 2026-08-03 or 2026-12-02, both days of obser
 
 - No closes, no CALLED, no distances and no levels.
 - No picture, film, typeface file or icon.
-- No change to the first open, to the steps of S91's import or to the look of S91's list page. Its dates and its new lines are the ones in Decisions 5 to 7, and what the store does with an unreadable protection is Decision 7.
+- No change to the first open, to the steps of S91's import, except that the record of a first import now reaches its place last (Beni's ruling of December 30, 2026) or to the look of S91's list page. Its dates and its new lines are the ones in Decisions 5 to 7, and what the store does with an unreadable protection is Decision 7.
 - No Levels button and no sentence that names it, no reminders and no widget.
 - No payoff engine on the phone, no network, no new dependency and no version number.
 - No change to `packages/store`, `schemas` or the engine's own code, and none in `tools/ios` beyond the allowlist.

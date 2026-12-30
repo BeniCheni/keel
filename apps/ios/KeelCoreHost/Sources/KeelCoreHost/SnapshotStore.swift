@@ -92,6 +92,8 @@ public final class SnapshotStore {
     public let folder: URL
     private let files: SnapshotFiling
     private let incoming: URL
+    /// Where the record of a first import waits until its marks have been read back.
+    private let arriving: URL
     private let active: URL
     private let record: URL
     private let staging: URL
@@ -110,6 +112,7 @@ public final class SnapshotStore {
         self.folder = folder
         self.files = files
         incoming = folder.appendingPathComponent("incoming")
+        arriving = folder.appendingPathComponent("record.incoming")
         active = SnapshotStore.termsFile(in: folder)
         record = folder.appendingPathComponent("record.json")
         staging = folder.appendingPathComponent("staging", isDirectory: true)
@@ -166,13 +169,22 @@ public final class SnapshotStore {
             guard activeSeal.isExact else { throw StoreError.seal }
             let body: [String: String] = ["importedAt": importedAt, "name": name]
             let recordBytes = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-            try files.write(recordBytes, to: record, step: .writeRecord)
-            try files.protect(record, step: .protectRecord)
-            try files.exclude(record, step: .excludeRecord)
-            let recordSeal = try files.readSeal(record, step: .readRecord)
+            // Over a pair the record is written in its place, under the rollback folder. A first
+            // import has no such folder, so its record waits in a temporary place: a failure
+            // before the last step then leaves no pair, whatever the disk will not remove.
+            let recordPlace = hadPrevious ? record : arriving
+            try files.write(recordBytes, to: recordPlace, step: .writeRecord)
+            try files.protect(recordPlace, step: .protectRecord)
+            try files.exclude(recordPlace, step: .excludeRecord)
+            let recordSeal = try files.readSeal(recordPlace, step: .readRecord)
             guard recordSeal.isExact else { throw StoreError.seal }
-            // Retiring the rollback directory is the commit point for both files.
-            if hadPrevious { try files.move(rollback, to: retired) }
+            if hadPrevious {
+                // Retiring the rollback directory is the commit point for both files.
+                try files.move(rollback, to: retired)
+            } else {
+                // The arrival of the sealed record at its place is the commit point of a first import.
+                try files.move(arriving, to: record)
+            }
             cleanTemporaryFiles()
             removedForProtection = false
             removingForProtection = false
@@ -308,6 +320,7 @@ public final class SnapshotStore {
 
     private func cleanTemporaryFiles() {
         try? files.remove(incoming)
+        try? files.remove(arriving)
         try? files.remove(staging)
         try? files.remove(retired)
     }
