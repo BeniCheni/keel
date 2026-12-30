@@ -6,22 +6,26 @@
  * At its end a run sets every line it printed against its rows (replay.mjs, `againstList`). A line
  * belongs to the row with the longest beginning that fits it, and a row with no beginning fits the
  * empty line alone. A line that no row fits, a row met more or fewer times than is written here,
- * and a line printed twice are each a difference: the run names it, with the number written and
- * the number found, and exits 1. So a check that no longer prints its line, a kind of edit that is
- * no longer made, a mutant or a control that is gone, and a list that feeds fewer lines than it
- * did each show here, where the run that lost them would count what is left and pass.
+ * and a line printed twice are each a difference: the run names it, with the number written and the
+ * number found, and exits 1. One run does not name them: a run that failed above exits 1 as it is,
+ * and since its lines are not the ones written here, it counts these differences in one line, kind
+ * by kind, and does not set them out. So a check that no longer prints its line, a kind of edit
+ * that is no longer made, a mutant or a control that is gone, and a list that feeds fewer lines
+ * than it did each show here, where the run that lost them would count what is left and pass.
  *
  * Where a line carries a tally, or counts what the run held, the row holds the number: "16 of 16
  * such edits", "0 of 129 lines differ". Each case that is replayed one record at a time says how
- * many records and preflights it ran, so those 23 lines are written out, one row each, and so are
- * the 7 preflight stops. The four lines of the commands say how many times each comparison was
- * made, the controls of a rule what the rule answered each time, and each `left out` line how
- * many lines were judged under its pairs. The largest tables are held by a shared beginning and
- * the number of their lines instead: the cases, the validator's comments, the forms of the
- * command's arguments, the conditions, and the validator's parts, whose 513 lines are held by the
- * condition each is filed under and no part by its own count of lines. Nothing here is the
- * machine's: the one line that prints Git's version and how many names
- * that Git lists is held up to there, and both Nodes print the same lines.
+ * many records and preflights it ran, the records counted as each is validated and read back, so
+ * those 23 lines are written out, one row each, and so are the 7 preflight stops. The four lines of
+ * the commands say how many times each comparison was made, the controls of a rule what the rule
+ * answered each time, and each `left out` line how many lines were judged under its pairs. The
+ * largest tables are held by a shared beginning and the number of their lines instead: the cases,
+ * the validator's comments, the forms of the command's arguments, the conditions, and the
+ * validator's parts, whose 513 lines are held by the condition each is filed under and no part by
+ * its own count of lines. For the parts together the count that ends the mutants run gives how many
+ * lines were judged under them and how many of those differ, summed from the runs, and its row
+ * holds both. Nothing here is the machine's: the one line that prints Git's version and how many
+ * names that Git lists is held up to there, and both Nodes print the same lines.
  *
  * Nothing derives these rows, prints them to be pasted here, or updates them. A change that moves
  * a number moves it here by hand, in the same diff, and a reader of that diff is the one check of
@@ -105,15 +109,15 @@ export const PLAIN = [
   ["ok    validator: of the 27 names that start with GIT_ and are written in the replay, ", 1],
   // The commands, each run as a seat runs it.
   ["ok    command: the pinned command itself, with a stand-in gh, at the end of all 93 cases and parts; compared, check: its exit code 93 times, what it prints 93 times; status: its exit code 93 times, what it prints 93 times -> check and status print what the replay's own run printed, with the same exit code", 1],
-  ["ok    command: validate.mjs in a clone of its own, run from another clone's folder with no name in its environment that says where a repository is but the ones a case sets, given each of 916 validator comments as a file, all but the ones whose Git the replay makes fail, and 20 of those judged again with one other field moved, one accepted and one refused for each of the 10 good values; compared, a comment: an error stream with nothing on it where it exits 1 916 times, its exit code 916 times, the reasons it names 916 times, its ok line and no other where it accepts 157 times, no line but refusals where it refuses 759 times, what its case looks at after the run 4 times; one judged again and accepted: an error stream with nothing on it where it exits 1 10 times, its exit code 10 times, the reasons it names 10 times, its ok line and no other where it accepts 10 times; one judged again and refused: an error stream with nothing on it where it exits 1 10 times, its exit code 10 times, the reasons it names 10 times, no line but refusals where it refuses 10 times; a misuse: exit 2 with the usage line 15 times, nothing printed 15 times -> exits 0 or 1 and names the reasons the replay's own run named, by its own clone's commits; exits 2 with its usage line when misused", 1],
-  ["ok    command: validate.mjs itself, named through a symlinked folder, on a bad comment and on a good one; compared, a bad comment: its exit code once, what it prints once; a good comment: its exit code once, what it prints once -> exits 1 with the reason one-block, and exits 0 with its ok line", 1],
+  ["ok    command: validate.mjs in a clone of its own, run from another clone's folder with no name in its environment that says where a repository is but the ones a case sets, given each of 916 validator comments as a file, all but the ones whose Git the replay makes fail, and 20 of those judged again with one other field moved, one accepted and one refused for each of the 10 good values; compared, a comment: its exit code 916 times, the reasons it names 916 times, its ok line and no other where it accepts 157 times, an error stream with nothing on it where it exits 1 759 times, no line but refusals where it refuses 759 times, what its case looks at after the run 4 times; one judged again and accepted: its exit code 10 times, the reasons it names 10 times, its ok line and no other where it accepts 10 times; one judged again and refused: an error stream with nothing on it where it exits 1 10 times, its exit code 10 times, the reasons it names 10 times, no line but refusals where it refuses 10 times; a misuse: exit 2 with the usage line 15 times, nothing printed 15 times -> exits 0 or 1 and names the reasons the replay's own run named, by its own clone's commits; exits 2 with its usage line when misused", 1],
+  ["ok    command: validate.mjs itself, named through a symlinked folder, on a bad comment and on a good one; compared, a bad comment: an error stream with nothing on it where it exits 1 once, its exit code once, what it prints once; a good comment: its exit code once, what it prints once -> exits 1 with nothing on its error stream and no line but refusals for one-block, and exits 0 with its ok line", 1],
   ["ok    command: validate.mjs in a copy of the repository, with keel's .elenchus.json and with one that is missing, is not JSON or lacks its passes; compared, keel's own .elenchus.json: its exit code once, its ok line and no other once; no .elenchus.json: its exit code once, nothing printed once, one line that says nothing was checked once; an .elenchus.json that is not JSON: its exit code once, nothing printed once, one line that says nothing was checked once; an .elenchus.json without its passes: its exit code once, nothing printed once, one line that says nothing was checked once -> exits 0 with its ok line, and exits 2 with one line and no record checked", 1],
   // The walk through two builds, and what the walk takes for unchangeable.
   ["ok    isolation: two builds of the 93 cases and of the 3910 validator comments, those judged again with one other field moved among them, walked through every object they hold (24428 in one build) -> no object that can be changed is held by both builds, and no two cases of one build hold one expectation or a part of one", 1],
   ["ok    isolation: a frozen plain object, a frozen list, a frozen Map, a frozen Set, a frozen instance of a class and a frozen list of a class of its own, each held by two made-up builds and by two items of one -> the Map, the Set, the instance and the list of a class of its own are named, each still changed in place though frozen, and the plain object and the list are not", 1],
   // The empty line, and the count that ends the run.
   ["", 1],
-  ["93 cases and parts of 36 cases; 23 replayed one record at a time; 7 preflight stops; 924 validator comments, and 2986 more with one other field moved to another good value; 0 differences", 1],
+  ["93 cases and parts of 36 cases; 23 replayed one record at a time; 7 preflight stops; 924 validator comments, and 2986 more judged with one other field moved to another good value; 0 differences", 1],
 ];
 
 export const MUTANTS = [
@@ -351,5 +355,5 @@ export const MUTANTS = [
   ["control   keel's own configuration, after every mutant and with the last run's own 93 cases and 924 validator comments spoiled, inside each expectation and as a whole, with the validator's cases: 0 of 1113 lines differ", 1],
   // The empty line, and the count that ends the run.
   ["", 1],
-  ["53 configuration mutants, 16 of them one for each pair of listed values and 2 that list a value no pair is written for, 29 validator conditions dropped, 527 pairs of a condition and another field's value, 513 validator parts changed, 9567 edits of the cases, 171 edits of what the pairs' line reads, 7669 edits of the comments served, 46 edits of what a seat may report, 567 expected results made wrong, 4 steps of the run left out, 1 planted fault; 0 survived; 0 caught only by a run that threw; 2 controls, no line differs; 2 controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked 64 times; 1 control of the rule for a mutant that lists a value, asked 6 times; 1 control of the edits of what a seat may report, on 4 lists cut to one value; 1 control of the lines judged before the first mutant, 1118 of them; 0 runs under a changed configuration that judge other lines than the run under keel's own; 1 control of the rule for such a run, asked 159 times; 1 control of the value that no list holds, on 11 edits", 1],
+  ["53 configuration mutants, 16 of them one for each pair of listed values and 2 that list a value no pair is written for, 29 validator conditions dropped, 527 pairs of a condition and another field's value, 513 validator parts changed, with 5788 of the 233968 lines judged under them differing, 9567 edits of the cases, 171 edits of what the pairs' line reads, 7669 edits of the comments served, 46 edits of what a seat may report, 567 expected results made wrong, 4 steps of the run left out, 1 planted fault; 0 survived; 0 caught only by a run that threw; 2 controls, no line differs; 2 controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked 64 times; 1 control of the rule for a mutant that lists a value, asked 6 times; 1 control of the edits of what a seat may report, on 4 lists cut to one value; 1 control of the lines judged before the first mutant, 1118 of them; 0 runs under a changed configuration that judge other lines than the run under keel's own; 1 control of the rule for such a run, asked 212 times; 1 control of the value that no list holds, on 11 edits", 1],
 ];

@@ -104,11 +104,14 @@ const built = { cases: [], comments: [] };
 const comments = () => (built.comments = validatorCases(config, repo));
 
 // Every line this run prints, as it is printed: `print` is the one place that writes a line of the run. At its end the
-// run sets these lines, and not the lists they were made from, against the rows written for it (replay-lines.mjs).
+// run sets these lines, and not the lists they were made from, against the rows written for it (replay-lines.mjs). A text
+// with a line break in it prints more than one line, so each of its lines is kept and counted by itself.
 const printed = [];
 function print(text) {
-  printed.push(text);
-  console.log(text);
+  for (const line of text.split("\n")) {
+    printed.push(line);
+    console.log(line);
+  }
 }
 
 /**
@@ -325,7 +328,7 @@ async function command() {
   }, {
     ok: linked.length === 0,
     label: `command: validate.mjs itself, named through a symlinked folder, on a bad comment and on a good one; compared, ${compared(counted.linked)}`,
-    expected: "exits 1 with the reason one-block, and exits 0 with its ok line",
+    expected: "exits 1 with nothing on its error stream and no line but refusals for one-block, and exits 0 with its ok line",
     got: `${linked.length} differ`,
     output: linked.join("\n"),
   }, {
@@ -366,7 +369,7 @@ async function replay() {
   print(
     `${parts.cases.length} cases and parts of ${parts.ids} cases; `
       + `${parts.readBack.length} replayed one record at a time; ${parts.stops.length} preflight stops; `
-      + `${own.length} validator comments, and ${own.flatMap((one) => one.cross?.() ?? []).length} more with one other field moved to another good value; ${differences} differences`,
+      + `${own.length} validator comments, and ${validator.reduce((sum, line) => sum + (line.judgedAgain ?? 0), 0)} more judged with one other field moved to another good value; ${differences} differences`,
   );
   return differences === 0;
 }
@@ -487,18 +490,21 @@ async function mutants() {
     return pair ? pairVerdict(pair, lines) : lists ? listsVerdict(lines) : plainVerdict(lines);
   };
   // What that place answered each time a control asked it, counted where it is asked and by what it was given. Each control
-  // of the rule prints these counts, so a question that is no longer asked prints another line.
+  // of the rule prints these counts, so a question that is no longer asked prints another line. `asked` is how many times
+  // it was asked in all, which the count at the end of the run gives for each rule.
   const VERDICTS = { unlike: "unlike", killed: "killed", survived: "survived", threw: "a run that threw" };
   const answers = () => {
     const counts = new Map();
+    let times = 0;
     const ask = (what, mutant, given) => {
       const { verdict } = verdictOf(mutant, given);
+      times += 1;
       if (!counts.has(what)) counts.set(what, new Map());
       counts.get(what).set(verdict, (counts.get(what).get(verdict) ?? 0) + 1);
       return verdict;
     };
     const said = () => [...counts].map(([what, verdicts]) => `given ${what}, ${[...verdicts].map(([verdict, count]) => `${count} count as ${VERDICTS[verdict]}`).join(" and ")}`).join("; ") || "nothing was asked";
-    return { ask, said };
+    return { ask, said, asked: () => times };
   };
   // The lines of each pair's mutant, and of each mutant that lists a value, kept for those controls.
   const underPair = [];
@@ -544,7 +550,7 @@ async function mutants() {
   // The control of that rule, asked where the mutants were judged. No run above was unlike, so nothing above shows that one
   // would be seen. For each configuration mutant, three sets of lines that have to count as unlike: keel's own lines without
   // the last, with one more past the last, and with another label on the first. And keel's own lines as they stand, which
-  // must not.
+  // must not: four questions for each mutant.
   {
     const last = ownLines.at(-1);
     const sets = [
@@ -554,17 +560,17 @@ async function mutants() {
     ];
     const missed = [];
     const wrongly = [];
-    const { ask, said } = answers();
+    const { ask, said, asked } = answers();
     for (const mutant of CONFIG_MUTANTS) {
       for (const [what, given] of sets) {
-        unlikeControls += 1;
         const verdict = ask(`keel's own lines ${what}`, mutant, given);
         if (verdict !== "unlike") missed.push(`${mutant.name}, given keel's own lines ${what}, which then counts as ${verdict}`);
       }
       if (ask("keel's own lines as they stand", mutant, ownLines) === "unlike") wrongly.push(mutant.name);
     }
-    if (missed.length || wrongly.length || unlikeControls !== sets.length * CONFIG_MUTANTS.length) {
-      print(`CONTROL FAILED  the rule for a run under a changed configuration that judges other lines than the run under keel's own, asked ${unlikeControls} times, ${sets.length} for each of ${CONFIG_MUTANTS.length} configuration mutants: ${missed.length} sets of other lines do not count as unlike, and keel's own lines as they stand count as unlike for ${wrongly.length} mutants, so a run that judges other lines could count as a kill${missed.length || wrongly.length ? `; first ${missed[0] ?? wrongly[0]}` : ""}`);
+    unlikeControls = asked();
+    if (missed.length || wrongly.length || unlikeControls !== (sets.length + 1) * CONFIG_MUTANTS.length) {
+      print(`CONTROL FAILED  the rule for a run under a changed configuration that judges other lines than the run under keel's own, asked ${unlikeControls} times, ${sets.length + 1} for each of ${CONFIG_MUTANTS.length} configuration mutants: ${missed.length} sets of other lines do not count as unlike, and keel's own lines as they stand count as unlike for ${wrongly.length} mutants, so a run that judges other lines could count as a kill${missed.length || wrongly.length ? `; first ${missed[0] ?? wrongly[0]}` : ""}`);
       return false;
     }
     print(`control   the rule for a run under a changed configuration that judges other lines than the run under keel's own, asked for each of ${CONFIG_MUTANTS.length} configuration mutants with keel's own ${ownLines.length} lines: ${said()}`);
@@ -577,18 +583,15 @@ async function mutants() {
   {
     const wrongly = [];
     const unmarked = [];
-    let asked = 0;
-    const { ask, said } = answers();
+    const { ask, said, asked } = answers();
     for (const { mutant, lines } of underPair) {
       const { pair } = mutant;
       const turned = underPair.find(({ mutant: { pair: other } }) => other.vendor === pair.vendor && other.field === pair.field && other.requested === pair.observed && other.observed === pair.requested);
       if (!turned || turned.lines.length !== lines.length || turned.lines.some((line, index) => line.label !== lines[index].label)) throw new Error(`the mutant "${mutant.name}" has no mutant the other way round with the same lines`);
       const both = lines.map((line, index) => (turned.lines[index].ok ? line : turned.lines[index]));
       for (const [what, given] of [["the lines of the pair the other way round", turned.lines], ["its own lines with that pair's beside them", both], ["lines of which none differs", linesOf(before)]]) {
-        asked += 1;
         if (ask(what, mutant, given) === "killed") wrongly.push(`${mutant.name}, given ${what}`);
       }
-      asked += 1;
       const own = lines.filter((line) => !line.ok);
       if (own.length !== 1 || !own[0].label.startsWith(`case ${pairCase(pair)}:`)) unmarked.push(`${mutant.name}, whose lines do not differ on its own case alone, so no such lines can be given`);
       else {
@@ -596,11 +599,11 @@ async function mutants() {
         if (verdict !== "threw") unmarked.push(`${mutant.name}, which then counts as ${verdict}`);
       }
     }
-    if (wrongly.length || unmarked.length || asked !== 4 * heldPairs.length) {
-      print(`CONTROL FAILED  the rule for a pair's mutant, asked ${asked} times, 4 for each of ${heldPairs.length} pairs: ${wrongly.length} sets of lines that must not kill it count as killed, and ${unmarked.length} of its own lines with its own case's line marked as a run that threw do not count as a run that threw, so a pair's mutant could rest on another pair's case, or on a run that threw${wrongly.length || unmarked.length ? `; first ${[...wrongly, ...unmarked][0]}` : ""}`);
+    pairControls = asked();
+    if (wrongly.length || unmarked.length || pairControls !== 4 * heldPairs.length) {
+      print(`CONTROL FAILED  the rule for a pair's mutant, asked ${pairControls} times, 4 for each of ${heldPairs.length} pairs: ${wrongly.length} sets of lines that must not kill it count as killed, and ${unmarked.length} of its own lines with its own case's line marked as a run that threw do not count as a run that threw, so a pair's mutant could rest on another pair's case, or on a run that threw${wrongly.length || unmarked.length ? `; first ${[...wrongly, ...unmarked][0]}` : ""}`);
       return false;
     }
-    pairControls = asked;
     print(`control   the rule for a pair's mutant, asked for each of ${heldPairs.length} pairs: ${said()}`);
   }
   // The control of the rule for a mutant that lists a value no pair is written for, asked the same way. For each, two sets of
@@ -612,18 +615,15 @@ async function mutants() {
     const unmarked = [];
     const listing = CONFIG_MUTANTS.filter(({ lists }) => lists).length;
     const beside = underPair[0]?.lines;
-    let asked = 0;
-    const { ask, said } = answers();
+    const { ask, said, asked } = answers();
     if (listing && (!beside || !beside.some((line) => !line.ok) || beside.some((line) => !line.ok && line.pairs))) {
       print("CONTROL FAILED  the rule for a mutant that lists a value no pair is written for: no pair's mutant gives lines in which a case's line differs and the line of the pairs does not, so the rule cannot be asked");
       return false;
     }
     for (const { mutant, lines } of underLists) {
       for (const [what, given] of [["the lines of a pair's mutant, in which a case's line differs and the line of the pairs does not", beside], ["lines of which none differs", linesOf(before)]]) {
-        asked += 1;
         if (ask(what, mutant, given) === "killed") wrongly.push(`${mutant.name}, given ${what}`);
       }
-      asked += 1;
       const own = lines.filter((line) => !line.ok);
       if (own.length !== 1 || !own[0].pairs) unmarked.push(`${mutant.name}, whose lines do not differ on the line of the pairs alone, so no such lines can be given`);
       else {
@@ -631,11 +631,11 @@ async function mutants() {
         if (verdict !== "threw") unmarked.push(`${mutant.name}, which then counts as ${verdict}`);
       }
     }
-    if (wrongly.length || unmarked.length || asked !== 3 * listing) {
-      print(`CONTROL FAILED  the rule for a mutant that lists a value no pair is written for, asked ${asked} times, 3 for each of ${listing} such mutants: ${wrongly.length} sets of lines that must not kill it count as killed, and ${unmarked.length} of its own lines with the line of the pairs marked as a run that threw do not count as a run that threw, so such a mutant could rest on a case, or on a run that threw${wrongly.length || unmarked.length ? `; first ${[...wrongly, ...unmarked][0]}` : ""}`);
+    listControls = asked();
+    if (wrongly.length || unmarked.length || listControls !== 3 * listing) {
+      print(`CONTROL FAILED  the rule for a mutant that lists a value no pair is written for, asked ${listControls} times, 3 for each of ${listing} such mutants: ${wrongly.length} sets of lines that must not kill it count as killed, and ${unmarked.length} of its own lines with the line of the pairs marked as a run that threw do not count as a run that threw, so such a mutant could rest on a case, or on a run that threw${wrongly.length || unmarked.length ? `; first ${[...wrongly, ...unmarked][0]}` : ""}`);
       return false;
     }
-    listControls = asked;
     print(`control   the rule for a mutant that lists a value no pair is written for, asked for each of ${listing} such mutants: ${said()}`);
   }
   const unmoved = judgedOf(before).filter(({ label }) => !changed.has(label));
@@ -693,6 +693,9 @@ async function mutants() {
     const [pairsJudged, judged, differ] = leftOut.get(reason) ?? [0, 0, 0];
     print(`left out  validator, ${these.length} pairs that cannot apply, since ${reason}: ${[...new Set(these.map((pair) => pair.condition))].join(", ")}, each skipped where ${[...new Set(these.map((pair) => pair.value))].join(", or where ")}; ${pairsJudged} of them judged, and ${differ} of the ${judged} lines judged under them differ`);
   }
+  // What the runs under the changed parts judged, summed as each is reported: the lines in all, and those of them that
+  // differ. The count at the end gives both, since a part's own row holds its line by how it begins and not by its tally.
+  const underParts = { lines: 0, differ: 0 };
   for (const [index, item] of PARTS.entries()) {
     const validator = await changedValidator(join(repo.root, "parts"), index, item);
     const own = comments();
@@ -710,6 +713,8 @@ async function mutants() {
         output: wrong.join("\n"),
       }];
     }
+    underParts.lines += lines.length;
+    underParts.differ += differing(lines).length;
     report(`validator, one part changed, ${item.name}`, lines);
   }
   // The cases with one thing taken out or made weaker, set against the spec's list. Nothing is run:
@@ -746,10 +751,12 @@ async function mutants() {
   // The control of those edits: the same edits, built for keel's configuration with one list cut to its first value, each list
   // in turn. A list of one value holds no other to put in its place, and an edit that left the configuration as it was would
   // show nothing. Each edit has to change it, and to be a difference on the line, which the cut configuration itself is not.
+  // The edits that are one are counted where each is judged.
   {
     const idle = [];
     const unseen = [];
     let tried = 0;
+    let differ = 0;
     for (const [vendor, lists] of Object.entries(raw.vendors ?? {})) {
       for (const field of ["models", "efforts"]) {
         const [first, ...rest] = Object.keys(lists[field] ?? {});
@@ -762,15 +769,16 @@ async function mutants() {
         for (const edit of observedEdits(cut)) {
           tried += 1;
           if (JSON.stringify(edit.config) === JSON.stringify(cut)) idle.push(`${here}: ${edit.kind}, ${edit.name}`);
-          else if (observedLine(edit.config).ok) unseen.push(`${here}: ${edit.kind}, ${edit.name}`);
+          else if (!observedLine(edit.config).ok) differ += 1;
+          else unseen.push(`${here}: ${edit.kind}, ${edit.name}`);
         }
       }
     }
-    if (idle.length || unseen.length || cutControls === 0) {
-      print(`CONTROL FAILED  the edits of what a seat may report, built for keel's configuration with one list cut to its first value, ${cutControls} lists in turn: ${idle.length} of ${tried} leave the configuration as it was, and ${unseen.length} are no difference on the line${idle.length || unseen.length ? `; first ${[...idle, ...unseen][0]}` : ""}`);
+    if (idle.length || unseen.length || cutControls === 0 || differ !== tried) {
+      print(`CONTROL FAILED  the edits of what a seat may report, built for keel's configuration with one list cut to its first value, ${cutControls} lists in turn: ${idle.length} of ${tried} leave the configuration as it was, ${unseen.length} are no difference on the line, and ${differ} were judged and are one${idle.length || unseen.length ? `; first ${[...idle, ...unseen][0]}` : ""}`);
       return false;
     }
-    print(`control   the edits of what a seat may report, built for keel's configuration with one list cut to its first value, ${cutControls} lists in turn: ${idle.length} of ${tried} leave the configuration as it was, and ${tried - unseen.length} of ${tried} are a difference on the line`);
+    print(`control   the edits of what a seat may report, built for keel's configuration with one list cut to its first value, ${cutControls} lists in turn: ${idle.length} of ${tried} leave the configuration as it was, and ${differ} of ${tried} are a difference on the line`);
   }
   // The control of the value that no list holds. The edits take `a-made-up-value` for it, or a longer name where a list
   // holds that one, and look it up again before each edit. Here they are built for keel's configuration with
@@ -830,7 +838,7 @@ async function mutants() {
   const spoiled = spoil(built.cases, built.comments);
   if (!(await control(`after every mutant and with the last run's own ${spoiled.cases} cases and ${spoiled.comments} validator comments spoiled, inside each expectation and as a whole, with the validator's cases`, true))) return false;
   print("");
-  print(`${CONFIG_MUTANTS.length} configuration mutants, ${heldPairs.length} of them one for each pair of listed values and ${CONFIG_MUTANTS.filter(({ lists }) => lists).length} that list a value no pair is written for, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, ${edits.length} edits of the cases, ${ofPairs.length} edits of what the pairs' line reads, ${ofDelivered.length} edits of the comments served, ${ofObserved.length} edits of what a seat may report, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked ${pairControls} times; 1 control of the rule for a mutant that lists a value, asked ${listControls} times; 1 control of the edits of what a seat may report, on ${cutControls} lists cut to one value; 1 control of the lines judged before the first mutant, ${clean.length} of them; ${unlikeRuns} runs under a changed configuration that judge other lines than the run under keel's own; 1 control of the rule for such a run, asked ${unlikeControls} times; 1 control of the value that no list holds, on ${namedEdits} edits`);
+  print(`${CONFIG_MUTANTS.length} configuration mutants, ${heldPairs.length} of them one for each pair of listed values and ${CONFIG_MUTANTS.filter(({ lists }) => lists).length} that list a value no pair is written for, ${CONDITIONS.length} validator conditions dropped, ${paired.length - cannot} pairs of a condition and another field's value, ${PARTS.length} validator parts changed, with ${underParts.differ} of the ${underParts.lines} lines judged under them differing, ${edits.length} edits of the cases, ${ofPairs.length} edits of what the pairs' line reads, ${ofDelivered.length} edits of the comments served, ${ofObserved.length} edits of what a seat may report, ${wrong.length} expected results made wrong, ${steps.length} steps of the run left out, 1 planted fault; ${survived} survived; ${threw} caught only by a run that threw; ${controls} controls, no line differs; ${thrownControls} controls of a run that throws, each line marked; 1 control of the rule for a pair's mutant, asked ${pairControls} times; 1 control of the rule for a mutant that lists a value, asked ${listControls} times; 1 control of the edits of what a seat may report, on ${cutControls} lists cut to one value; 1 control of the lines judged before the first mutant, ${clean.length} of them; ${unlikeRuns} runs under a changed configuration that judge other lines than the run under keel's own; 1 control of the rule for such a run, asked ${unlikeControls} times; 1 control of the value that no list holds, on ${namedEdits} edits`);
   return survived === 0 && threw === 0;
 }
 

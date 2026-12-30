@@ -156,6 +156,8 @@ export async function judgeReadBack(item, context) {
   const wrong = [];
   const allowedAt = [];
   let preflights = 0;
+  // The records that went all the way: validated, posted and read back. Counted here, where each is, and not taken from the review.
+  let replayed = 0;
   let threw = false;
   try {
     for (const event of records(review)) {
@@ -175,6 +177,7 @@ export async function judgeReadBack(item, context) {
       const naming = fails.filter((entry) => entry.comment === event.url);
       if (naming.length) wrong.push(`right after ${what}, ${list(unique(naming.map(({ rule }) => rule)), "FAIL")} names it`);
       if (event.pass === "2.5" && fails.length) wrong.push(`right after ${what} check prints ${list(unique(fails.map(({ rule }) => rule)), "FAIL")}`);
+      replayed += 1;
     }
     if (Boolean(item.allowed) !== allowedAt.length > 0) {
       wrong.push(item.allowed ? "no preflight meets the FAIL that Read-back allows" : `the FAIL that Read-back allows turns up ${allowedAt.join(" and ")}`);
@@ -185,7 +188,8 @@ export async function judgeReadBack(item, context) {
     wrong.push(`error: ${error.message}`);
   }
   const count = records(review).length;
-  const expected = `${count} records, each accepted by the validator and named by no FAIL once posted; no FAIL after a Pass 2.5 record; ${preflights} preflights, ${
+  if (replayed !== count) wrong.push(`${replayed} of the review's ${count} records were validated and read back`);
+  const expected = `${replayed} records, each accepted by the validator and named by no FAIL once posted; no FAIL after a Pass 2.5 record; ${preflights} preflights, ${
     item.allowed ? `with the one FAIL that Read-back allows ${allowedAt.join(" and ")}` : "none with a FAIL"
   }`;
   return [{ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output: "", ...(threw ? { threw } : {}) }];

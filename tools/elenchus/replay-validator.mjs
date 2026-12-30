@@ -1171,12 +1171,14 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
     lines.push(judge(item));
     if (untilFirst && !lines.at(-1).ok && !lines.at(-1).threw) return lines;
   }
-  // Each comment that needs no Git, judged again with one other field moved to another good value.
+  // Each comment that needs no Git, judged again with one other field moved to another good value. They are counted as
+  // each is judged: the line prints that count, and it differs where the count is not the number of comments to judge.
   const crossed = cases.filter(only).flatMap((item) => item.cross?.() ?? []);
   for (const { name } of cases.filter(only).some((item) => item.cross) ? GOOD_VALUES : []) {
     const moved = crossed.filter(({ value }) => value === name);
     const wrong = [];
     let thrown = 0;
+    let judged = 0;
     for (const { label, expect, run } of moved) {
       const wanted = unique(expect);
       let got;
@@ -1189,18 +1191,23 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
         thrown += 1;
         wrong.push(`${label}: error: ${error.message}`);
         continue;
+      } finally {
+        // Once for each comment, whether its run returned or threw.
+        judged += 1;
       }
       if (!same(got, wanted)) wrong.push(`${label}: ${got.length ? `refused for ${got.join(", ")}` : "accepted"}, not ${wanted.length ? `refused for ${wanted.join(", ")}` : "accepted"}`);
       for (const text of said) wrong.push(`${label}: ${text}`);
     }
+    if (judged !== moved.length) wrong.push(`${judged} of the ${moved.length} comments that take this value were judged`);
     lines.push({
       ok: moved.length > 0 && wrong.length === 0,
       label: `validator: the comments that need no Git, each judged again with ${name}, where that moves a field its own case leaves alone`,
-      expected: `${moved.length} comments, each accepted or refused for the same reasons as before, with ok true only where it names no reason`,
+      expected: `${judged} comments, each accepted or refused for the same reasons as before, with ok true only where it names no reason`,
       got: moved.length ? `${wrong.length} differ` : "no comment takes this value",
       output: wrong.join("\n"),
       // Marked only where every comment that differs does so because the run threw.
       ...(thrown > 0 && thrown === wrong.length ? { threw: true } : {}),
+      judgedAgain: judged,
     });
   }
   for (const { what, argv, taken } of argumentCases(cases)) {
