@@ -48,10 +48,19 @@ import { describe, expect, test } from "vitest";
 // characters, and drops every tab and line break in it: `/blob/<commit>/<tab>../main/x` opens
 // main. So each such value is also read whole and by itself, without its tabs and line breaks,
 // with the characters this test stops at elsewhere written as their codes, and with nothing cut
-// off its end: a full stop that ends a value is a part of the address. A value is one that stands
-// in a tag, past any `<` or `>` in an earlier attribute's quoted value (LINK_VALUE below). The
-// text is still read as it is written, that value included: a value can hold a second address,
-// and `href=` in a path or in a sentence opens none.
+// off its end: a full stop that ends a value is a part of the address. A value is one that a tag
+// holds as HTML reads a tag (linkValues below): from `<` and a letter, attribute by attribute,
+// each a name with at most one value, in double quotes, in single quotes or bare up to HTML's own
+// white space or `>`. An attribute is `href` or `src` by its whole name, so `href=` inside
+// another attribute's value opens none, and neither does `data-href`. Markdown and a browser do
+// not always agree on where a tag ends, so a tag is read from every `<` with a letter after it,
+// one that stands inside an earlier tag included. The text is still read as it is written, that
+// value included: a value can hold a second address, and `href=` in a path or in a sentence
+// opens none.
+//
+// The two names are read twice, and what either reading finds is read: with nothing but slashes
+// between them, as this test read them before it knew the dot parts, and with one dot part or
+// more between them. An address of one kind in the query of the other is so read by itself.
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FILES = {
   manifest: "tools/elenchus/package.json",
@@ -64,22 +73,25 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 // An address of the elenchus repository: the host before it where that host reads the rest in its own way (raw
 // files, the API), and whatever follows the repository's name up to the address's end.
 // GitHub reads the owner's and the repository's names in any case, and with one slash or more between them, so this does too.
-// A browser resolves a `.` part between the two, written out or as `%2e`, before it asks, so that is read as one slash.
-const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+(?:(?:\.|%2e)\/+)*elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
-// The value of an `href` or a `src` in an HTML tag: in double quotes, in single quotes, or bare up to a space or the tag's
-// end, where a quote inside a bare value is a part of it. The name stands in a tag, right after a space, a quote or a slash.
-// What stands between the tag's `<` with its letter and the name is read in two ways, and either is enough: anything but
-// `<` or `>`, or attributes whose quoted values may hold `<` and `>`, as in `<a title="a>b" href="…">`. So `src=` in a
-// path or a sentence is none, and neither is `data-href`.
-const LINK_VALUE = /(href|src)(?<=<[a-z](?:[^<>]*[\s"'/]|(?:"[^"]*"|'[^']*'|[^<>"'])*(?:[\s/]|(?<=["'])))(?:href|src))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*))/gi;
-// What a browser reads such a value as: without its tabs and line breaks, and without the spaces and control characters
-// around it. The characters at which ADDRESS stops are then written as their codes, so that the value is read to its end.
+const ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// The same with one `.` part or more between the two names, written out or as `%2e`: a browser resolves each before it
+// asks, so it is read as one slash. It is a pattern of its own, read beside the first, so that neither takes the text of
+// an address that the other would find.
+const DOTTED_ADDRESS = /(raw\.githubusercontent\.com\/|api\.github\.com\/repos\/)?BeniCheni\/+(?:(?:\.|%2e)\/+)+elenchus(?:\.git)?([^\s)`'"<>\]},]*)/gi;
+// HTML's own white space: a tab, a line feed, a form feed, a carriage return and a space. JavaScript's `\s` holds more,
+// a no-break space among them, and HTML reads each of those as a part of a name or of a value.
+const HTML_SPACE = "\t\n\f\r ";
+// What a browser reads the value of an `href` or a `src` as: without its tabs and line breaks, and without the spaces
+// and control characters around it. The characters at which ADDRESS stops are then written as their codes, so that the
+// value is read to its end.
 const STOP = /[\s)`'"<>\]},]/g;
 const coded = (stop) => (stop.charCodeAt(0) < 128 ? `%${stop.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}` : encodeURIComponent(stop));
 const linked = (value) => value.replace(/[\t\n\r]/g, "").replace(/^[\0- ]+|[\0- ]+$/g, "").replace(STOP, coded);
 // A comma, a quote, `]` or `}` with more of an address right after it: a letter, a digit, a slash, or another character
 // of a path. A dot counts only with one of those after it, so a sentence's own full stop does not.
 const JOINED = /^[,'"\]}](?:[0-9A-Za-z/\\%_~-]|\.[0-9A-Za-z/\\%_~.-])/;
+// A quote with `/>` right after it closes a tag that holds the address as a value: it joins no next word.
+const CLOSES_A_TAG = /^['"]\/>/;
 // The path a browser asks for where this one is written: with its `.` and `..` parts resolved, a backslash read as
 // a slash, and what it would encode encoded.
 const asked = (path) => new URL(`https://host.invalid${path}`).pathname;
@@ -90,19 +102,20 @@ const DOT_PART = /[/\\](?:\.|%2e){1,2}(?=[/\\?#)`'"<>\]},]|$)/i;
 // The forms that name a ref, each with the one place that holds it. First the forms that hold it right after the
 // repository's name: after `#` in a dependency or a Git address, and after an at sign.
 const REF_AFTER_NAME = /^[#@]([0-9A-Za-z._-]+)$/;
-// Then the forms that hold it in the path, by the host: read with the query and the fragment cut off.
+// Then the forms that hold it in the path, by the host: read with the query and the fragment cut off. Each says where in
+// the path its ref stands (the `d` flag), since a file can be named as the ref is.
 const REF_FORMS = {
   // github.com, codeload.github.com, or no host: a tarball, a blob, tree, raw, blame or history view, a commit,
   // an archive, and a commit of a pull request. The five files use the first two of these, and the form after `#`.
   site: [
-    /^\/(?:tar\.gz|blob|tree|commit|raw|blame|commits)\/([0-9A-Za-z._-]+)(?:\/.*)?$/,
-    /^\/archive\/([0-9A-Za-z._-]+?)\.(?:tar\.gz|zip)$/,
-    /^\/pull\/[0-9]+\/commits\/([0-9A-Za-z._-]+)$/,
+    /^\/(?:tar\.gz|blob|tree|commit|raw|blame|commits)\/([0-9A-Za-z._-]+)(?:\/.*)?$/d,
+    /^\/archive\/([0-9A-Za-z._-]+?)\.(?:tar\.gz|zip)$/d,
+    /^\/pull\/[0-9]+\/commits\/([0-9A-Za-z._-]+)$/d,
   ],
   // raw.githubusercontent.com: the ref is the first part of the path, before the file's.
-  raw: [/^\/([0-9A-Za-z._-]+)\/.+$/],
+  raw: [/^\/([0-9A-Za-z._-]+)\/.+$/d],
   // api.github.com/repos: a tarball or a zipball.
-  api: [/^\/(?:tarball|zipball)\/([0-9A-Za-z._-]+)$/],
+  api: [/^\/(?:tarball|zipball)\/([0-9A-Za-z._-]+)$/d],
 };
 // An address of an issue or a pull request by its number, which names no ref.
 const NO_REF_FORM = /^\/(?:issues|pull)\/[0-9]+$/;
@@ -162,11 +175,15 @@ function refs(text, pattern) {
  * quote or a closing bracket, and a browser's goes on to the next space: a `.` or `..` part in
  * the path's text between is a problem, and so is `&` in the path there. It is named up to that
  * part. A comma, a quote, `]` or `}` right after the ref with more of the address after it is a
- * problem too, named up to the next slash or the next such character. With `asValue`, the text is
- * the value of an HTML link, which a browser asks for to its last character: nothing is cut off it.
+ * problem too, named up to the next slash or the next such character, unless a quote there closes a
+ * tag (CLOSES_A_TAG). Whether the address ends with its ref is asked of the place where the ref was
+ * read, not of its text. With `asValue`, the text is the value of an HTML link, which a browser asks
+ * for to its last character: nothing is cut off it. The addresses of both patterns are read, in the
+ * order in which they stand.
  */
 function readAddresses(text, asValue = false) {
-  return [...text.matchAll(ADDRESS)].flatMap((match) => {
+  const matches = [...text.matchAll(ADDRESS), ...text.matchAll(DOTTED_ADDRESS)].sort((one, other) => one.index - other.index);
+  return matches.flatMap((match) => {
     const [whole, host, found] = match;
     const beyond = text.slice(match.index + whole.length).match(/^\S*/)[0];
     // The path goes on into that text only where the address as read holds no query or fragment yet, and only up to its own.
@@ -178,7 +195,7 @@ function readAddresses(text, asValue = false) {
     const rest = asValue ? found : found.replace(/(?<![/.:;])[.:;]+$/, "");
     // What is taken into the ref's name where the address as read ends with its ref: that character, and what follows it
     // up to a slash, a query, a fragment or the next character at which this reading stops.
-    const joined = (ref, ends) => (ends === found && JOINED.test(beyond) ? found + beyond.match(/^.[^/\\?#)`'"<>\]},]*/)[0] : ref);
+    const joined = (ref, ends) => (ends === found && JOINED.test(beyond) && !CLOSES_A_TAG.test(beyond) ? found + beyond.match(/^.[^/\\?#)`'"<>\]},]*/)[0] : ref);
     const after = rest.match(REF_AFTER_NAME);
     if (after) return [joined(after[1], rest)];
     const path = /^[#@]/.test(rest) ? rest : rest.replace(/[?#].*$/, "");
@@ -186,8 +203,61 @@ function readAddresses(text, asValue = false) {
     if (path === "" || NO_REF_FORM.test(path)) return [];
     const forms = REF_FORMS[host === undefined ? "site" : host.toLowerCase().startsWith("raw.") ? "raw" : "api"];
     const known = forms.map((form) => path.match(form)).find(Boolean);
-    return known ? [joined(known[1], path.endsWith(known[1]) ? path : null)] : [rest];
+    return known ? [joined(known[1], known.indices[1][1] === path.length ? path : null)] : [rest];
   });
+}
+
+/**
+ * The value of each `href` and each `src` that an HTML tag in a text holds, in the order in which the values stand. A
+ * tag is read as HTML reads one: `<` and a letter, the tag's name, then attribute by attribute up to `>`. An attribute
+ * is a name, which ends at white space, a slash, `>` or `=`, and at most one value after `=`: in double quotes, in
+ * single quotes, or bare up to white space or `>`, where a quote inside a bare value is a part of it. White space is
+ * HTML's own (HTML_SPACE). A tag is read from every `<` with a letter after it, also where that stands inside an earlier
+ * tag: Markdown takes for text what HTML takes for a tag's start, and the other way round. A quoted value whose quote has
+ * no partner up to the text's end is none, and ends the tag: neither reads a link there.
+ */
+function linkValues(text) {
+  const values = new Map();
+  for (const { index } of text.matchAll(/<[a-z]/gi)) {
+    let at = index + 1;
+    const upTo = (ends) => {
+      const from = at;
+      while (at < text.length && !ends.includes(text[at])) at += 1;
+      return text.slice(from, at);
+    };
+    const past = (those) => {
+      while (at < text.length && those.includes(text[at])) at += 1;
+    };
+    upTo(`${HTML_SPACE}/>`);
+    while (at < text.length) {
+      past(`${HTML_SPACE}/`);
+      if (at >= text.length || text[at] === ">") break;
+      // A name's first character is a part of it whatever it is, an `=` included.
+      const from = at;
+      at += 1;
+      upTo(`${HTML_SPACE}/>=`);
+      const name = text.slice(from, at).toLowerCase();
+      past(HTML_SPACE);
+      if (text[at] !== "=") continue;
+      at += 1;
+      past(HTML_SPACE);
+      const start = at;
+      const quote = text[at];
+      // `=` with `>` right after it holds no value, and the tag ends there.
+      if (quote === ">") continue;
+      let value;
+      if (quote === '"' || quote === "'") {
+        const end = text.indexOf(quote, at + 1);
+        if (end < 0) break;
+        value = text.slice(at + 1, end);
+        at = end + 1;
+      } else {
+        value = upTo(`${HTML_SPACE}>`);
+      }
+      if (name === "href" || name === "src") values.set(start, value);
+    }
+  }
+  return [...values].sort(([one], [other]) => one - other).map(([, value]) => value);
 }
 
 /**
@@ -197,8 +267,7 @@ function readAddresses(text, asValue = false) {
  * is named: taking such a value out of the text would hide every address in it but the first.
  */
 function addressed(text) {
-  const values = [...text.matchAll(LINK_VALUE)].map(([, , double, single, bare]) => linked(double ?? single ?? bare));
-  return [...readAddresses(text), ...values.flatMap((value) => readAddresses(value, true))];
+  return [...readAddresses(text), ...linkValues(text).flatMap((value) => readAddresses(linked(value), true))];
 }
 
 /**
@@ -1224,6 +1293,131 @@ describe("the check fails when an address of elenchus names another ref, whateve
     }
     expect(pinProblems(withAddress(name, `${SITE}/blob/${pinned()}/a,b/..?x=1`))).toEqual([`${name}: names /blob/${pinned()}/a,b/.., not ${pinned()}`]);
     expect(pinProblems(withAddress(name, `${SITE}/blob/${pinned()}/a,b/%2e%2e#x`))).toEqual([`${name}: names /blob/${pinned()}/a,b/%2e%2e, not ${pinned()}`]);
+  });
+
+  // A tag is read as HTML reads one, attribute by attribute, and an attribute is `href` or `src` by its whole name. So
+  // `href=` or `src=` inside another attribute's value opens none and hides none: the tag's own link is read. Each address
+  // opens main, and as it is written it stops at its space, at the pinned commit: the value alone names it. The manifest
+  // writes a double quote with a backslash, so it has the attributes without one.
+  const HOLDS_A_NAME = (name) => [
+    "title='try src='",
+    "title='try href='",
+    "title=href=",
+    "data-x='src= href='",
+    "title=it's class='a>b'",
+    ...(name === "manifest" ? [] : ['title="try src="', 'title="try href="', 'alt="src=" title="href="', "title=\"it's href='\"", 'title=it\'s class="a>b"']),
+  ];
+  test.each(Object.keys(FILES))("an HTML link after another attribute whose value holds `href=` or `src=` is read, in the %s", (name) => {
+    const address = `${SITE}/blob/${pinned()}/a b/../../main/a.md`;
+    for (const attribute of HOLDS_A_NAME(name)) {
+      for (const tag of [`<a ${attribute} href='${address}'>x</a>`, `<img ${attribute} src='${address}'>`]) {
+        expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names /blob/${pinned()}/a%20b/../../main/a.md, not ${pinned()}`]);
+        expect(pinProblems(withAddress(name, tag.replace("/a b/../../main/a.md", "/a b/c.md"))), tag).toEqual([]);
+      }
+    }
+    // With a tab or a line break before the dot part, where the file can hold one, and the other attribute in double quotes.
+    for (const gap of GAPS[name] ?? []) {
+      const tag = `<a title="try src=" href="${SITE}/blob/${pinned()}/${gap}../main/GLOSSARY.md">x</a>`;
+      expect(pinProblems(withAddress(name, tag)), JSON.stringify(tag)).toEqual([`${name}: names /blob/${pinned()}/../main/GLOSSARY.md, not ${pinned()}`]);
+      expect(pinProblems(withAddress(name, tag.replace("../main/", ""))), JSON.stringify(tag)).toEqual([]);
+    }
+    // A tag is read from every `<` with a letter after it, one inside what HTML takes for an earlier tag's value included.
+    const inside = `<b x='y <a href='${address}'>x</a>`;
+    expect(pinProblems(withAddress(name, inside)), inside).toEqual([`${name}: names /blob/${pinned()}/a%20b/../../main/a.md, not ${pinned()}`]);
+    expect(pinProblems(withAddress(name, inside.replace("/a b/../../main/a.md", "/a b/c.md"))), inside).toEqual([]);
+  });
+  test.each(Object.keys(FILES))("an address at the pinned commit after `href=` or `src=` inside another attribute's value is read as it is written alone, in the %s", (name) => {
+    const address = `${SITE}/tree/${pinned()}`;
+    const texts = [
+      `<a title='see href=${address}, now' href='${address}'>x</a>`,
+      `<img alt='src=${address}, x' src='${address}'>`,
+      `<a title='href = ${address}, now' href='${address}'>x</a>`,
+      ...(name === "manifest" ? [] : [`<a title="see href='${address}, now'" href="${address}">x</a>`, `<a title="see src='${address}, now'" href='${address}'>x</a>`, `<a title='see href="${address}, now"' href="${address}">x</a>`]),
+    ];
+    for (const text of texts) expect(pinProblems(withAddress(name, text)), text).toEqual([]);
+  });
+
+  // A quoted value whose quote has no partner up to the text's end is no value: neither HTML nor Markdown reads a link
+  // there. It is tried where the text stands at the file's end, which is not so in the manifest and the lockfile.
+  test.each(["readme", "glossary", "skill"])("a quoted value with no closing quote up to the text's end is read as it is written alone, in the %s", (name) => {
+    const address = `${SITE}/blob/${pinned()}/a b/../../main/a.md`;
+    for (const quote of ["'", '"']) {
+      expect(pinProblems(withAddress(name, `<a href=${quote}${address}`)), quote).toEqual([]);
+      expect(pinProblems(withAddress(name, `<a href=${quote}${address}${quote}>x</a>`)), quote).toEqual([`${name}: names /blob/${pinned()}/a%20b/../../main/a.md, not ${pinned()}`]);
+    }
+  });
+
+  // HTML ends a value without quotes at its own white space alone: a tab, a line feed, a form feed, a carriage return or a
+  // space. Any other space is a part of the value, and a browser asks for the address with it: each opens main. As it is
+  // written the address stops there, at the pinned commit, so the value alone names it. A vertical tab and a form feed are
+  // not tried in the manifest, which is JSON and writes each as a backslash and a letter, and a line separator is not
+  // tried in the lockfile, where it ends a line.
+  const NO_HTML_SPACE = [["a no-break space", "\u00A0"], ["an em space", "\u2003"], ["an ideographic space", "\u3000"], ["a line separator", "\u2028"], ["a byte order mark", "\uFEFF"], ["a vertical tab", "\v"]];
+  test.each(Object.keys(FILES))("a space that is none of HTML's own does not end a value without quotes, in the %s", (name) => {
+    for (const [what, space] of NO_HTML_SPACE) {
+      if ((name === "manifest" && space === "\v") || (name === "lockfile" && space === "\u2028")) continue;
+      const code = space === "\v" ? "%0B" : encodeURIComponent(space);
+      for (const tag of [`<a href=${SITE}/blob/${pinned()}/a${space}b/../../main/GLOSSARY.md>x</a>`, `<img alt=x src=${SITE}/blob/${pinned()}/a${space}b/../../main/GLOSSARY.md>`]) {
+        expect(pinProblems(withAddress(name, tag)), what).toEqual([`${name}: names /blob/${pinned()}/a${code}b/../../main/GLOSSARY.md, not ${pinned()}`]);
+        expect(pinProblems(withAddress(name, tag.replace("/../../main/GLOSSARY.md", "/c.md"))), what).toEqual([]);
+      }
+    }
+    // A form feed is HTML's own white space: it ends the value, and what follows it is another attribute.
+    if (name !== "manifest") expect(pinProblems(withAddress(name, `<a href=${SITE}/tree/${pinned()}x/../../main>x</a>`))).toEqual([]);
+  });
+
+  // A quote with `/>` right after it closes the tag that holds the address: it is no part of a next word.
+  test.each(Object.keys(FILES))("a quote and `/>` right after the pinned commit close a tag and join no next word, in the %s", (name) => {
+    const closed = (address) => [
+      `<img src='${address}'/>`,
+      `<a href='${address}'/>`,
+      `<img src='${address}'/>x/y`,
+      ...(name === "manifest" ? [] : [`<img src="${address}"/>`, `<a href="${address}"/>`, `<img alt="x" src="${address}"/>x/y`]),
+    ];
+    for (const address of [`${SITE}/tree/${pinned()}`, `github:BeniCheni/elenchus#${pinned()}`, `${SITE}/commit/${pinned()}`]) {
+      for (const tag of closed(address)) expect(pinProblems(withAddress(name, tag)), tag).toEqual([]);
+    }
+    for (const tag of closed(`${SITE}/tree/main`)) expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names main, not ${pinned()}`]);
+    // The same quote with a slash and a letter after it is still read into the ref's name.
+    expect(pinProblems(withAddress(name, `${SITE}/tree/${pinned()}'/x>`))).toEqual([`${name}: names /tree/${pinned()}', not ${pinned()}`]);
+  });
+
+  // Whether the address ends with its ref is asked of the place where the ref stands, so a file or a folder named as the
+  // pinned commit is no ref: such a character after it is a part of a file's name, in a path at the pinned commit.
+  test.each(Object.keys(FILES))("a file named as the pinned commit, then such a character and more, is no problem at the pinned commit, in the %s", (name) => {
+    for (const [, closer] of closersIn(name)) {
+      for (const address of [
+        `${SITE}/tree/${pinned()}/${pinned()}${closer}x`,
+        `${SITE}/blob/${pinned()}/a/${pinned()}${closer}x/y.md`,
+        `${SITE}/raw/${pinned()}/${pinned()}${closer}x`,
+        `${SITE}/commits/${pinned()}/${pinned()}${closer}x`,
+        `https://codeload.github.com/BeniCheni/elenchus/tar.gz/${pinned()}/${pinned()}${closer}x`,
+        `${RAW}/${pinned()}/${pinned()}${closer}x`,
+        `${RAW}/${pinned()}/a/${pinned()}${closer}x`,
+      ]) {
+        expect(pinProblems(withAddress(name, address)), address).toEqual([]);
+      }
+      // Beside them: the ref itself with that character after it is a problem, and so is another ref with such a file under it.
+      expect(pinProblems(withAddress(name, `${SITE}/tree/${pinned()}${closer}x`)), closer).toEqual([`${name}: names /tree/${pinned()}${closer}x, not ${pinned()}`]);
+      expect(pinProblems(withAddress(name, `${SITE}/tree/main/${pinned()}${closer}x`)), closer).toEqual([`${name}: names main, not ${pinned()}`]);
+    }
+  });
+
+  // The two names are read with slashes alone between them and with dot parts between them, each by itself. So an address
+  // of one kind in the query or the fragment of the other is read too, as it was before this test knew the dot parts.
+  test.each(Object.keys(FILES))("an address with a dot part between the two names and one without, one in the query or the fragment of the other, are both read, in the %s", (name) => {
+    const plain = (ref) => `${SITE}/tree/${ref}`;
+    for (const between of ["./", "%2e/", "%2E/", "././", ".//"]) {
+      const dotted = (ref) => `https://github.com/BeniCheni/${between}elenchus/tree/${ref}`;
+      for (const [outer, inner] of [[dotted, plain], [plain, dotted]]) {
+        for (const start of ["?target=", "#", "?a=1&b="]) {
+          const text = (first, second) => `${outer(first)}${start}${inner(second)}`;
+          expect(pinProblems(withAddress(name, text(pinned(), "main"))), text("PIN", "main")).toEqual([`${name}: names main, not ${pinned()}`]);
+          expect(pinProblems(withAddress(name, text("main", pinned()))), text("main", "PIN")).toEqual([`${name}: names main, not ${pinned()}`]);
+          expect(pinProblems(withAddress(name, text(pinned(), pinned()))), text("PIN", "PIN")).toEqual([]);
+        }
+      }
+    }
   });
 });
 
