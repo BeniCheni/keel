@@ -42,14 +42,16 @@ import { describe, expect, test } from "vitest";
 // `/tree/<commit>,+x`, `/tree/<commit>'?x=1` and `/tree/<commit>]#x` are no problem, though no
 // such ref exists either. Nor is anything read after an archive's name, which does not end with
 // its ref: `/archive/<commit>.zip,x`. The price of the rule is a right address that is a problem:
-// `/tree/<commit>'s tree`. What follows the next space is not read.
+// `/tree/<commit>'s tree`. What follows the next space is not read. A quote with `/>` right
+// after it joins nothing where it closes the value of an attribute in a tag, as that reading of
+// tags below finds it, and nowhere else.
 //
 // In an HTML link a browser reads the whole value of `href` or `src`, stops at none of those
 // characters, and drops every tab and line break in it: `/blob/<commit>/<tab>../main/x` opens
 // main. So each such value is also read whole and by itself, without its tabs and line breaks,
 // with the characters this test stops at elsewhere written as their codes, and with nothing cut
 // off its end: a full stop that ends a value is a part of the address. A value is one that a tag
-// holds as HTML reads a tag (linkValues below): from `<` and a letter, attribute by attribute,
+// holds as HTML reads a tag (attributes below): from `<` and a letter, attribute by attribute,
 // each a name with at most one value, in double quotes, in single quotes or bare up to HTML's own
 // white space or `>`. An attribute is `href` or `src` by its whole name, so `href=` inside
 // another attribute's value opens none, and neither does `data-href`. Markdown and a browser do
@@ -90,7 +92,9 @@ const linked = (value) => value.replace(/[\t\n\r]/g, "").replace(/^[\0- ]+|[\0- 
 // A comma, a quote, `]` or `}` with more of an address right after it: a letter, a digit, a slash, or another character
 // of a path. A dot counts only with one of those after it, so a sentence's own full stop does not.
 const JOINED = /^[,'"\]}](?:[0-9A-Za-z/\\%_~-]|\.[0-9A-Za-z/\\%_~.-])/;
-// A quote with `/>` right after it closes a tag that holds the address as a value: it joins no next word.
+// A quote with `/>` right after it joins no next word where it closes a tag that holds the address in a value. The two
+// characters say that only of a quote that closes the value of an attribute in a tag, which the reading of tags is asked
+// (closingQuotes below): in a Markdown link's `<…>`, between `<` and `>` alone and in plain text it is a part of the address.
 const CLOSES_A_TAG = /^['"]\/>/;
 // The path a browser asks for where this one is written: with its `.` and `..` parts resolved, a backslash read as
 // a slash, and what it would encode encoded.
@@ -176,16 +180,21 @@ function refs(text, pattern) {
  * the path's text between is a problem, and so is `&` in the path there. It is named up to that
  * part. A comma, a quote, `]` or `}` right after the ref with more of the address after it is a
  * problem too, named up to the next slash or the next such character, unless a quote there closes a
- * tag (CLOSES_A_TAG). Whether the address ends with its ref is asked of the place where the ref was
+ * tag: `/>` follows it (CLOSES_A_TAG), and the reading of tags says that it closes the value of an
+ * attribute (closingQuotes). Whether the address ends with its ref is asked of the place where the ref was
  * read, not of its text. With `asValue`, the text is the value of an HTML link, which a browser asks
  * for to its last character: nothing is cut off it. The addresses of both patterns are read, in the
  * order in which they stand.
  */
 function readAddresses(text, asValue = false) {
   const matches = [...text.matchAll(ADDRESS), ...text.matchAll(DOTTED_ADDRESS)].sort((one, other) => one.index - other.index);
+  // Where a quoted value of an attribute ends in this text, read once and only where an address asks.
+  let closing;
+  const closesAValue = (at) => (closing ??= closingQuotes(text)).has(at);
   return matches.flatMap((match) => {
     const [whole, host, found] = match;
-    const beyond = text.slice(match.index + whole.length).match(/^\S*/)[0];
+    const end = match.index + whole.length;
+    const beyond = text.slice(end).match(/^\S*/)[0];
     // The path goes on into that text only where the address as read holds no query or fragment yet, and only up to its own.
     const on = /[?#]/.test(found) ? "" : beyond.replace(/[?#].*$/, "");
     const dots = on.match(DOT_PART);
@@ -195,7 +204,7 @@ function readAddresses(text, asValue = false) {
     const rest = asValue ? found : found.replace(/(?<![/.:;])[.:;]+$/, "");
     // What is taken into the ref's name where the address as read ends with its ref: that character, and what follows it
     // up to a slash, a query, a fragment or the next character at which this reading stops.
-    const joined = (ref, ends) => (ends === found && JOINED.test(beyond) && !CLOSES_A_TAG.test(beyond) ? found + beyond.match(/^.[^/\\?#)`'"<>\]},]*/)[0] : ref);
+    const joined = (ref, ends) => (ends === found && JOINED.test(beyond) && !(CLOSES_A_TAG.test(beyond) && closesAValue(end)) ? found + beyond.match(/^.[^/\\?#)`'"<>\]},]*/)[0] : ref);
     const after = rest.match(REF_AFTER_NAME);
     if (after) return [joined(after[1], rest)];
     const path = /^[#@]/.test(rest) ? rest : rest.replace(/[?#].*$/, "");
@@ -207,8 +216,12 @@ function readAddresses(text, asValue = false) {
   });
 }
 
+// The attributes whose value a browser asks for as an address.
+const LINK_NAMES = ["href", "src"];
+
 /**
- * The value of each `href` and each `src` that an HTML tag in a text holds, in the order in which the values stand. A
+ * Each attribute with a value that an HTML tag in a text holds: its name in lower case, where the value starts, the
+ * value, and where the quote stands that closes it, or -1 for a value without quotes. A
  * tag is read as HTML reads one: `<` and a letter, the tag's name, then attribute by attribute up to `>`. An attribute
  * is a name, which ends at white space, a slash, `>` or `=`, and at most one value after `=`: in double quotes, in
  * single quotes, or bare up to white space or `>`, where a quote inside a bare value is a part of it. White space is
@@ -216,8 +229,8 @@ function readAddresses(text, asValue = false) {
  * tag: Markdown takes for text what HTML takes for a tag's start, and the other way round. A quoted value whose quote has
  * no partner up to the text's end is none, and ends the tag: neither reads a link there.
  */
-function linkValues(text) {
-  const values = new Map();
+function attributes(text) {
+  const found = new Map();
   for (const { index } of text.matchAll(/<[a-z]/gi)) {
     let at = index + 1;
     const upTo = (ends) => {
@@ -246,19 +259,27 @@ function linkValues(text) {
       // `=` with `>` right after it holds no value, and the tag ends there.
       if (quote === ">") continue;
       let value;
+      let closes = -1;
       if (quote === '"' || quote === "'") {
-        const end = text.indexOf(quote, at + 1);
-        if (end < 0) break;
-        value = text.slice(at + 1, end);
-        at = end + 1;
+        closes = text.indexOf(quote, at + 1);
+        if (closes < 0) break;
+        value = text.slice(at + 1, closes);
+        at = closes + 1;
       } else {
         value = upTo(`${HTML_SPACE}>`);
       }
-      if (name === "href" || name === "src") values.set(start, value);
+      // A value that one start of a tag reads as a link's stays one, whatever a later start reads its name as.
+      if (!LINK_NAMES.includes(found.get(start)?.name)) found.set(start, { name, value, closes });
     }
   }
-  return [...values].sort(([one], [other]) => one - other).map(([, value]) => value);
+  return [...found].sort(([one], [other]) => one - other).map(([, attribute]) => attribute);
 }
+
+// The value of each `href` and each `src` that a tag in a text holds, in the order in which the values stand.
+const linkValues = (text) => attributes(text).filter(({ name }) => LINK_NAMES.includes(name)).map(({ value }) => value);
+
+// Where in a text a quote closes the value of an attribute of a tag, whatever the attribute's name.
+const closingQuotes = (text) => new Set(attributes(text).map(({ closes }) => closes).filter((at) => at >= 0));
 
 /**
  * What each address of the elenchus repository in a text names, as `readAddresses` reads it. The whole
@@ -1380,6 +1401,49 @@ describe("the check fails when an address of elenchus names another ref, whateve
     for (const tag of closed(`${SITE}/tree/main`)) expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names main, not ${pinned()}`]);
     // The same quote with a slash and a letter after it is still read into the ref's name.
     expect(pinProblems(withAddress(name, `${SITE}/tree/${pinned()}'/x>`))).toEqual([`${name}: names /tree/${pinned()}', not ${pinned()}`]);
+  });
+
+  // The two characters after the quote say nothing by themselves: the quote joins no next word only where it closes the
+  // value of an attribute of a tag. In a Markdown link's `<…>`, between `<` and `>` alone and in plain text, a browser
+  // asks for the quote and the slash as a part of the ref's name. A double quote is not tried in the manifest.
+  const QUOTES = (name) => (name === "manifest" ? ["'"] : ["'", '"']);
+  test.each(Object.keys(FILES))("a quote and `/>` right after the pinned commit, where no attribute's value ends, are read into the ref's name, in the %s", (name) => {
+    for (const quote of QUOTES(name)) {
+      for (const [address, named] of [
+        [`${SITE}/tree/${pinned()}`, `/tree/${pinned()}${quote}`],
+        [`github:BeniCheni/elenchus#${pinned()}`, `#${pinned()}${quote}`],
+        [`${SITE}/commit/${pinned()}`, `/commit/${pinned()}${quote}`],
+      ]) {
+        for (const text of [
+          `[tree](<${address}${quote}/>)`,
+          `<${address}${quote}/>`,
+          `${address}${quote}/>`,
+          `see ${address}${quote}/> and on`,
+          // A tag before it, whose own value ends elsewhere, and a quote that opens no value.
+          `<img alt=${quote}x${quote}> ${address}${quote}/>`,
+          `<img alt=x ${address}${quote}/>`,
+        ]) {
+          expect(pinProblems(withAddress(name, text)), text).toEqual([`${name}: names ${named}, not ${pinned()}`]);
+        }
+      }
+    }
+  });
+
+  // An address that stands after other words in an attribute's value ends with that value, and joins no next word either,
+  // whatever the attribute's name: the quote closes a value there.
+  test.each(Object.keys(FILES))("a quote and `/>` after an address that ends the value of any attribute join no next word, in the %s", (name) => {
+    for (const quote of QUOTES(name)) {
+      const inAValue = (address) => [
+        `<img title=${quote}see ${address}${quote}/>`,
+        `<a title=${quote}see ${address}${quote}/>x/y`,
+        `<img alt=x data-from = ${quote}${address}${quote}/>`,
+        `<img src=${quote}a.png${quote} title=${quote}from ${address}${quote}/>`,
+      ];
+      for (const address of [`${SITE}/tree/${pinned()}`, `github:BeniCheni/elenchus#${pinned()}`, `${SITE}/commit/${pinned()}`]) {
+        for (const tag of inAValue(address)) expect(pinProblems(withAddress(name, tag)), tag).toEqual([]);
+      }
+      for (const tag of inAValue(`${SITE}/tree/main`)) expect(pinProblems(withAddress(name, tag)), tag).toEqual([`${name}: names main, not ${pinned()}`]);
+    }
   });
 
   // Whether the address ends with its ref is asked of the place where the ref stands, so a file or a folder named as the
