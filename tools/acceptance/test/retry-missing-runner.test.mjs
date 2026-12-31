@@ -6,8 +6,8 @@ import { expectedJobs } from "../../ci/matrix.mjs";
 import { NESTED_RUN_TIMEOUT_MS, repoRoot, run } from "./helpers.mjs";
 
 // `.github/workflows/retry-missing-runner.yml` asks GitHub to run the failed jobs of a `verify`
-// run again when the run is red only because a job never got a runner (issue #99). GitHub runs
-// it from `main` alone, so no pull request can show it at work. These tests hold it in two
+// run again when the run is red only because a job besides `verify` never got a runner (issue
+// #99). GitHub runs it from `main` alone, so no pull request can show it at work. These tests hold it in two
 // halves. What cannot be run here is held word for word: everything in the file up to the
 // script of its one step. The script itself is taken from the file and run as GitHub runs it,
 // with a stand-in `gh` that records every call and answers from job lists made here. No test
@@ -68,6 +68,10 @@ const HEAD = [
 // ten spaces would end the script and start another key, another step or another job, so the
 // reader throws on it. It gives the script as YAML gives it to GitHub, ending in one newline.
 const OPENS = "\n        run: |\n";
+
+// The two addresses the script names, as it writes them.
+const READ_ADDRESS = "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100";
+const POST_ADDRESS = "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs";
 
 function scriptOf(source) {
   if (!/^[\n -~]*$/.test(source)) throw new Error("workflow: a character that is neither printable ASCII nor a newline");
@@ -138,6 +142,18 @@ test("the workflow is word for word the text held here, up to the script of its 
   expect(script).not.toContain("${{");
   // No loop and no sleep: each finished attempt starts the workflow afresh.
   expect(script).not.toMatch(/\b(?:while|until|for|sleep)\b/);
+  // The stand-in `gh` of the tests below sees only what the script starts by a bare name, so
+  // the script names no program by its path. Its only slashes are in the two addresses and in
+  // `/dev/null`. It has no word that changes how a name is found or that runs text as code,
+  // and no `$'`, which could spell a slash. A script that built a path out of pieces of other
+  // values would pass this: that is left to the reader of the diff.
+  let bare = script;
+  for (const known of [READ_ADDRESS, POST_ADDRESS, ">/dev/null"]) {
+    expect(bare.split(known).length, known).toBe(2);
+    bare = bare.replace(known, () => "");
+  }
+  expect(bare).not.toContain("/");
+  expect(script).not.toMatch(/\b(?:command|exec|eval|source|builtin|enable|hash|PATH)\b|\$'/);
 });
 
 test("the reader refuses a character it would not see and a line that leaves the script", () => {
@@ -254,8 +270,8 @@ test("the job starts only for a red attempt below the sixth, of a run of this re
   // and after the sixth it does not start, nor after any later one.
   for (const attempt of [1, 2, 3, 4, 5]) expect(starts(condition, finished({ run_attempt: attempt })), `attempt ${attempt}`).toBe(true);
   for (const attempt of [6, 7, 8, 60, 100]) expect(starts(condition, finished({ run_attempt: attempt })), `attempt ${attempt}`).toBe(false);
-  // Only a run that ended as a failure. A run whose `verify` job failed ends so, and a run
-  // that someone cancelled does not.
+  // Only a run whose conclusion is `failure`. Every other conclusion, an empty one and none
+  // do not start it. Which of them GitHub gives a run that someone cancelled is not held here.
   for (const conclusion of ["success", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure", "", null]) {
     expect(starts(condition, finished({ conclusion })), `conclusion ${conclusion}`).toBe(false);
     expect(starts(condition, finished({ conclusion, run_attempt: 5 })), `conclusion ${conclusion}`).toBe(false);
@@ -267,6 +283,18 @@ test("the job starts only for a red attempt below the sixth, of a run of this re
   expect(starts(condition, finished({ head_repository: null }))).toBe(false);
   expect(starts(condition, finished({ head_repository: {} }))).toBe(false);
   expect(starts(condition, finished({}, "example-owner/moved-repo"))).toBe(false);
+  // The model's own rules, as GitHub documents them. `==` between two strings ignores case,
+  // so a name or a conclusion in another case is the same one. A value that is not there is
+  // null, which is 0 in a comparison, so a run with no attempt number is below the sixth:
+  // the script then makes no call, since it has no attempt (the test of the three values).
+  expect(starts(condition, finished({ head_repository: { full_name: REPO.toUpperCase() } }))).toBe(true);
+  expect(starts(condition, finished({}, "Example-Owner/Example-Repo"))).toBe(true);
+  expect(starts(condition, finished({ conclusion: "FAILURE" }))).toBe(true);
+  expect(starts(condition, finished({ conclusion: "Failure", run_attempt: 6 }))).toBe(false);
+  expect(starts(condition, finished({ run_attempt: null }))).toBe(true);
+  expect(starts(condition, finished({ run_attempt: "5" }))).toBe(true);
+  expect(starts(condition, finished({ run_attempt: "6" }))).toBe(false);
+  expect(starts(condition, finished({ run_attempt: "five" }))).toBe(false);
   // Each clause alone is not enough, at the last attempt that starts and at the first that does not.
   expect(starts(condition, finished({ run_attempt: 5 }))).toBe(true);
   expect(starts(condition, finished({ run_attempt: 6 }))).toBe(false);
@@ -299,10 +327,13 @@ const STAND_IN = [
 ].join("\n");
 
 // A place to run the step's script: the script as the workflow has it, in a file, and a PATH
-// that holds the stand-in `gh` and `jq` and nothing else, so the script can start no other
-// program. The text before the script is not looked at here: the tests above hold it. GitHub runs a step that names no shell as `bash -e <file>`. `answers` are the
-// stand-in's, in the order of the calls. The environment is made here: nothing of the test's
-// own environment reaches the script but TMPDIR.
+// that holds the stand-in `gh` and `jq` and nothing else. A program that the script names by
+// a bare name is one of those two or is not found. One that it named by its path would start
+// and the stand-in would not see it, so the second test holds that the script names none so.
+// The text before the script is not looked at here: the tests above hold it. GitHub runs a
+// step that names no shell as `bash -e <file>`. `answers` are the stand-in's, in the order of
+// the calls. The environment is made here: nothing of the test's own environment reaches the
+// script but TMPDIR. The last test holds each of these for the bench itself.
 function bench(onTestFinished, source = text()) {
   const root = mkdtempSync(join(tmpdir(), "keel-retry-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
@@ -334,12 +365,14 @@ function bench(onTestFinished, source = text()) {
 
 // The two calls the script may make, each in full: the jobs of that one attempt, read with no
 // method named, which is a GET, and one POST that runs the failed jobs of the run again.
-const read = (attempt = "1") => ["api", `repos/${REPO}/actions/runs/${RUN_ID}/attempts/${attempt}/jobs?per_page=100`];
-const POST = ["api", "--method", "POST", `repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs`];
+const read = (attempt = "1", repo = REPO, id = RUN_ID) => ["api", `repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`];
+const post = (repo = REPO, id = RUN_ID) => ["api", "--method", "POST", `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`];
+const POST = post();
 
 // Job records as GitHub's API gives them, made here. No real run is copied.
 const UBUNTU_24 = "cell (ubuntu-latest, node 24)";
 const UBUNTU_26 = "cell (ubuntu-latest, node 26)";
+const NEEDED = [UBUNTU_24, UBUNTU_26, "macos"];
 const CREATED = Date.UTC(2026, 0, 5, 12, 0, 0);
 const at = (seconds) => new Date(CREATED + seconds * 1000).toISOString().replace(".000Z", "Z");
 const steps = (conclusion) => [{ name: "Set up job", status: "completed", conclusion, number: 1 }];
@@ -362,6 +395,11 @@ const noRunner = (name, more = {}) =>
   record(name, "cancelled", { runner_id: 0, runner_name: "", steps: [], started_at: at(0), completed_at: at(902), ...more });
 const redVerify = record("verify", "failure", { created_at: at(902), started_at: at(905), completed_at: at(911) });
 const list = (jobs, more = {}) => ({ out: JSON.stringify({ total_count: jobs.length, jobs, ...more }) });
+// The three jobs that `verify` needs, all green but the one given, then a red `verify`.
+const withOne = (job) => {
+  expect(NEEDED).toContain(job.name);
+  return [...NEEDED.map((name) => (name === job.name ? job : green(name))), redVerify];
+};
 const posted = { out: "{}" };
 
 const said = (attempt, decision) => `retry-missing-runner: attempt ${attempt} of run ${RUN_ID}: ${decision}\n`;
@@ -389,19 +427,33 @@ test("it asks once for the failed jobs when every job but verify succeeded or ne
   expect(step([list([redVerify, noRunner("macos"), green(UBUNTU_26), green(UBUNTU_24)]), posted])).toEqual(retried(1, 3));
   expect(step([list([green(UBUNTU_24), green(UBUNTU_26), noRunner("macos"), noRunner("verify")]), posted])).toEqual(retried(1, 3));
   expect(step([list([green(UBUNTU_24), green(UBUNTU_26), noRunner("macos"), record("verify", "skipped")]), posted])).toEqual(retried(1, 3));
-  // A later attempt: the successes are carried over from the first, and the address that is
-  // read names that attempt, up to the fifth, the last that the job's condition starts.
-  for (const attempt of ["2", "3", "5"]) {
-    const later = { run_attempt: Number(attempt), created_at: at(2000), started_at: at(2000), completed_at: at(2902) };
-    const jobs = [green(UBUNTU_24), green(UBUNTU_26), noRunner("macos", later), { ...redVerify, run_attempt: Number(attempt) }];
-    expect(step([list(jobs), posted], { attempt })).toEqual(retried(1, 3, attempt));
+  // Another repository, another run and another attempt: the line and both addresses take
+  // all three from the environment.
+  const elsewhere = { REPO: "another-owner/another-repo", RUN_ID: "77", RUN_ATTEMPT: "3" };
+  expect(step([list(withOne(noRunner("macos"))), posted], { env: elsewhere })).toEqual({
+    status: 0,
+    stdout: "retry-missing-runner: attempt 3 of run 77: retry, 1 of 3 jobs besides verify never got a runner and the rest succeeded\n",
+    stderr: "",
+    calls: [read("3", elsewhere.REPO, "77"), post(elsewhere.REPO, "77")],
+  });
+  // No runner is a `runner_id` of 0, of null, or none at all, on each of the three jobs.
+  for (const name of NEEDED) {
+    const bare = noRunner(name);
+    delete bare.runner_id;
+    expect("runner_id" in bare).toBe(false);
+    expect(step([list(withOne(noRunner(name, { runner_id: 0 }))), posted]), name).toEqual(retried(1, 3));
+    expect(step([list(withOne(noRunner(name, { runner_id: null }))), posted]), name).toEqual(retried(1, 3));
+    expect(step([list(withOne(bare)), posted]), name).toEqual(retried(1, 3));
   }
-  // No runner is a `runner_id` of 0, of null, or none at all.
-  const bare = noRunner("macos");
-  delete bare.runner_id;
-  expect("runner_id" in bare).toBe(false);
-  expect(step([list([green(UBUNTU_24), green(UBUNTU_26), noRunner("macos", { runner_id: null }), redVerify]), posted])).toEqual(retried(1, 3));
-  expect(step([list([green(UBUNTU_24), green(UBUNTU_26), bare, redVerify]), posted])).toEqual(retried(1, 3));
+  // More jobs than `verify` needs today: the count of jobs without a runner has no upper end,
+  // and every job of a list longer than ten is read, the last ones too.
+  const extra = Array.from({ length: 9 }, (_, index) => `extra ${index + 1}`);
+  expect(step([list([...NEEDED.map((name) => noRunner(name)), noRunner("extra 1"), redVerify]), posted])).toEqual(retried(4, 4));
+  expect(step([list([...extra.map((name) => noRunner(name)), noRunner("macos"), redVerify]), posted])).toEqual(retried(10, 10));
+  expect(step([list([...extra.map((name) => green(name)), green(UBUNTU_24), noRunner("macos"), redVerify]), posted])).toEqual(retried(1, 11));
+  const twelfth = [...extra.map((name) => green(name)), green(UBUNTU_24), noRunner("macos"), record("extra 10", "failure"), redVerify];
+  expect(twelfth.length).toBe(13);
+  expect(step([list(twelfth), posted])).toEqual(stopped(others(1, 12)));
   // A job's name is text that a contributor to this repository can write. The script compares
   // it with `verify` and never prints or runs it: the line and the calls are what they are
   // without it, whether the jobs of those names succeeded or failed.
@@ -415,28 +467,36 @@ test("it asks once for the failed jobs when every job but verify succeeded or ne
 
 test("840 seconds without a runner is a missing runner, and 839 is not", ({ onTestFinished }) => {
   const step = bench(onTestFinished);
-  const waited = (seconds) => [green(UBUNTU_24), green(UBUNTU_26), noRunner("macos", { completed_at: at(seconds) }), redVerify];
   expect(at(840)).toBe("2026-01-05T12:14:00Z");
   expect(at(839)).toBe("2026-01-05T12:13:59Z");
-  for (const seconds of [840, 841, 902, 3600, 86400]) expect(step([list(waited(seconds)), posted]), `${seconds} s`).toEqual(retried(1, 3));
-  // Below 840 the job was ended early, by someone or by a cancelled run, and that is not a retry.
-  for (const seconds of [839, 838, 600, 30, 1, 0, -902]) expect(step([list(waited(seconds)), posted]), `${seconds} s`).toEqual(stopped(others(1, 3)));
-  // The wait is counted from `created_at`, not from `started_at`.
-  const lateStart = noRunner("macos", { started_at: at(100), completed_at: at(840) });
-  const earlyStart = noRunner("macos", { created_at: at(100), started_at: at(0), completed_at: at(939) });
-  expect(step([list([green(UBUNTU_24), green(UBUNTU_26), lateStart, redVerify]), posted])).toEqual(retried(1, 3));
-  expect(step([list([green(UBUNTU_24), green(UBUNTU_26), earlyStart, redVerify]), posted])).toEqual(stopped(others(1, 3)));
-  // Each job is held to it alone: one at 840 does not carry one at 839.
-  const pair = [noRunner(UBUNTU_24, { completed_at: at(839) }), green(UBUNTU_26), noRunner("macos", { completed_at: at(840) }), redVerify];
-  expect(step([list(pair), posted])).toEqual(stopped(others(1, 3)));
-  // A time that cannot be read is not 840 seconds.
-  for (const time of [null, "", "soon", "12:15:02", 1767615302, true, [], {}]) {
-    expect(step([list(waited(902).map((job) => (job.name === "macos" ? { ...job, completed_at: time } : job))), posted])).toEqual(stopped(others(1, 3)));
-    expect(step([list(waited(902).map((job) => (job.name === "macos" ? { ...job, created_at: time } : job))), posted])).toEqual(stopped(others(1, 3)));
+  // Each of the three jobs is held to it, with the other two green.
+  for (const name of NEEDED) {
+    const waited = (seconds) => withOne(noRunner(name, { completed_at: at(seconds) }));
+    for (const seconds of [840, 841, 902, 3600, 86400]) expect(step([list(waited(seconds)), posted]), `${name}, ${seconds} s`).toEqual(retried(1, 3));
+    // Below 840 seconds it is not a retry, whoever ended the job. A wait below zero is what a
+    // job has that is carried over from an earlier attempt: its end lies before its new
+    // `created_at` (the last test but one).
+    for (const seconds of [839, 838, 600, 30, 1, 0, -902]) expect(step([list(waited(seconds)), posted]), `${name}, ${seconds} s`).toEqual(stopped(others(1, 3)));
+    // The wait is counted from `created_at`, not from `started_at`.
+    const lateStart = noRunner(name, { started_at: at(100), completed_at: at(840) });
+    const earlyStart = noRunner(name, { created_at: at(100), started_at: at(0), completed_at: at(939) });
+    expect(step([list(withOne(lateStart)), posted]), name).toEqual(retried(1, 3));
+    expect(step([list(withOne(earlyStart)), posted]), name).toEqual(stopped(others(1, 3)));
+    // A time that cannot be read is not 840 seconds.
+    for (const time of [null, "", "soon", "12:15:02", 1767615302, true, [], {}]) {
+      const label = `${name}, ${JSON.stringify(time)}`;
+      expect(step([list(withOne(noRunner(name, { completed_at: time }))), posted]), label).toEqual(stopped(others(1, 3)));
+      expect(step([list(withOne(noRunner(name, { created_at: time }))), posted]), label).toEqual(stopped(others(1, 3)));
+    }
+    const timeless = noRunner(name);
+    delete timeless.completed_at;
+    expect(step([list(withOne(timeless)), posted]), name).toEqual(stopped(others(1, 3)));
   }
-  const timeless = noRunner("macos");
-  delete timeless.completed_at;
-  expect(step([list([green(UBUNTU_24), green(UBUNTU_26), timeless, redVerify]), posted])).toEqual(stopped(others(1, 3)));
+  // Each job is held to it alone: one at 840 does not carry one at 839, whichever two they are.
+  for (const [short, long] of [[UBUNTU_24, "macos"], ["macos", UBUNTU_26], [UBUNTU_26, UBUNTU_24]]) {
+    const pair = NEEDED.map((name) => (name === short ? noRunner(name, { completed_at: at(839) }) : name === long ? noRunner(name, { completed_at: at(840) }) : green(name)));
+    expect(step([list([...pair, redVerify]), posted]), `${short} at 839 s`).toEqual(stopped(others(1, 3)));
+  }
 }, NESTED_RUN_TIMEOUT_MS);
 
 test("it asks for nothing when a job failed, had a runner or had steps", ({ onTestFinished }) => {
@@ -455,26 +515,36 @@ test("it asks for nothing when a job failed, had a runner or had steps", ({ onTe
     const jobs = [green(UBUNTU_24), green(UBUNTU_26), noRunner("macos"), record(name, "failure"), redVerify];
     expect(step([list(jobs), posted]), `a job named "${name}"`).toEqual(stopped(others(1, 4)));
   }
-  // A cancelled job that had a runner, with nothing else unlike a job that had none.
-  for (const runner of [1, 1000000001, -1, "0", "", false, [], {}]) {
-    const jobs = [green(UBUNTU_24), green(UBUNTU_26), noRunner("macos", { runner_id: runner }), redVerify];
-    expect(step([list(jobs), posted]), `runner_id ${JSON.stringify(runner)}`).toEqual(stopped(others(1, 3)));
+  // On each of the three jobs, with the other two green:
+  const second = { ...steps("cancelled")[0], name: "Run the checks", number: 2 };
+  for (const name of NEEDED) {
+    // A cancelled job that had a runner, with nothing else unlike a job that had none.
+    for (const runner of [1, 1000000001, -1, "0", "", false, [], {}]) {
+      expect(step([list(withOne(noRunner(name, { runner_id: runner }))), posted]), `${name}, runner_id ${JSON.stringify(runner)}`).toEqual(stopped(others(1, 3)));
+    }
+    // A cancelled job that had steps, one, two or three, or whose steps are not a list at all.
+    const absent = noRunner(name);
+    delete absent.steps;
+    for (const had of [steps("cancelled"), steps("success"), [...steps("cancelled"), second], [...steps("cancelled"), second, { ...second, number: 3 }], [{}], [null], [[]], null, 0, "", {}]) {
+      expect(step([list(withOne(noRunner(name, { steps: had }))), posted]), `${name}, steps ${JSON.stringify(had)}`).toEqual(stopped(others(1, 3)));
+    }
+    expect(step([list(withOne(absent)), posted]), name).toEqual(stopped(others(1, 3)));
+    // A job that someone cancelled while it ran: a runner, steps and a short time, all three.
+    expect(step([list(withOne(record(name, "cancelled", { completed_at: at(45) }))), posted]), name).toEqual(stopped(others(1, 3)));
   }
-  // A cancelled job that had steps, or whose steps are not a list at all.
-  const absent = noRunner("macos");
-  delete absent.steps;
-  for (const had of [steps("cancelled"), steps("success"), [{}], [null], null, 0, "", {}]) {
-    const jobs = [green(UBUNTU_24), green(UBUNTU_26), noRunner("macos", { steps: had }), redVerify];
-    expect(step([list(jobs), posted]), `steps ${JSON.stringify(had)}`).toEqual(stopped(others(1, 3)));
+  // A job that has not ended has no conclusion, and stops it whatever its status says: on a
+  // runner beside a job without one, and when it is otherwise like a job without a runner.
+  for (const status of ["queued", "in_progress", "waiting", "pending", "requested"]) {
+    const running = record(UBUNTU_24, null, { status, completed_at: null });
+    expect(step([list([running, green(UBUNTU_26), noRunner("macos"), redVerify]), posted]), status).toEqual(stopped(others(1, 3)));
+    expect(step([list(withOne(noRunner("macos", { status, conclusion: null }))), posted]), status).toEqual(stopped(others(1, 3)));
   }
-  expect(step([list([green(UBUNTU_24), green(UBUNTU_26), absent, redVerify]), posted])).toEqual(stopped(others(1, 3)));
-  // A job that someone cancelled while it ran: a runner, steps and a short time, all three.
-  const ended = record("macos", "cancelled", { completed_at: at(45) });
-  expect(step([list([green(UBUNTU_24), green(UBUNTU_26), ended, redVerify]), posted])).toEqual(stopped(others(1, 3)));
 }, NESTED_RUN_TIMEOUT_MS);
 
 // Every conclusion a job can have but `success` and `cancelled`, an empty one, none, and two
-// that GitHub does not give a job today.
+// that the jobs API does not give a job today. `abandoned` is a result GitHub has given in
+// `needs.<job>.result`, as the test of `tools/ci/needs-check.mjs` says, which is another
+// place: for a job that no runner took, the jobs API has said `cancelled`.
 const OTHER_CONCLUSIONS = ["failure", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure", "", null, "abandoned", "no_runner"];
 
 test("it asks for nothing on any other conclusion, one that GitHub may add later included", ({ onTestFinished }) => {
@@ -535,15 +605,18 @@ test("a read that fails, or an answer that holds no job list, fails the step and
     expect(step([{ status }, posted])).toEqual({ status, stdout: "", stderr: "", calls: [read()] });
   }
   // The answer is not JSON, or is not one JSON document.
-  const failed = (answer, because) => {
+  // The step then exits as `jq` did. An error that the program raises, or that `jq` meets
+  // while it runs it, is status 5. Text that `jq` cannot parse is 5 on the builds seen here,
+  // and 2 is allowed for a build that calls it a problem of its input.
+  const failed = (answer, because, statuses = [5]) => {
     const result = step([answer, posted]);
     expect(result.calls, answer.out).toEqual([read()]);
-    expect(result.status, answer.out).not.toBe(0);
+    expect(statuses, `${answer.out} exited ${result.status}`).toContain(result.status);
     expect(result.stdout, answer.out).toBe("");
     expect(result.stderr, answer.out).toMatch(because);
   };
   for (const out of ["not json", "<html></html>", "{", '{"total_count":4,"jobs":[', `${retry.out} trailing`]) {
-    failed({ out }, /Invalid (?:numeric )?literal|Unfinished JSON term/);
+    failed({ out }, /Invalid (?:numeric )?literal|Unfinished JSON term/, [2, 5]);
   }
   for (const out of ["", "\n", `${retry.out}\n${retry.out}`, `${retry.out}{}`]) failed({ out }, "the answer is not one JSON document");
   // It is JSON and has no job list: no object, no list, or no count that is a number.
@@ -568,11 +641,12 @@ test("a read that fails, or an answer that holds no job list, fails the step and
     "jobs",
   ];
   for (const shape of shapes) failed({ out: JSON.stringify(shape) }, "the answer holds no job list");
-  // A list whose entries are not job records fails or stops, and asks for nothing either way.
-  for (const entry of [4, "macos", true, [], null, {}]) {
-    const result = step([list([green(UBUNTU_24), green(UBUNTU_26), noRunner("macos"), entry]), posted]);
-    expect(result.calls, JSON.stringify(entry)).toEqual([read()]);
-  }
+  // A list with an entry that is no job record asks for nothing. An entry that has no name to
+  // read fails the step. null and an empty record read as a job of no name and no conclusion,
+  // which is neither a success nor a job without a runner, and stop it.
+  const beside = (entry) => list([green(UBUNTU_24), green(UBUNTU_26), noRunner("macos"), entry]);
+  for (const entry of [4, "macos", true, []]) failed(beside(entry), /Cannot index/);
+  for (const entry of [null, {}]) expect(step([beside(entry), posted]), JSON.stringify(entry)).toEqual(stopped(others(1, 4)));
 }, NESTED_RUN_TIMEOUT_MS);
 
 test("a refused re-run fails the step after exactly one request", ({ onTestFinished }) => {
@@ -607,4 +681,71 @@ test("without the repository, the run or the attempt the script makes no call", 
       expect(result.stderr, name).toContain(name);
     }
   }
+}, NESTED_RUN_TIMEOUT_MS);
+
+test("at attempts 2 to 5 it reads that attempt, with successes carried over as GitHub sends them, and asks or stops as at the first", ({ onTestFinished }) => {
+  const step = bench(onTestFinished);
+  for (const attempt of ["2", "3", "4", "5"]) {
+    const number = Number(attempt);
+    const begun = 3600 * (number - 1);
+    // A job that ran again in this attempt has its times in it. A success carried over from an
+    // earlier attempt has the new attempt's number and a new `created_at`, and its start and
+    // its end as they were: it ends before it was created.
+    const again = { run_attempt: number, created_at: at(begun), started_at: at(begun + 4), completed_at: at(begun + 130) };
+    const carried = (name) => green(name, { run_attempt: number, created_at: at(begun) });
+    const missed = (name, more = {}) => noRunner(name, { run_attempt: number, created_at: at(begun), started_at: at(begun), completed_at: at(begun + 902), ...more });
+    const verify = record("verify", "failure", { run_attempt: number, created_at: at(begun + 902), started_at: at(begun + 905), completed_at: at(begun + 911) });
+    expect(Date.parse(carried("macos").completed_at)).toBeLessThan(Date.parse(carried("macos").created_at));
+    const asks = (jobs, count) => expect(step([list(jobs), posted], { attempt }), `attempt ${attempt}`).toEqual(retried(count, 3, attempt));
+    const stops = (jobs, reason, more) => expect(step([list(jobs, more), posted], { attempt }), `attempt ${attempt}`).toEqual(stopped(reason, attempt));
+    // It asks: the address that is read names this attempt, up to the fifth, the last that the
+    // job's condition starts.
+    asks([carried(UBUNTU_24), carried(UBUNTU_26), missed("macos"), verify], 1);
+    asks([missed(UBUNTU_24), carried(UBUNTU_26), missed("macos"), verify], 2);
+    asks([carried(UBUNTU_24), missed(UBUNTU_26, { completed_at: at(begun + 840) }), carried("macos"), verify], 1);
+    // It stops, as at the first attempt: a job that failed on a runner, alone and beside a job
+    // without one, 839 seconds, no job without a runner, an empty list and a short one.
+    stops([carried(UBUNTU_24), carried(UBUNTU_26), record("macos", "failure", again), verify], others(1, 3));
+    stops([record(UBUNTU_24, "failure", again), carried(UBUNTU_26), missed("macos"), verify], others(1, 3));
+    stops([carried(UBUNTU_24), carried(UBUNTU_26), missed("macos", { completed_at: at(begun + 839) }), verify], others(1, 3));
+    stops([carried(UBUNTU_24), carried(UBUNTU_26), carried("macos"), verify], NONE_MISSED);
+    stops([], "the job list is empty");
+    stops([carried(UBUNTU_24), carried(UBUNTU_26), missed("macos"), verify], "the job list holds 4 of 5 jobs", { total_count: 5 });
+    // A limit of the rule. A job without a runner that is itself carried over, as when one of
+    // two such jobs is run again by hand alone, would have that same shape: an end before its
+    // new `created_at`, so a wait below zero. It stops the retry, though only a runner was
+    // missing. GitHub has sent this shape for successes. For a job without a runner it is
+    // made here by the same rule and has not been seen.
+    const stale = noRunner(UBUNTU_24, { run_attempt: number, created_at: at(begun) });
+    expect(Date.parse(stale.completed_at)).toBeLessThan(Date.parse(stale.created_at));
+    stops([stale, carried(UBUNTU_26), missed("macos"), verify], others(1, 3));
+  }
+}, NESTED_RUN_TIMEOUT_MS);
+
+test("the bench counts every call, stops at the first failed command and gives a script two programs and nothing of the test's own environment", ({ onTestFinished }) => {
+  // Scripts made here, under the workflow's own text, run as the step's script is run above.
+  const made = (...lines) => bench(onTestFinished, `${HEAD}${lines.map((line) => `          ${line}\n`).join("")}`);
+  const fine = { out: "" };
+  const quiet = { status: 0, stdout: "", stderr: "" };
+  // Three calls are three, each with all of its arguments, in the order they were made.
+  expect(made("gh api one", "gh two --method POST 'a b'", "gh")([fine, fine, fine])).toEqual({ ...quiet, calls: [["api", "one"], ["two", "--method", "POST", "a b"], []] });
+  // `bash -e`: the script ends at the first command that fails, before the call after it.
+  expect(made("false", "gh api one")([fine])).toEqual({ ...quiet, status: 1, calls: [] });
+  expect(made("gh api one", "gh api two")([{ status: 3 }, fine])).toEqual({ ...quiet, status: 3, calls: [["api", "one"]] });
+  // PATH holds `gh` and `jq`: any other program named by a bare name is not found.
+  for (const program of ["cat", "ls", "curl", "touch", "env", "git", "sleep", "node"]) {
+    const result = made(`${program} --version`, "gh api one")([fine]);
+    expect(result.calls, program).toEqual([]);
+    expect(result.status, program).toBe(127);
+    expect(result.stdout, program).toBe("");
+    expect(result.stderr, program).toContain(`${program}: command not found`);
+  }
+  expect(made("jq --version")([]).stdout).toMatch(/^jq-\d/);
+  // The script's environment is the one made for it: its three values and none of the test's.
+  process.env.KEEL_RETRY_PROBE = "set by the test";
+  onTestFinished(() => {
+    delete process.env.KEEL_RETRY_PROBE;
+  });
+  const shown = 'echo "${KEEL_RETRY_PROBE-none} ${HOME-none} ${GH_TOKEN-none} ${REPO-none} ${RUN_ID-none} ${RUN_ATTEMPT-none}"';
+  expect(made(shown)([], { attempt: "4" })).toEqual({ ...quiet, stdout: `none none none ${REPO} ${RUN_ID} 4\n`, calls: [] });
 }, NESTED_RUN_TIMEOUT_MS);
