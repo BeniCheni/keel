@@ -273,4 +273,188 @@ final class SnapshotDiskTests: XCTestCase {
             }
         }
     }
+
+    /// Marks a file of the real disk as one that the disk will not change, as `chflags uchg` does.
+    private func refuse(_ url: URL) throws {
+        var target = URL(fileURLWithPath: url.path)
+        var values = URLResourceValues()
+        values.isUserImmutable = true
+        try target.setResourceValues(values)
+    }
+
+    /// Takes that mark from everything under a folder, so that the folder can go.
+    private func allow(under folder: URL) {
+        let found = FileManager.default.enumerator(atPath: folder.path)?.allObjects.compactMap { $0 as? String } ?? []
+        for name in found {
+            var target = folder.appendingPathComponent(name)
+            var values = URLResourceValues()
+            values.isUserImmutable = false
+            try? target.setResourceValues(values)
+        }
+    }
+
+    private func names(in folder: URL) -> [String] {
+        (FileManager.default.enumerator(atPath: folder.path)?.allObjects.compactMap { $0 as? String } ?? []).sorted()
+    }
+
+    /// What a disk does at each step of a filing with a file that it will not change.
+    private static let refusedSteps: [String: Bool] = [
+        "write over it": true,
+        "protect it": true,
+        "exclude it": true,
+        "read its marks": false,
+        "read its bytes": false,
+        "replace it": true,
+        "replace another file with it": true,
+        "remove it": true,
+        "move it": true,
+        "copy it": false,
+        "remove its copy": true,
+        "move the folder that holds it": false,
+        "remove it where its folder went": true,
+        "remove the folder that holds it": true,
+    ]
+
+    /// Runs each step on a marked file, in a folder of its own, and says which of them the disk
+    /// refused. After a step that the disk refused the file is there with its bytes, and for a
+    /// file that the disk will not change (`unchanged`) after every step.
+    private func refusals(_ files: SnapshotFiling, root: URL, unchanged: Bool = true, refuse: (URL) throws -> Void) throws -> [String: Bool] {
+        var result: [String: Bool] = [:]
+        let kept = Data("kept".utf8)
+        func step(_ name: String, _ run: (_ folder: URL, _ file: URL, _ other: URL) throws -> Void) throws {
+            let folder = root.appendingPathComponent("step-\(result.count)", isDirectory: true)
+            let moved = root.appendingPathComponent("moved-\(result.count)", isDirectory: true)
+            try files.createDirectory(folder)
+            let file = folder.appendingPathComponent("file")
+            let other = folder.appendingPathComponent("other")
+            try files.write(kept, to: file, step: nil)
+            try files.write(Data("other".utf8), to: other, step: nil)
+            try refuse(file)
+            do {
+                try run(folder, file, other)
+                result[name] = false
+            } catch {
+                result[name] = true
+            }
+            guard unchanged || result[name] == true else { return }
+            // Where the step moved the folder, the file is in it.
+            let place = files.exists(moved) ? moved.appendingPathComponent("file") : file
+            XCTAssertTrue(files.exists(place), name)
+            XCTAssertEqual(try files.read(place), kept, name)
+        }
+        try step("write over it") { _, file, _ in try files.write(Data("new".utf8), to: file, step: .writeRecord) }
+        try step("protect it") { _, file, _ in try files.protect(file, step: .protectActive) }
+        try step("exclude it") { _, file, _ in try files.exclude(file, step: .excludeActive) }
+        try step("read its marks") { _, file, _ in _ = try files.readSeal(file, step: nil) }
+        try step("read its bytes") { _, file, _ in _ = try files.read(file) }
+        try step("replace it") { _, file, other in try files.replace(temporary: other, active: file, step: .replaceActive) }
+        try step("replace another file with it") { _, file, other in try files.replace(temporary: file, active: other, step: .replaceActive) }
+        try step("remove it") { _, file, _ in try files.remove(file) }
+        try step("move it") { folder, file, _ in try files.move(file, to: folder.appendingPathComponent("elsewhere")) }
+        try step("copy it") { folder, file, _ in try files.copy(file, to: folder.appendingPathComponent("copy")) }
+        try step("remove its copy") { folder, file, _ in
+            let copy = folder.appendingPathComponent("copy")
+            try files.copy(file, to: copy)
+            defer { if unchanged { XCTAssertEqual(try? files.read(copy), kept) } }
+            try files.remove(copy)
+        }
+        try step("move the folder that holds it") { folder, _, _ in try files.move(folder, to: root.appendingPathComponent("moved-\(result.count)")) }
+        try step("remove it where its folder went") { folder, _, _ in
+            let moved = root.appendingPathComponent("moved-\(result.count)")
+            try files.move(folder, to: moved)
+            try files.remove(moved.appendingPathComponent("file"))
+        }
+        try step("remove the folder that holds it") { folder, _, _ in try files.remove(folder) }
+        return result
+    }
+
+    /// The fake disk of `StoredStateTests` and the real one refuse the same steps for a file
+    /// that the disk will not change. The real file carries the mark that `chflags uchg` sets.
+    func testTheFakeDiskRefusesWhatARealDiskRefusesForAFileThatItWillNotChange() throws {
+        XCTAssertEqual(SnapshotDiskTests.refusedSteps.count, 14)
+        try withFolder { folder in
+            defer { allow(under: folder) }
+            let real = try refusals(FoundationFiling(), root: folder, refuse: refuse)
+            XCTAssertEqual(real, SnapshotDiskTests.refusedSteps)
+        }
+        let fake = DeskFiling()
+        let made = try refusals(fake, root: URL(fileURLWithPath: "/synthetic/steps", isDirectory: true)) { fake.unchangeable.insert($0.path) }
+        XCTAssertEqual(made, SnapshotDiskTests.refusedSteps)
+        // A fake disk that only refuses to remove a file, as round 1's tests use it, lets the other steps through.
+        let removing = DeskFiling()
+        let only = try refusals(removing, root: URL(fileURLWithPath: "/synthetic/steps", isDirectory: true), unchanged: false) { removing.removesThatFail.insert($0.path) }
+        XCTAssertEqual(only.filter { $0.value }.map(\.key), ["remove it"])
+    }
+
+    /// A first import over a single terms file that a real disk will neither remove nor
+    /// replace: the import fails and leaves nothing of the new file, the state is not readable
+    /// right now, on the same store and after a new start, and once the disk changes the file
+    /// again a good import counts.
+    func testOnARealDiskAFirstImportOverAFileThatCanNeitherGoNorBeReplacedFails() throws {
+        try withFolder { folder in
+            defer { allow(under: folder) }
+            let filing = FoundationFiling()
+            let active = SnapshotStore.termsFile(in: folder)
+            let left = Data("left behind".utf8)
+            try filing.write(left, to: active, step: nil)
+            try refuse(active)
+            let store = SnapshotStore(folder: folder, files: filing)
+            XCTAssertEqual(store.reading(), .notReadable)
+            XCTAssertEqual(store.importFile(bytes: first, name: "one.yaml", importedAt: "t1"), .failed)
+            XCTAssertEqual(names(in: folder), ["active"])
+            XCTAssertEqual(try filing.read(active), left)
+            XCTAssertEqual(store.reading(), .notReadable)
+            XCTAssertNil(store.activeTerms())
+            XCTAssertEqual(SnapshotStore(folder: folder, files: filing).reading(), .notReadable)
+            XCTAssertEqual(SnapshotStore(folder: folder, files: filing).importFile(bytes: first, name: "one.yaml", importedAt: "t1"), .failed)
+            XCTAssertEqual(names(in: folder), ["active"])
+            XCTAssertEqual(try filing.read(active), left)
+            // The disk changes the file again: it is no pair and goes, and a good import counts.
+            allow(under: folder)
+            XCTAssertEqual(store.reading(), StoredReading.none)
+            XCTAssertEqual(names(in: folder), [])
+            XCTAssertEqual(store.importFile(bytes: first, name: "one.yaml", importedAt: "t1"), .stored(exact))
+            verifyPrevious(store.activeTerms(), "after the disk allows it")
+            verifyPrevious(SnapshotStore(folder: folder, files: filing).activeTerms(), "after a new start")
+        }
+    }
+
+    /// An import over a pair whose terms file a real disk will not replace: the import fails,
+    /// and the old pair stays, byte for byte, in the same two files with the same marks. keel
+    /// shows it as before. The copy that the failed import made is unchangeable too, so it
+    /// stays beside the pair until the disk removes it, and a second try fails as well.
+    func testOnARealDiskAnImportOverAPairWhoseReplacementIsRefusedFailsAndThePairStays() throws {
+        try withFolder { folder in
+            defer { allow(under: folder) }
+            let filing = FoundationFiling()
+            let store = SnapshotStore(folder: folder, files: filing)
+            XCTAssertEqual(store.importFile(bytes: first, name: "one.yaml", importedAt: "t1"), .stored(exact))
+            let urls = files(in: folder)
+            let bytes = try urls.map { try filing.read($0) }
+            let inodes = try urls.map(inode)
+            try refuse(urls[0])
+            func same(_ label: String) throws {
+                XCTAssertEqual(try urls.map { try filing.read($0) }, bytes, label)
+                XCTAssertEqual(try urls.map(inode), inodes, label)
+                for url in urls { XCTAssertEqual(try filing.readSeal(url, step: .readActive), exact, label) }
+            }
+            XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .failed)
+            try same("after the import")
+            verifyPrevious(store.activeTerms(), "same store")
+            verifyPrevious(SnapshotStore(folder: folder, files: filing).activeTerms(), "new start")
+            XCTAssertFalse(filing.exists(folder.appendingPathComponent("rollback")))
+            // A second try on the same disk fails too. Nothing is lost, and the state is never no file.
+            XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .failed)
+            try same("after a second import")
+            XCTAssertNotEqual(store.reading(), StoredReading.none)
+            XCTAssertNotEqual(store.reading(), .removed)
+            // The disk changes files again: what the failed imports left goes, and keel shows the old pair.
+            allow(under: folder)
+            verifyPrevious(store.activeTerms(), "after the disk allows it")
+            XCTAssertEqual(names(in: folder), ["active", "record.json"])
+            try same("after the disk allows it")
+            XCTAssertEqual(store.importFile(bytes: second, name: "two.yaml", importedAt: "t2"), .stored(exact))
+            XCTAssertEqual(store.activeTerms()?.bytes, second)
+        }
+    }
 }

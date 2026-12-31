@@ -475,7 +475,9 @@ final class OpeningFlowTests: XCTestCase {
     /// In each of these notes S91's schedule has no day for the first observation, and the
     /// answer has one. The list page shows that day, in S91's form, on the day when the
     /// opening screen shows it.
-    func testTheListPageShowsTheDayThatTheOpeningScreenShowsWhereS91sScheduleHasNone() throws {
+    /// Reading 29's seven notes: S91's schedule has no day for the first observation, and the
+    /// answer has one. Each with the opening screen's tag and the row of the list page.
+    private func notesWhereS91HasNoDay() throws -> [(label: String, bytes: Data, tag: String, row: String)] {
         let firstField = "  first_call_observation:\n    value: 2026-09-01\n    status: primary\n    source: supplement\n"
         let maturityField = "  maturity:\n    value: 2031-03-03\n    status: primary\n    source: supplement\n"
         let frequencyField = "  frequency:\n    value: \"quarterly\"\n    status: primary\n    source: supplement\n"
@@ -511,8 +513,22 @@ final class OpeningFlowTests: XCTestCase {
             ("a maturity with one day from two sources", [(maturityField, two("maturity", "2031-03-03", "2031-03-03")), more], "From a primary source", "2026-09-01 primary"),
             ("a schedule that runs past keel's calendar", [(maturityField, maturityField.replacingOccurrences(of: "2031-03-03", with: "2091-03-03"))], "From a primary source", "2026-09-01 primary"),
         ]
-        for (label, changes, tag, row) in cases {
-            let (flow, clock, _) = try opened(try minimal(changes), name: "changed.yaml", at: "2026-08-01T12:00")
+        return try cases.map { (label: $0.0, bytes: try minimal($0.1), tag: $0.2, row: $0.3) }
+    }
+
+    func testTheListPageShowsTheDayThatTheOpeningScreenShowsWhereS91sScheduleHasNone() throws {
+        let firstField = OpeningFlowTests.firstField
+        let sources = "sources:\n  supplement:\n    kind: primary\n    file: sources/supplement.pdf\n"
+        let more = (sources, sources + "  confirm-a:\n    kind: document\n    file: sources/confirm-a.pdf\n  email-b:\n    kind: advisor\n    file: sources/email-b.txt\n")
+        func two(_ name: String, _ document: String, _ advisor: String) -> String {
+            [
+                "  \(name):", "    status: conflict", "    candidates:",
+                "      - value: \(document)", "        status: document", "        source: confirm-a",
+                "      - value: \(advisor)", "        status: advisor", "        source: email-b", "",
+            ].joined(separator: "\n")
+        }
+        for (label, bytes, tag, row) in try notesWhereS91HasNoDay() {
+            let (flow, clock, _) = try opened(bytes, name: "changed.yaml", at: "2026-08-01T12:00")
             guard case .ready(let file) = flow.state else { XCTFail("\(label): \(flow.state)"); continue }
             // The opening screen on August 1, 2026.
             let shown = try words(flow)
@@ -639,6 +655,17 @@ final class OpeningFlowTests: XCTestCase {
             ("days that are no whole number", { next($0) { inner(&$0, "next") { $0["daysAway"] = 67.5 } } }),
             ("days as words", { next($0) { inner(&$0, "next") { $0["daysAway"] = "68" } } }),
             ("a name that is no date in play", { next($0) { inner(&$0, "next") { $0["names"] = ["observation", "settlement"] } } }),
+            ("one day more than from today to the date", { next($0) { inner(&$0, "next") { $0["daysAway"] = 69 } } }),
+            ("one day fewer than from today to the date", { next($0) { inner(&$0, "next") { $0["daysAway"] = 67 } } }),
+            ("no days to a date that is not today", { next($0) { inner(&$0, "next") { $0["daysAway"] = 0 } } }),
+            ("one day to a date that is not tomorrow", { next($0) { inner(&$0, "next") { $0["daysAway"] = 1 } } }),
+            ("the days to another date than its own", { next($0) { inner(&$0, "next") { $0["date"] = "2027-03-02" } } }),
+            ("a next date the day before today, with its count", { next($0) { inner(&$0, "next") { $0["date"] = "2026-12-22"; $0["daysAway"] = -1 } } }),
+            ("a next date a year before today, with its count", { next($0) { inner(&$0, "next") { $0["date"] = "2025-12-23"; $0["daysAway"] = -365 } } }),
+            ("a name twice", { next($0) { inner(&$0, "next") { $0["names"] = ["observation", "observation"] } } }),
+            ("the maturity named before the observation", { next($0) { inner(&$0, "next") { $0["names"] = ["maturity", "observation"] } } }),
+            ("an observation named beside the final valuation", { next($0) { inner(&$0, "next") { $0["names"] = ["observation", "final-valuation"] } } }),
+            ("all three names", { next($0) { inner(&$0, "next") { $0["names"] = ["observation", "final-valuation", "maturity"] } } }),
             ("a mark that is no yes or no", { next($0) { inner(&$0, "next") { $0["dayMarked"] = 1 } } }),
             ("a call status that this build does not know", { next($0) { inner(&$0, "call") { $0["status"] = "called" } } }),
             ("a reason for the call status that this build does not know", { next($0) { inner(&$0, "call") { $0["why"] = "later" } } }),
@@ -704,5 +731,381 @@ final class OpeningFlowTests: XCTestCase {
         let cutFlow = start(cutFiles, ChangedCore(real: real, change: { leftOut($0) { _ in } }), clock)
         XCTAssertNotNil(cutFlow.importFile(bytes: cut, name: "cut.yaml", importedAt: "t1"))
         XCTAssertTrue(texts(cutFlow).contains("16 observation dates after the final valuation are left out."))
+    }
+
+    private static let firstField = "  first_call_observation:\n    value: 2026-09-01\n    status: primary\n    source: supplement\n"
+
+    private static func plain(_ day: String) -> [String] {
+        ["    - value: \(day)", "      status: primary", "      source: supplement"]
+    }
+
+    /// One listed observation with two candidates, from a document and from an advisor.
+    private static func two(_ document: String, _ advisor: String) -> [String] {
+        [
+            "    - status: conflict", "      candidates:",
+            "        - value: \(document)", "          status: document", "          source: confirm-a",
+            "        - value: \(advisor)", "          status: advisor", "          source: email-b",
+        ]
+    }
+
+    private static let unknown = ["    - value: null", "      status: unknown"]
+
+    /// `minimal.yaml` with a list of observations, and with a final valuation date where one is given.
+    private func listed(_ list: [[String]], finalValuation: String? = nil) throws -> Data {
+        let sources = "sources:\n  supplement:\n    kind: primary\n    file: sources/supplement.pdf\n"
+        let more = sources + "  confirm-a:\n    kind: document\n    file: sources/confirm-a.pdf\n  email-b:\n    kind: advisor\n    file: sources/email-b.txt\n"
+        let block = OpeningFlowTests.firstField + (["  observation_schedule:"] + list.flatMap { $0 } + [""]).joined(separator: "\n")
+        var changes = [(OpeningFlowTests.firstField, block), (sources, more)]
+        if let finalValuation {
+            changes.append(("schema: mln-terms/0.1", "schema: mln-terms/0.2"))
+            changes.append(("  maturity:\n", "  final_valuation:\n    value: \(finalValuation)\n    status: primary\n    source: supplement\n  maturity:\n"))
+        }
+        return try minimal(changes)
+    }
+
+    /// One part of the core's JSON, by the keys that lead to it, changed.
+    private func part(_ object: [String: Any], _ path: ArraySlice<String>, _ change: (inout [String: Any]) -> Void) -> [String: Any] {
+        var object = object
+        guard let key = path.first else {
+            change(&object)
+            return object
+        }
+        object[key] = part(object[key] as? [String: Any] ?? [:], path.dropFirst(), change)
+        return object
+    }
+
+    /// The answer's list of dates, changed.
+    private func lines(_ object: [String: Any], _ change: (inout [[String: Any]]) -> Void) -> [String: Any] {
+        part(object, ["next"]) { answer in
+            var dates = answer["dates"] as? [[String: Any]] ?? []
+            change(&dates)
+            answer["dates"] = dates
+        }
+    }
+
+    private func observations(_ object: [String: Any]) -> Int {
+        let answer = object["next"] as? [String: Any] ?? [:]
+        return (answer["dates"] as? [[String: Any]] ?? []).filter { $0["what"] as? String == "observation" }.count
+    }
+
+    /// A note on a day, a part of its answer that names the place of an observation, the place
+    /// that the real core names there, and the sentence that the opening screen makes of it.
+    private struct NamedPlace {
+        var label: String
+        var bytes: Data
+        var day: String
+        var path: [String]
+        var place: Int
+        var sentence: String
+    }
+
+    private func namedPlaces() throws -> [NamedPlace] {
+        let plain = OpeningFlowTests.plain
+        let two = OpeningFlowTests.two
+        let conflict = try listed([plain("2026-09-01"), plain("2026-12-01"), two("2027-03-01", "2027-03-03"), OpeningFlowTests.unknown, plain("2027-09-01")])
+        let missing = try listed([plain("2026-09-01"), OpeningFlowTests.unknown, plain("2027-09-01")])
+        let sameDay = try listed([plain("2026-09-01"), two("2026-12-01", "2027-03-01")], finalValuation: "2027-03-01")
+        let after = try listed([plain("2026-09-01"), plain("2026-12-01"), two("2026-11-02", "2026-11-02")])
+        let oneDay = try listed([plain("2026-09-01"), two("2026-09-01", "2026-09-01"), plain("2027-03-01")])
+        let pair = try listed([plain("2026-09-01"), two("2026-08-03", "2026-08-17"), plain("2027-03-01")])
+        let pastMaturity = try listed([plain("2026-09-01"), plain("2031-06-02")])
+        let unfit = try listed([plain("2026-09-01"), two("2026-03-01", "2027-03-01")], finalValuation: "2027-03-01")
+        let noon = "2026-12-23T12:00"
+        return [
+            NamedPlace(label: "the next date, in conflict", bytes: conflict, day: noon, path: ["next", "next", "first"], place: 2,
+                       sentence: "The terms file gives two dates, Mar 1, 2027 and Mar 3, 2027. keel picks neither."),
+            NamedPlace(label: "the next date, not given", bytes: missing, day: noon, path: ["next", "next", "first"], place: 1,
+                       sentence: "Observation 2 has no date in the terms file, so it may come first."),
+            NamedPlace(label: "the same-day sentence", bytes: sameDay, day: noon, path: ["next", "next", "sameDay"], place: 1,
+                       sentence: "Observation 2 is on Dec 1, 2026 or Mar 1, 2027. keel picks neither."),
+            NamedPlace(label: "a clash, the date that comes after", bytes: after, day: noon, path: ["next", "next", "clash", "first"], place: 1,
+                       sentence: "The terms file puts observation 2 on Dec 1, 2026, after observation 3 on Nov 2, 2026."),
+            NamedPlace(label: "a clash, the date that it comes after", bytes: after, day: noon, path: ["next", "next", "clash", "second"], place: 2,
+                       sentence: "The terms file puts observation 2 on Dec 1, 2026, after observation 3 on Nov 2, 2026."),
+            NamedPlace(label: "a clash on one day, its first date", bytes: oneDay, day: noon, path: ["next", "next", "clash", "first"], place: 0,
+                       sentence: "The terms file puts observation 1 and observation 2 on the same day, Sep 1, 2026."),
+            NamedPlace(label: "a clash of two dates that do not fit, its second date", bytes: pair, day: noon, path: ["next", "next", "clash", "second"], place: 1,
+                       sentence: "The dates for observation 1 and observation 2 do not fit together."),
+            NamedPlace(label: "a clash with the maturity", bytes: pastMaturity, day: noon, path: ["next", "next", "clash", "first"], place: 1,
+                       sentence: "The terms file puts observation 2 on Jun 2, 2031, after the maturity on Mar 3, 2031."),
+            NamedPlace(label: "an unfit day", bytes: unfit, day: "2026-06-15T12:00", path: ["next", "call"], place: 1,
+                       sentence: "The terms file also puts observation 2 on Mar 1, 2026, so keel cannot tell if the note was called."),
+        ]
+    }
+
+    /// The app with a core whose JSON is changed, on a file that the real core stored: the
+    /// answer is one that this build cannot read, and neither page shows a date.
+    private func unreadable(_ label: String, _ bytes: Data, on day: String, _ real: CoreSession, _ change: @escaping ([String: Any]) -> [String: Any]) throws {
+        let clock = try TestClock(local: day)
+        let files = DeskFiling()
+        XCTAssertNotNil(start(files, real, clock).importFile(bytes: bytes, name: "note.yaml", importedAt: "t1"), label)
+        let whole = files.state
+        let flow = start(files, ChangedCore(real: real, change: change), clock)
+        XCTAssertEqual(flow.state, .notReadable(coreFailed: true), label)
+        let shown = try words(flow)
+        XCTAssertEqual(shown.shown, ["The stored terms file", "Cannot be read", "Call status:", "UNKNOWN", Copy.stored.notReadable, "Whole term"], label)
+        XCTAssertFalse(texts(flow).contains { $0.hasPrefix("20") || $0.contains("bservation 2") }, label)
+        XCTAssertEqual(files.state, whole, label)
+    }
+
+    /// The sentence that the app shows with the core's JSON as it is, or changed.
+    private func sentence(_ bytes: Data, on day: String, _ real: CoreSession, _ change: @escaping ([String: Any]) -> [String: Any] = { $0 }) throws -> String {
+        let files = DeskFiling()
+        let flow = start(files, ChangedCore(real: real, change: change), try TestClock(local: day))
+        XCTAssertNotNil(flow.importFile(bytes: bytes, name: "note.yaml", importedAt: "t1"))
+        return try words(flow).sentence
+    }
+
+    /// The observations in the answer's own dates stand at the places 0, 1, 2 and so on, each
+    /// once, and every other place that the answer names is one of them. An answer that names
+    /// another place is one that this build cannot read, in each part that names a place.
+    func testAPlaceThatTheAnswersOwnDatesDoNotHaveMakesTheAnswerUnreadable() throws {
+        let real = try Made.core()
+        var rows = 0
+        for named in try namedPlaces() {
+            // As the core gives it, the app shows the sentence, with the place counted from 1.
+            XCTAssertEqual(try sentence(named.bytes, on: named.day, real), named.sentence, named.label)
+            let path = ArraySlice(named.path)
+            let other = named.place == 0 ? 1 : 0
+            let changes: [(String, ([String: Any]) -> [String: Any])] = [
+                ("the first place after the last", { object in self.part(object, path) { $0["index"] = self.observations(object) } }),
+                ("a place far after the last", { object in self.part(object, path) { $0["index"] = 999 } }),
+                ("a negative place", { object in self.part(object, path) { $0["index"] = -1 } }),
+                ("a place that is no whole number", { object in self.part(object, path) { $0["index"] = 1.5 } }),
+                ("no place", { object in self.part(object, path) { $0["index"] = NSNull() } }),
+                ("its place twice in the dates", { object in self.lines(object) { $0[other]["index"] = named.place } }),
+                ("its place missing from the dates", { object in self.lines(object) { $0.remove(at: named.place) } }),
+            ]
+            for (label, change) in changes {
+                try unreadable("\(named.label): \(label)", named.bytes, on: named.day, real, change)
+                rows += 1
+            }
+            // The last place that the dates have is one that the answer may name. In a clash it may be the other date's.
+            if !named.path.contains("clash") {
+                let last: ([String: Any]) -> [String: Any] = { object in self.part(object, path) { $0["index"] = self.observations(object) - 1 } }
+                XCTAssertNotEqual(try sentence(named.bytes, on: named.day, real, last), Copy.stored.notReadable, named.label)
+            }
+        }
+        XCTAssertEqual(rows, 9 * 7)
+
+        // A clash is between two dates: one place named twice is no clash.
+        let after = try listed([OpeningFlowTests.plain("2026-09-01"), OpeningFlowTests.plain("2026-12-01"), OpeningFlowTests.two("2026-11-02", "2026-11-02")])
+        for (label, key, place) in [("the second date at the first one's place", "second", 1), ("the first date at the second one's place", "first", 2)] {
+            try unreadable("a clash: \(label)", after, on: "2026-12-23T12:00", real) { self.part($0, ["next", "next", "clash", key]) { $0["index"] = place } }
+        }
+        // The sentence says that the first date comes after the second. Days that say otherwise are no such clash.
+        try unreadable("a clash: the days the other way round", after, on: "2026-12-23T12:00", real) {
+            self.part($0, ["next", "next", "clash"]) { $0["firstDay"] = "2026-11-02"; $0["secondDay"] = "2026-12-01" }
+        }
+        try unreadable("a clash: both dates on one day, said as one after the other", after, on: "2026-12-23T12:00", real) {
+            self.part($0, ["next", "next", "clash"]) { $0["secondDay"] = "2026-12-01" }
+        }
+
+        // An unfit day is the reason from its own day on. One that is still ahead is no reason.
+        let unfit = try listed([OpeningFlowTests.plain("2026-09-01"), OpeningFlowTests.two("2026-03-01", "2027-03-01")], finalValuation: "2027-03-01")
+        for (label, date) in [("the day after today", "2026-06-16"), ("a year ahead", "2027-06-15"), ("no real day", "2026-02-30")] {
+            try unreadable("an unfit day: \(label)", unfit, on: "2026-06-15T12:00", real) { self.part($0, ["next", "call"]) { $0["date"] = date } }
+        }
+        // Today and the day before are such days.
+        for (date, words) in [("2026-06-15", "Jun 15, 2026"), ("2026-06-14", "Jun 14, 2026")] {
+            let moved: ([String: Any]) -> [String: Any] = { self.part($0, ["next", "call"]) { $0["date"] = date } }
+            XCTAssertEqual(try sentence(unfit, on: "2026-06-15T12:00", real, moved),
+                           "The terms file also puts observation 2 on \(words), so keel cannot tell if the note was called.")
+        }
+
+        // The dates themselves, on a note with a list and on one with keel's schedule.
+        let list = try listed([OpeningFlowTests.plain("2026-09-01"), OpeningFlowTests.unknown, OpeningFlowTests.plain("2027-09-01")])
+        for (name, bytes) in [("a list", list), ("keel's schedule", try Made.fixture("valid/minimal.yaml"))] {
+            let changes: [(String, ([String: Any]) -> [String: Any])] = [
+                ("the first place after the last, at the last observation", { object in self.lines(object) { $0[self.observations(object) - 1]["index"] = self.observations(object) } }),
+                ("a negative place", { object in self.lines(object) { $0[0]["index"] = -1 } }),
+                ("a place twice", { object in self.lines(object) { $0[1]["index"] = 0 } }),
+                ("the last place twice", { object in self.lines(object) { $0[self.observations(object) - 2]["index"] = self.observations(object) - 1 } }),
+                ("two places the other way round", { object in self.lines(object) { $0.swapAt(0, 1) } }),
+                ("the places counted from 1", { object in self.lines(object) { dates in
+                    for at in dates.indices where dates[at]["what"] as? String == "observation" { dates[at]["index"] = at + 1 }
+                } }),
+                ("an observation without a place", { object in self.lines(object) { $0[1]["index"] = NSNull() } }),
+                ("no line for the final valuation", { object in self.lines(object) { $0.remove(at: self.observations(object)) } }),
+                ("no line for the maturity", { object in self.lines(object) { $0.removeLast() } }),
+                ("the maturity before the final valuation", { object in self.lines(object) { $0.swapAt($0.count - 1, $0.count - 2) } }),
+                ("the maturity twice", { object in self.lines(object) { $0.append($0[$0.count - 1]) } }),
+                ("an observation after the final valuation", { object in self.lines(object) { $0.swapAt(self.observations(object) - 1, self.observations(object)) } }),
+                ("no dates", { object in self.lines(object) { $0 = [] } }),
+            ]
+            for (label, change) in changes {
+                try unreadable("the dates of \(name): \(label)", bytes, on: "2026-12-23T12:00", real, change)
+            }
+        }
+    }
+
+    /// The largest whole number as a place: the answer is one that this build cannot read, in
+    /// each part that names a place, and the app does not stop. `Int.max` is what Swift reads
+    /// from 9223372036854775807 in the core's JSON.
+    func testTheLargestWholeNumberAsAPlaceStopsNothing() throws {
+        let real = try Made.core()
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: Data("[9223372036854775807]".utf8)) as? [Int], [Int.max])
+        for named in try namedPlaces() {
+            try unreadable("\(named.label): the largest whole number", named.bytes, on: named.day, real) { self.part($0, ArraySlice(named.path)) { $0["index"] = Int.max } }
+        }
+        for (name, bytes) in [("a list", try listed([OpeningFlowTests.plain("2026-09-01"), OpeningFlowTests.plain("2027-09-01")])), ("keel's schedule", try Made.fixture("valid/minimal.yaml"))] {
+            try unreadable("the dates of \(name): the largest whole number", bytes, on: "2026-12-23T12:00", real) { object in
+                self.lines(object) { $0[self.observations(object) - 1]["index"] = Int.max }
+            }
+        }
+    }
+
+    /// The days of a date in conflict stand in the answer in their order, two or more, each
+    /// marked as passed exactly when it is before today. The opening screen counts them and
+    /// names the first and the last, so a list that says otherwise is one that this build cannot read.
+    func testTheDaysOfADateInConflictThatDoNotAgreeMakeTheAnswerUnreadable() throws {
+        let real = try Made.core()
+        let places = try namedPlaces()
+        for named in [places[0], places[2]] {
+            let path = ArraySlice(named.path)
+            func days(_ change: @escaping (inout [[String: Any]]) -> Void) -> ([String: Any]) -> [String: Any] {
+                { object in
+                    self.part(object, path) { part in
+                        var days = part["days"] as? [[String: Any]] ?? []
+                        XCTAssertEqual(days.count, 2, named.label)
+                        change(&days)
+                        part["days"] = days
+                    }
+                }
+            }
+            let changes: [(String, ([String: Any]) -> [String: Any])] = [
+                ("no days", days { $0 = [] }),
+                ("one day", days { $0.removeLast() }),
+                ("the other day alone", days { $0.removeFirst() }),
+                ("the days the other way round", days { $0.swapAt(0, 1) }),
+                ("one day twice", days { $0[1] = $0[0] }),
+                ("the later day marked as passed", days { $0[1]["passed"] = true }),
+                ("the earlier day marked the other way", days { $0[0]["passed"] = !($0[0]["passed"] as? Bool ?? false) }),
+                ("a day that is no real day", days { $0[1]["date"] = "2027-02-30" }),
+                ("a mark that is no yes or no", days { $0[1]["fits"] = 1 }),
+            ]
+            for (label, change) in changes {
+                try unreadable("\(named.label): \(label)", named.bytes, on: named.day, real, change)
+            }
+            // A third day in its order, with its mark on the right side of today, is an answer that the app shows.
+            let third = try sentence(named.bytes, on: named.day, real, days { $0.append(["date": "2027-06-01", "fits": false, "passed": false]) })
+            XCTAssertTrue(third.contains("3 dates, from") && third.contains("to Jun 1, 2027"), "\(named.label): \(third)")
+        }
+    }
+
+    /// The day `offset` days after a day, both as the core writes days.
+    private func day(_ iso: String, _ offset: Int) throws -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withFullDate]
+        let date = try XCTUnwrap(formatter.date(from: iso), iso)
+        return formatter.string(from: date.addingTimeInterval(Double(offset) * 86_400))
+    }
+
+    private func kind(_ call: CallStatus) -> String {
+        switch call {
+        case .notCalled: return "not called"
+        case .noCloses: return "no closes"
+        case .noClosesToday: return "no closes today"
+        case .firstObservationUnconfirmed: return "first observation unconfirmed"
+        case .unfitPassed: return "unfit passed"
+        }
+    }
+
+    /// Claim 6. The list page's rows for a stored file do not depend on the day, or on the call
+    /// status of that day. Each file is asked on the day before, the day of and the day after
+    /// its first observation, a later observation, its final valuation and its maturity, where
+    /// the answer has one day for them, and around each day that a date in conflict may fall
+    /// on. On each of those days the whole list of rows is the list of the first day asked,
+    /// its dated rows are the days that the same day's answer keeps, and the line about dates
+    /// left out says that answer's count.
+    func testTheListPagesRowsAreTheSameOnEveryDayAndUnderEveryCallStatus() throws {
+        let assumed = OpeningFlowTests.firstField.replacingOccurrences(of: "    status: primary\n    source: supplement\n", with: "    status: assumed\n    note: \"Recorded first observation.\"\n")
+        let cut = String(decoding: try Made.minimal(finalValuation: "2027-03-01"), as: UTF8.self)
+        let unconfirmed = Data(cut.replacingOccurrences(of: OpeningFlowTests.firstField, with: assumed).utf8)
+        XCTAssertNotEqual(unconfirmed, Data(cut.utf8))
+        let finalField = "  final_valuation:\n    value: 2027-03-01\n    status: primary\n    source: supplement\n"
+        let finalInConflict = [
+            "  final_valuation:", "    status: conflict", "    candidates:",
+            "      - value: 2026-03-01", "        status: primary", "        source: supplement",
+            "      - value: 2027-03-01", "        status: user", "",
+        ].joined(separator: "\n")
+        XCTAssertEqual(cut.components(separatedBy: finalField).count, 2)
+        let unfit = Data(cut.replacingOccurrences(of: finalField, with: finalInConflict).utf8)
+        // The file, the days that a date in conflict of it may fall on, and the dates that its answer leaves out.
+        var notes: [(label: String, bytes: Data, extra: [String], leftOut: Int)] = [
+            ("minimal.yaml", try Made.fixture("valid/minimal.yaml"), [], 0),
+            ("next-far.yaml", try Made.fixture("valid/next-far.yaml"), [], 0),
+            ("next-two-dates.yaml", try Made.fixture("valid/next-two-dates.yaml"), ["2028-03-01", "2028-03-03"], 0),
+            ("example-autocall.yaml", try Made.fixture("valid/example-autocall.yaml"), ["2031-07-14", "2031-07-27"], 0),
+            ("minimal.yaml with a final valuation on 2027-03-01", Data(cut.utf8), [], 16),
+            ("minimal.yaml with a final valuation on 2030-12-02", try Made.minimal(finalValuation: "2030-12-02"), [], 1),
+            ("minimal.yaml with a final valuation on 2030-09-03", try Made.minimal(finalValuation: "2030-09-03"), [], 2),
+            ("16 left out, and a first observation that is assumed", unconfirmed, [], 16),
+            ("16 left out, and a final valuation with a passed day that does not fit", unfit, ["2026-03-01", "2027-03-01"], 16),
+        ]
+        for note in try notesWhereS91HasNoDay() {
+            let extra = note.label == "a maturity in conflict" ? ["2031-03-03", "2031-03-05"] : []
+            notes.append(("reading 29, \(note.label)", note.bytes, extra, 0))
+        }
+        XCTAssertEqual(notes.count, 16)
+
+        var callsWithDatesLeftOut: Set<String> = []
+        var calls: Set<String> = []
+        var asked = 0
+        for note in notes {
+            let (flow, clock, _) = try opened(note.bytes, name: "note.yaml", at: "2026-06-15T12:00")
+            guard case .ready(let first) = flow.state else { XCTFail("\(note.label): \(flow.state)"); continue }
+            XCTAssertEqual(first.next.leftOut, note.leftOut, note.label)
+            // The days to ask around: the first observation, a later one that is kept, the final valuation and the maturity.
+            let observations = first.next.dates.filter { $0.ref.what == .observation && $0.state != .leftOut && $0.date != nil }
+            var around = [observations.first?.date, observations.dropFirst().first?.date]
+            around.append(first.next.dates.first { $0.ref.what == .finalValuation }?.date)
+            around.append(first.next.dates.first { $0.ref.what == .maturity }?.date)
+            let days = try (around.compactMap { $0 } + note.extra).flatMap { [try day($0, -1), $0, try day($0, 1)] }
+            // Each file has a first observation with one day, at least.
+            XCTAssertGreaterThanOrEqual(days.count, 3, note.label)
+            XCTAssertEqual(days.count % 3, 0, note.label)
+            if note.label == "minimal.yaml with a final valuation on 2027-03-01" {
+                XCTAssertEqual(days, [
+                    "2026-08-31", "2026-09-01", "2026-09-02", "2026-11-30", "2026-12-01", "2026-12-02",
+                    "2027-02-28", "2027-03-01", "2027-03-02", "2031-03-02", "2031-03-03", "2031-03-04",
+                ])
+            }
+            let rows = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next)
+            XCTAssertEqual(Set(rows.map(\.id)).count, rows.count, note.label)
+            for today in days {
+                let label = "\(note.label) on \(today)"
+                try clock.set(local: today + "T12:00")
+                flow.becameActive()
+                guard case .ready(let file) = flow.state else { XCTFail("\(label): \(flow.state)"); continue }
+                XCTAssertEqual(file.next.today, today, label)
+                asked += 1
+                // The whole list: every row with its place, its role and its words.
+                let now = flow.listRows(copy: Copy.screen, stored: Copy.stored, words: Copy.next)
+                XCTAssertEqual(now, rows, label)
+                // The dated rows are the days that this day's answer keeps, in its order.
+                let kept = file.next.dates.filter { $0.ref.what == .observation && $0.state != .leftOut }.compactMap(\.date)
+                let dated = now.filter { $0.role == "schedule" && CivilDay(String($0.text.prefix(10))) != nil }.map { String($0.text.prefix(10)) }
+                XCTAssertEqual(dated, kept, label)
+                // No row has a day that the answer leaves out, and one line gives their count.
+                let gone = file.next.dates.filter { $0.state == .leftOut }.compactMap(\.date)
+                XCTAssertEqual(gone.count, note.leftOut, label)
+                XCTAssertEqual(file.next.leftOut, note.leftOut, label)
+                for date in gone { XCTAssertFalse(now.contains { $0.text.contains(date) }, "\(label) \(date)") }
+                let counts = now.map(\.text).filter { $0.contains("left out") }
+                switch note.leftOut {
+                case 0: XCTAssertEqual(counts, [], label)
+                case 1: XCTAssertEqual(counts, ["1 observation date after the final valuation is left out."], label)
+                default: XCTAssertEqual(counts, ["\(note.leftOut) observation dates after the final valuation are left out."], label)
+                }
+                calls.insert(kind(file.next.call))
+                if note.leftOut > 0 { callsWithDatesLeftOut.insert(kind(file.next.call)) }
+            }
+        }
+        // Every call status was met, also on a note whose answer leaves dates out.
+        let all: Set<String> = ["not called", "no closes", "no closes today", "first observation unconfirmed", "unfit passed"]
+        XCTAssertEqual(calls, all)
+        XCTAssertEqual(callsWithDatesLeftOut, all)
+        print("list page rows: \(notes.count) notes, \(asked) days asked")
     }
 }

@@ -313,7 +313,7 @@ public enum Opening {
             switch ref.what {
             case .finalValuation: return copy.finalValuationMissing
             case .maturity: return copy.maturityMissing
-            default: return Fill.of(copy.observationMissingFormat, [String((ref.index ?? 0) + 1)])
+            default: return Fill.of(copy.observationMissingFormat, [number(ref)])
             }
         case .laterObservations(let reason, _):
             return reasonSentence(reason, copy)
@@ -377,12 +377,18 @@ public enum Opening {
         }
     }
 
+    /// An observation's number as the terms file's reader counts it, from 1. The sum is made in
+    /// a wider kind of number, so no place stops the app, whatever answer it is given.
+    private static func number(_ ref: DateRef) -> String {
+        String(UInt(max(ref.index ?? 0, 0)) + 1)
+    }
+
     private static func inside(_ ref: DateRef, _ copy: NextCopy) -> String {
         switch ref.what {
         case .trade: return copy.nameTrade
         case .settlement: return copy.nameSettlement
         case .firstObservation: return copy.nameFirstObservation
-        case .observation: return Fill.of(copy.nameObservationFormat, [String((ref.index ?? 0) + 1)])
+        case .observation: return Fill.of(copy.nameObservationFormat, [number(ref)])
         case .finalValuation: return copy.nameFinalValuation
         case .maturity: return copy.nameMaturity
         }
@@ -392,7 +398,7 @@ public enum Opening {
         switch ref.what {
         case .finalValuation: return copy.startFinalValuation
         case .maturity: return copy.startMaturity
-        default: return Fill.of(copy.startObservationFormat, [String((ref.index ?? 0) + 1)])
+        default: return Fill.of(copy.startObservationFormat, [number(ref)])
         }
     }
 

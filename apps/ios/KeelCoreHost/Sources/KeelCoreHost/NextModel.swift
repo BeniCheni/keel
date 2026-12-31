@@ -177,13 +177,79 @@ public enum NextDecode {
         let object = try dictionary(value)
         guard try bool(object["ok"]) else { throw NextDecodeError.malformed }
         let rows = try array(object["dates"])
-        return NextAnswer(
+        let answer = NextAnswer(
             today: try day(object["today"]),
             next: try next(object["next"]),
             call: try call(object["call"]),
             dates: try rows.map(noteDay),
             leftOut: try integer(object["leftOut"])
         )
+        guard agrees(answer) else { throw NextDecodeError.malformed }
+        return answer
+    }
+
+    /// The lists of names that a settled day can have: what is certain to happen on it, in the
+    /// order of the dates. An observation on the final valuation's own day is the final valuation.
+    private static let nameLists: [[DateName]] = [
+        [], [.observation], [.finalValuation], [.maturity], [.observation, .maturity], [.finalValuation, .maturity],
+    ]
+
+    /// Whether the parts of one answer say the same. The words count places and days from the
+    /// answer's numbers and lists, so an answer whose parts disagree is one that this build
+    /// cannot read: a place that the answer's own dates do not have,
+    /// a count of days that is not the days from its today to its date, names in a list that
+    /// has no words, the days of a date in conflict that are fewer than two, out of order, or
+    /// passed on the wrong side of today, and an unfit day that is still ahead.
+    private static func agrees(_ answer: NextAnswer) -> Bool {
+        guard let today = CivilDay(answer.today)?.number else { return false }
+        // The dates: the observations at the places 0, 1, 2 and so on, each once, then the final valuation, then the maturity.
+        let observations = answer.dates.prefix { $0.ref.what == .observation }
+        guard observations.enumerated().allSatisfy({ $0.element.ref.index == $0.offset }),
+              answer.dates.dropFirst(observations.count).map(\.ref) == [DateRef(.finalValuation), DateRef(.maturity)]
+        else { return false }
+        var named: [DateRef] = []
+        switch answer.next {
+        case .settled(let settled):
+            // The count is the days from today to the date. The decoder takes no count below 0, so the date is today or ahead.
+            guard let day = CivilDay(settled.date)?.number, settled.daysAway == day - today,
+                  nameLists.contains(settled.names)
+            else { return false }
+            if case .conflict(let ref, let days)? = settled.sameDay {
+                guard candidates(days, today) else { return false }
+                named.append(ref)
+            }
+        case .open(.conflict(let ref, let days)):
+            guard candidates(days, today) else { return false }
+            named.append(ref)
+        case .open(.missing(let ref, _)):
+            named.append(ref)
+        case .open(.laterObservations), .noLater, .clash(.together):
+            break
+        case .clash(.after(let first, let firstDay, let second, let secondDay)):
+            // The sentence says that the first date comes after the second.
+            guard let early = CivilDay(secondDay)?.number, let late = CivilDay(firstDay)?.number, late > early else { return false }
+            named += [first, second]
+        case .clash(.sameDay(let first, let second, _)), .clash(.pair(let first, let second)):
+            named += [first, second]
+        }
+        // A clash is between two dates.
+        if case .clash = answer.next, named.count == 2, named[0] == named[1] { return false }
+        if case .unfitPassed(let ref, let date) = answer.call {
+            // An unfit day counts from its own day on: a day ahead is no reason yet.
+            guard let day = CivilDay(date)?.number, day <= today else { return false }
+            named.append(ref)
+        }
+        // Every place of an observation that the answer names is a place in its own dates. Only an observation has a place.
+        return named.allSatisfy { ref in ref.index.map { $0 < observations.count } ?? true }
+    }
+
+    /// The days of a date in conflict: two or more, each later than the one before, and passed
+    /// exactly when before today.
+    private static func candidates(_ days: [CandidateDay], _ today: Int) -> Bool {
+        let numbers = days.compactMap { CivilDay($0.date)?.number }
+        guard numbers.count == days.count, numbers.count >= 2 else { return false }
+        guard zip(numbers, numbers.dropFirst()).allSatisfy({ $0 < $1 }) else { return false }
+        return zip(days, numbers).allSatisfy { $0.passed == ($1 < today) }
     }
 
     /// The answer inside the JSON that `keelScreen` returns for terms that load.

@@ -228,22 +228,29 @@ public final class SnapshotStore {
                 try restore(savedActive, to: active)
                 try restore(savedRecord, to: record)
             }
+            var removing = false
             if files.exists(active), files.exists(record) {
                 switch pairReading(active, record) {
                 case .exact:
-                    break
+                    // A pair that reads exact again was not removed, and carries no notice.
+                    removingForProtection = false
                 case .wrong:
-                    try files.remove(record)
-                    try files.remove(active)
-                    removedForProtection = true
+                    removingForProtection = true
+                    removing = true
                 case .unreadable:
                     // Nothing is removed, and the folder stays for the next try.
                     return
                 }
             } else {
-                try files.remove(record)
-                try files.remove(active)
+                // Only one of the two files is no pair.
+                removing = true
             }
+            if removing {
+                removeActivePair()
+                // While either file is still there, the folder stays, and the next read tries again.
+                guard !files.exists(active), !files.exists(record) else { return }
+            }
+            // The read goes on in the normal path, which says removed once neither file is there.
             try files.move(rollback, to: retired)
         } catch {
             // The remaining rollback copies and restored files record where to resume.
@@ -289,6 +296,8 @@ public final class SnapshotStore {
         let seal: FileSeal
         switch pairReading(active, record) {
         case .exact(let exact):
+            // A pair that reads exact again was not removed, and carries no notice.
+            removingForProtection = false
             seal = exact
         case .wrong:
             removingForProtection = true

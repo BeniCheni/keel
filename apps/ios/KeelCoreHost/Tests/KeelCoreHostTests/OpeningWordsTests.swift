@@ -393,4 +393,33 @@ final class OpeningWordsTests: XCTestCase {
         XCTAssertNil(Opening.words(for: .none(lostProtection: false), copy: copy, stored: stored))
         XCTAssertNil(Opening.words(for: .none(lostProtection: true), copy: copy, stored: stored))
     }
+
+    /// The decoder refuses an answer that names a place outside its own dates, so the words get
+    /// small places only. Made by hand with the largest whole number as a place, an answer
+    /// still gets its words in each sentence that counts a place, and nothing stops.
+    func testNoPlaceOfAnObservationStopsTheWords() {
+        let far = DateRef(.observation, index: Int.max)
+        XCTAssertEqual(words(.open(.missing(far, earliest: "2026-12-23"))).sentence,
+                       "Observation 9223372036854775808 has no date in the terms file, so it may come first.")
+        XCTAssertEqual(words(settled("2027-03-01", 68, sameDay: .conflict(far, days: days("2027-03-01", "2027-03-03")))).sentence,
+                       "Observation 9223372036854775808 is on Mar 1, 2027 or Mar 3, 2027. keel picks neither.")
+        XCTAssertEqual(words(.clash(.pair(first: far, second: DateRef(.maturity)))).sentence,
+                       "The dates for observation 9223372036854775808 and the maturity do not fit together.")
+        XCTAssertEqual(words(.noLater, call: .unfitPassed(far, date: "2026-03-01")).sentence,
+                       "The terms file also puts observation 9223372036854775808 on Mar 1, 2026, so keel cannot tell if the note was called.")
+    }
+
+    /// The first place is counted as 1, and the words count no place lower: no sentence gets
+    /// a 0 or a minus sign, whatever answer the words are given.
+    func testAPlaceIsCountedFromOne() {
+        for (place, number) in [(0, "1"), (1, "2"), (15, "16"), (-1, "1"), (-5, "1"), (Int.min, "1")] {
+            let ref = DateRef(.observation, index: place)
+            XCTAssertEqual(words(.open(.missing(ref, earliest: "2026-12-23"))).sentence,
+                           "Observation \(number) has no date in the terms file, so it may come first.")
+            XCTAssertEqual(words(.clash(.pair(first: ref, second: DateRef(.maturity)))).sentence,
+                           "The dates for observation \(number) and the maturity do not fit together.")
+            XCTAssertEqual(words(.noLater, call: .unfitPassed(ref, date: "2026-03-01")).sentence,
+                           "The terms file also puts observation \(number) on Mar 1, 2026, so keel cannot tell if the note was called.")
+        }
+    }
 }
