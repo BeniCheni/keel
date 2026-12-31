@@ -794,6 +794,8 @@ async function mutants() {
     const unseen = [];
     const added = new Set();
     let these = [];
+    // The edits that went through both looks below. Counted there, as each is done with, and not taken from the list.
+    let looked = 0;
     try {
       these = observedEdits(listing).filter(({ kind }) => kind === KIND);
     } catch (error) {
@@ -805,10 +807,11 @@ async function mutants() {
       if (more.length !== 1) held.push(`${edit.name}: it adds ${more.length} values`);
       else if (written.includes(JSON.stringify(more[0]))) held.push(`${edit.name}: it adds ${more[0]}, which a list holds`);
       if (observedLine(edit.config).ok) unseen.push(edit.name);
+      looked += 1;
     }
-    namedEdits = these.length;
-    if (held.length || unseen.length || namedEdits === 0) {
-      print(`CONTROL FAILED  the edits of the kind "${KIND}", built for keel's configuration with a-made-up-value listed as a model of Claude's: of ${namedEdits} such edits, ${held.length} do not add one value that no list holds, and ${unseen.length} are no difference on the line${held.length || unseen.length ? `; first ${[...held, ...unseen][0]}` : ""}`);
+    namedEdits = looked;
+    if (held.length || unseen.length || looked === 0 || looked !== these.length) {
+      print(`CONTROL FAILED  the edits of the kind "${KIND}", built for keel's configuration with a-made-up-value listed as a model of Claude's: of ${these.length} such edits, ${looked} were looked at, ${held.length} do not add one value that no list holds, and ${unseen.length} are no difference on the line${held.length || unseen.length ? `; first ${[...held, ...unseen][0]}` : ""}`);
       return false;
     }
     print(`control   the edits of the kind "${KIND}", built for keel's configuration with a-made-up-value listed as a model of Claude's: each of ${namedEdits} adds one value, ${[...added].join(", ")}, which is written in none of that configuration's lists, and each is a difference on the line`);

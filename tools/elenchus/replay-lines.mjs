@@ -15,8 +15,12 @@
  *
  * Where a line carries a tally, or counts what the run held, the row holds the number: "16 of 16
  * such edits", "0 of 129 lines differ". Each case that is replayed one record at a time says how
- * many records and preflights it ran, the records counted as each is validated and read back, so
- * those 23 lines are written out, one row each, and so are the 7 preflight stops. The four lines of
+ * many records and preflights it ran, the records counted as each is validated and read back and
+ * the preflights by the preflight itself once both of its checks have answered, so those 23 lines
+ * are written out, one row each, and so are the 7 preflight stops. A number is counted where the
+ * thing it counts is done, or once that has answered: the sequences of Pass 1.7 records once the
+ * validator has answered for each, the objects of the two builds by the comparisons that look at
+ * them, and the edits of the made-up value once both looks at each are done. The four lines of
  * the commands say how many times each comparison was made, the controls of a rule what the rule
  * answered each time, and each `left out` line how many lines were judged under its pairs. The
  * largest tables are held by a shared beginning and the number of their lines instead: the cases,
@@ -113,7 +117,7 @@ export const PLAIN = [
   ["ok    command: validate.mjs itself, named through a symlinked folder, on a bad comment and on a good one; compared, a bad comment: an error stream with nothing on it where it exits 1 once, its exit code once, what it prints once; a good comment: its exit code once, what it prints once -> exits 1 with nothing on its error stream and no line but refusals for one-block, and exits 0 with its ok line", 1],
   ["ok    command: validate.mjs in a copy of the repository, with keel's .elenchus.json and with one that is missing, is not JSON or lacks its passes; compared, keel's own .elenchus.json: its exit code once, its ok line and no other once; no .elenchus.json: its exit code once, nothing printed once, one line that says nothing was checked once; an .elenchus.json that is not JSON: its exit code once, nothing printed once, one line that says nothing was checked once; an .elenchus.json without its passes: its exit code once, nothing printed once, one line that says nothing was checked once -> exits 0 with its ok line, and exits 2 with one line and no record checked", 1],
   // The walk through two builds, and what the walk takes for unchangeable.
-  ["ok    isolation: two builds of the 93 cases and of the 3910 validator comments, those judged again with one other field moved among them, walked through every object they hold (24428 in one build) -> no object that can be changed is held by both builds, and no two cases of one build hold one expectation or a part of one", 1],
+  ["ok    isolation: two builds of the 93 cases and of the 3910 validator comments, those judged again with one other field moved among them, walked through every object they hold (24428 of one build looked for in the other, and 4223 that an expectation holds and that can be changed looked for under the expectations before it) -> no object that can be changed is held by both builds, and no two cases of one build hold one expectation or a part of one", 1],
   ["ok    isolation: a frozen plain object, a frozen list, a frozen Map, a frozen Set, a frozen instance of a class and a frozen list of a class of its own, each held by two made-up builds and by two items of one -> the Map, the Set, the instance and the list of a class of its own are named, each still changed in place though frozen, and the plain object and the list are not", 1],
   // The empty line, and the count that ends the run.
   ["", 1],

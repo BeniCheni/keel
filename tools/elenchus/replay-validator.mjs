@@ -1274,7 +1274,6 @@ export function sequences(config, repo, build, using = CONDITIONS) {
   }
   const result = { nodes: nodes.length, shapes: shapes.length, tried: 0, passed: 0, leftOut: [] };
   const attempt = (sequence) => {
-    result.tried += 1;
     const verdict = validate(
       {
         text: sequence.at(-1).text,
@@ -1287,6 +1286,8 @@ export function sequences(config, repo, build, using = CONDITIONS) {
       },
       { config, git: repo.git, conditions: using },
     );
+    // Counted here, once the validator has answered: a sequence that it was not asked about is not one that was tried.
+    result.tried += 1;
     if (!verdict.ok) return;
     result.passed += 1;
     const standing = sequence.filter((entry, index) => !sequence.slice(index + 1).some((later) => later.from === entry.from && later.to === entry.to));

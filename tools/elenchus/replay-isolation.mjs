@@ -37,14 +37,25 @@ function reach(root, name) {
   return found;
 }
 
-/** The objects that two builds both hold and that can be changed, each as the path to it in the first build. */
-export function sharedBetween(first, second, name) {
+/**
+ * The objects that two builds both hold and that can be changed, each as the path to it in the first build. `looked`
+ * counts the objects of the first build that were looked for in the second, one more as each is.
+ */
+export function sharedBetween(first, second, name, looked = { objects: 0 }) {
   const [one, two] = [reach(first, name), reach(second, name)];
-  return [...one].filter(([value]) => two.has(value) && !unchangeable(value)).map(([, path]) => path);
+  const found = [];
+  for (const [value, path] of one) {
+    if (two.has(value) && !unchangeable(value)) found.push(path);
+    looked.objects += 1;
+  }
+  return found;
 }
 
-/** The objects that two items of one build both hold under `key` and that can be changed, each as the path to it. */
-export function sharedWithin(items, key, name) {
+/**
+ * The objects that two items of one build both hold under `key` and that can be changed, each as the path to it.
+ * `looked` counts the objects that were looked for under the items before theirs, one more as each is.
+ */
+export function sharedWithin(items, key, name, looked = { objects: 0 }) {
   const held = new Map();
   const found = [];
   for (const [index, item] of items.entries()) {
@@ -52,6 +63,7 @@ export function sharedWithin(items, key, name) {
       if (unchangeable(value)) continue;
       if (held.has(value) && held.get(value).index !== index) found.push(`${path} is also ${held.get(value).path}`);
       else if (!held.has(value)) held.set(value, { index, path });
+      looked.objects += 1;
     }
   }
   return found;
@@ -69,12 +81,15 @@ export function isolationLine(build) {
     return { cases, comments: [...comments, ...comments.flatMap((one) => one.cross?.() ?? [])] };
   };
   const [first, second] = [whole(), whole()];
-  const between = [...sharedBetween(first.cases, second.cases, "cases"), ...sharedBetween(first.comments, second.comments, "comments")];
-  const within = [...sharedWithin(first.cases, "expect", "cases"), ...sharedWithin(first.comments, "expect", "comments")];
-  const count = (items) => reach(items, "").size;
+  // What the comparisons looked at, counted by each as it looks: no walk is made to count.
+  const looked = { objects: 0 };
+  const between = [...sharedBetween(first.cases, second.cases, "cases", looked), ...sharedBetween(first.comments, second.comments, "comments", looked)];
+  const lookedBetween = looked.objects;
+  const within = [...sharedWithin(first.cases, "expect", "cases", looked), ...sharedWithin(first.comments, "expect", "comments", looked)];
+  const lookedWithin = looked.objects - lookedBetween;
   return {
     ok: between.length === 0 && within.length === 0,
-    label: `isolation: two builds of the ${first.cases.length} cases and of the ${first.comments.length} validator comments, those judged again with one other field moved among them, walked through every object they hold (${count(first.cases) + count(first.comments)} in one build)`,
+    label: `isolation: two builds of the ${first.cases.length} cases and of the ${first.comments.length} validator comments, those judged again with one other field moved among them, walked through every object they hold (${lookedBetween} of one build looked for in the other, and ${lookedWithin} that an expectation holds and that can be changed looked for under the expectations before it)`,
     expected: "no object that can be changed is held by both builds, and no two cases of one build hold one expectation or a part of one",
     got: `${between.length} are held by both builds, and ${within.length} by two cases of one build`,
     output: [...between.map((path) => `both builds hold ${path}`), ...within].join("\n"),
