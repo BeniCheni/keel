@@ -7,12 +7,14 @@ import { nextDate } from "./next.ts";
 import { tryNote } from "./test-support/load.ts";
 import type { DateSpec, Day, NoteEdit, Sourced } from "./test-support/note.ts";
 import { happensOn, plainNext, setsOf, somethingObserved, type DateSet, type Outcome, type Shape } from "./test-support/sets.ts";
-import type { CandidateDay, InPlay, NextResult } from "./types.ts";
+import type { CandidateDay, ChainRef, DaySource, InPlay, NextResult, NoteDay } from "./types.ts";
 
 // The outcome test. It samples no outcomes. For each made-up note it goes through every set of single dates that
 // the note allows: every candidate of a date in conflict, and every day of a window for a date that the note does
 // not give. It keeps the sets that pass the plain order check of test-support/sets.ts, which imports nothing, and
-// compares what the rule says on a day with the plain earliest date of each set.
+// compares what the rule says on a day with the plain earliest date of each set. What may stay open, whose source
+// the day carries and which state each date has are worked out here from the note and its sets, never from the
+// answer that is checked.
 
 const calendar = nyseRulesCalendar();
 // packages/core keeps `types` empty, so the console has no declarations.
@@ -295,6 +297,21 @@ function single(given: Given): boolean {
   return distinctDays(given).length === 1;
 }
 
+/** From least to most certain. Written out here and not read from the rule. */
+const CERTAINTY: readonly DaySource[] = ["estimate", "assumed", "user", "advisor", "document", "primary"];
+
+function leastCertainOf(sources: readonly DaySource[]): DaySource | null {
+  for (const source of CERTAINTY) if (sources.includes(source)) return source;
+  return null;
+}
+
+/** The source of a date with one single day: the least certain of the sources that give it. A second primary source is primary. */
+function sourceOf(given: Given): DaySource | null {
+  if (given.kind === "missing" || !single(given)) return null;
+  const statuses = given.kind === "day" ? [given.status] : given.days.map((item) => item.status);
+  return leastCertainOf(statuses.map((status) => (status === "primary-b" ? "primary" : status)));
+}
+
 function allGiven(model: Model): Given[] {
   return [model.trade, model.settlement, model.first, ...model.listed, model.final, model.maturity];
 }
@@ -321,6 +338,8 @@ interface NoteCase {
   slots: Slot[];
   asked: number[];
   firstPossible: number[];
+  /** The later observations of keel's schedule, where the note lets keel work it out. `held`: some set has it. */
+  generated: { day: number; held: boolean }[];
 }
 
 interface Variant {
@@ -330,6 +349,8 @@ interface Variant {
   dropFirstAllowed?: boolean;
   /** Control: a broken rule. */
   rule?: (note: NoteCase, today: string) => NextResult;
+  /** Control: what each failing note broke. */
+  messages?: string[];
 }
 
 function truthOf(model: Model, set: DateSet): Truth {
@@ -409,7 +430,18 @@ function buildCase(index: number, model: Model, terms: Terms, variant: Variant):
     asked = [...around].sort((left, right) => left - right);
   }
   const firstPossible = [...new Set(sets.map((set) => set.first))];
-  return { index, model, terms, truths, slots, asked, firstPossible };
+  const generated = generatedOf(model).map((day) => ({ day, held: truths.some((truth) => truth.observations.indexOf(day) > 0) }));
+  return { index, model, terms, truths, slots, asked, firstPossible, generated };
+}
+
+/**
+ * The later observations that keel's schedule works out for a note without a list, whatever its final valuation
+ * is. None when the schedule stops, and none when the first observation comes after the maturity.
+ */
+function generatedOf(model: Model): number[] {
+  if (model.list || model.frequency === null || scheduleStop(model) !== null) return [];
+  if (model.first.kind !== "day" || model.maturity.kind !== "day" || model.first.day > model.maturity.day) return [];
+  return generatedFrom(model.first.day, model.maturity.day, model.frequency) ?? [];
 }
 
 // ---- The promises.
@@ -420,11 +452,14 @@ const PROMISES = [
   "day marked: every set gives it, except those with an earlier final valuation",
   "only the observation marked: every set gives the day",
   "open: two sets give different next dates",
-  "open, exempt: an open date has one possible day left",
-  "open, exempt: later observations that keel cannot work out",
+  "open, exempt: an open date has one possible day left, before every date with one single day",
+  "open, exempt: later observations that keel cannot work out, up to their last possible day and before every date with one single day",
   "possible days: every candidate that fits",
   "possible days: the earliest day from today on",
   "named: it happens on that day in every set",
+  "named: what happens on that day in every set has its name",
+  "source: the least certain of what is named on that day",
+  "source: the least certain of all on that day, when nothing is named",
   "named, a marked observation: in every set with a later final valuation",
   "same day: the named date falls on that day in some set",
   "same day: a date in conflict on that day in some sets has a sentence",
@@ -433,6 +468,11 @@ const PROMISES = [
   "clash: no set is left",
   "no clash: a set is left",
   "NOT CALLED: no set has an observation or a final valuation yet",
+  "the dates: each has its day, its source and its state from the note",
+  "the dates: one is next",
+  "the dates: one from keel's schedule is left out",
+  "the dates: a date without a single day has passed",
+  "a place that a clash or the call status names is a place of the note",
 ] as const;
 
 type Promise = (typeof PROMISES)[number];
@@ -486,6 +526,8 @@ function emptyTally(): Tally {
 
 class Broken extends Error {}
 
+const NAME_LISTS: readonly string[] = ["", "observation", "final-valuation", "maturity", "observation maturity", "final-valuation maturity"];
+
 function checkDays(note: NoteCase, slot: Slot, days: readonly CandidateDay[], today: number): { unfit: boolean; passed: boolean } {
   const expected = distinctDays(slot.given);
   const given = days.map((item) => serial(item.date));
@@ -516,6 +558,75 @@ function wildBetween(truth: Truth, from: number, before: number): boolean {
   return first <= last;
 }
 
+/**
+ * The earliest day, from today on, of a date in play with one single day: a date that the note gives as one day,
+ * or an observation of keel's schedule that some set has. Infinity when none is left.
+ */
+function earliestSingle(note: NoteCase, today: number): number {
+  let earliest = Infinity;
+  for (const slot of note.slots) {
+    if (!single(slot.given)) continue;
+    const day = distinctDays(slot.given)[0] as number;
+    if (day >= today && day < earliest) earliest = day;
+  }
+  for (const item of note.generated) if (item.held && item.day >= today && item.day < earliest) earliest = item.day;
+  return earliest;
+}
+
+/**
+ * The last possible day of the later observations that keel cannot work out, by rule 7: the day before the final
+ * valuation's latest possible day, or the maturity's latest possible day when the note does not give the final
+ * valuation. A maturity that the note does not give either has no latest day.
+ */
+function lastLater(note: NoteCase): number {
+  if (note.model.final.kind !== "missing") return Math.max(...slotOf(note, "final-valuation", null).possible) - 1;
+  if (note.model.maturity.kind === "missing") return Infinity;
+  return Math.max(...slotOf(note, "maturity", null).possible);
+}
+
+function briefOf(item: Pick<NoteDay, "what" | "index" | "origin" | "given" | "date" | "source" | "state">): string {
+  return `${item.what} ${item.index ?? "-"} ${item.origin} ${item.given} ${item.date ?? "-"} ${item.source ?? "-"} ${item.state}`;
+}
+
+/**
+ * Every date of the note on a day, as the answer must list it: the observations in their order, the final
+ * valuation, the maturity, each with its day, its source and its state. `settled` is the day of a settled next
+ * date, which the caller has held against every set, or null. With a clash nothing is next and nothing is left out.
+ */
+function datesOf(note: NoteCase, today: number, settled: number | null): string[] {
+  const clash = note.truths.length === 0;
+  const dayState = (day: number): NoteDay["state"] => (day < today ? "passed" : !clash && day === settled ? "next" : "ahead");
+  const lines: string[] = [];
+  const line = (slot: Slot, origin: NoteDay["origin"]): void => {
+    const day = single(slot.given) ? (distinctDays(slot.given)[0] as number) : null;
+    let state: NoteDay["state"];
+    if (day !== null) state = dayState(day);
+    else state = !clash && Math.max(...slot.possible) < today ? "passed" : "open";
+    const given = day !== null ? "day" : slot.given.kind === "missing" ? "missing" : "conflict";
+    lines.push(briefOf({ what: slot.what, index: slot.index, origin, given, date: day === null ? null : iso(day), source: sourceOf(slot.given), state }));
+  };
+  for (const slot of note.slots) if (slot.what === "observation") line(slot, note.model.list ? "listed" : "stated");
+  note.generated.forEach((item, at) => {
+    const state = !clash && !item.held ? "left-out" : dayState(item.day);
+    lines.push(briefOf({ what: "observation", index: at + 1, origin: "generated", given: "day", date: iso(item.day), source: "estimate", state }));
+  });
+  line(slotOf(note, "final-valuation", null), "term");
+  line(slotOf(note, "maturity", null), "term");
+  return lines;
+}
+
+/** A place that a clash or the call status names: an observation only with a place in the note's own list. */
+function checkPlace(note: NoteCase, ref: ChainRef): void {
+  if (ref.what !== "observation") {
+    if (ref.index !== null) throw new Broken(`${ref.what} is named with a place`);
+    return;
+  }
+  const places = note.model.list ? note.model.listed.length : 0;
+  if (ref.index === null || !Number.isInteger(ref.index) || ref.index < 0 || ref.index >= places) {
+    throw new Broken(`observation ${ref.index} is named, and the note lists ${places}`);
+  }
+}
+
 function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally): void {
   const answer = variant.rule === undefined ? nextDate(note.terms, calendar, iso(today)) : variant.rule(note, iso(today));
   if (!answer.ok) throw new Broken("no answer");
@@ -527,11 +638,36 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
   const truths = note.truths;
   tally.days += 1;
 
+  // Every date of the note has its day, its source and its state, whatever the next date is.
+  const checkDates = (settled: number | null): void => {
+    const expected = datesOf(note, today, settled);
+    const given = answer.dates.map(briefOf);
+    for (let at = 0; at < Math.max(expected.length, given.length); at += 1) {
+      if (given[at] !== expected[at]) throw new Broken(`date ${at} is "${given[at]}", and the note gives "${expected[at]}"`);
+    }
+    const leftOut = expected.filter((item) => item.endsWith(" left-out")).length;
+    if (answer.leftOut !== leftOut) throw new Broken(`${answer.leftOut} dates are counted as left out, and the note leaves out ${leftOut}`);
+    hit("the dates: each has its day, its source and its state from the note");
+    if (expected.some((item) => item.endsWith(" next"))) hit("the dates: one is next");
+    if (leftOut > 0) hit("the dates: one from keel's schedule is left out");
+    if (expected.some((item) => item.endsWith(" - - passed"))) hit("the dates: a date without a single day has passed");
+  };
+  if (answer.call.status === "unknown" && answer.call.why === "unfit-passed") {
+    checkPlace(note, { what: answer.call.what, index: answer.call.index });
+    hit("a place that a clash or the call status names is a place of the note");
+  }
+
   // The dates clash exactly when no set is left.
   if ((next.kind === "clash") !== (truths.length === 0)) throw new Broken(`clash is ${next.kind === "clash"}, and ${truths.length} sets are left`);
   if (next.kind === "clash") {
     hit("clash: no set is left");
     if (answer.call.status === "not-called") throw new Broken("NOT CALLED on dates that clash");
+    if (next.clash.form !== "together") {
+      checkPlace(note, next.clash.first);
+      checkPlace(note, next.clash.second);
+      hit("a place that a clash or the call status names is a place of the note");
+    }
+    checkDates(null);
     return;
   }
   hit("no clash: a set is left");
@@ -563,6 +699,9 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
       hit("settled: every set gives that date");
       if (next.observationMarked) hit("only the observation marked: every set gives the day");
     }
+    // The names stand in the order observation, final valuation, maturity, each once, and an observation on the
+    // final valuation's own day is the final valuation: six lists in all, and the app has words for no other.
+    if (!NAME_LISTS.includes(next.names.join(" "))) throw new Broken(`the names are "${next.names.join(" ")}", which is none of the six lists`);
     for (const name of next.names) {
       const marked = name === "observation" && next.observationMarked;
       for (const truth of truths) {
@@ -576,6 +715,32 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
       }
       hit(marked ? "named, a marked observation: in every set with a later final valuation" : "named: it happens on that day in every set");
     }
+    // What happens on that day in every set has its name. A date in conflict or not given keeps out of the names,
+    // also when the order leaves it only that day, so a name that such a date could carry is not asked for.
+    for (const name of ["observation", "final-valuation", "maturity"] as const) {
+      if (next.names.includes(name)) continue;
+      if (note.slots.some((slot) => slot.what === name && !single(slot.given) && slot.possible.has(day))) continue;
+      const inEvery = truths.every((truth) => {
+        const happens = happensOn(truth, day);
+        return name === "observation" ? happens.observation : name === "final-valuation" ? happens.final : happens.maturity;
+      });
+      if (inEvery) throw new Broken(`${name} happens on that day in every set and is not named`);
+    }
+    hit("named: what happens on that day in every set has its name");
+    // The source is the least certain among the things that are named on that day, or among all things on it
+    // when none is named. The things are the dates that the note gives as that one day, and an observation of
+    // keel's schedule on it, which is an estimate.
+    const onDay: { what: InPlay; source: DaySource }[] = [];
+    for (const slot of note.slots) {
+      const source = sourceOf(slot.given);
+      if (source !== null && distinctDays(slot.given)[0] === day) onDay.push({ what: slot.what, source });
+    }
+    if (note.generated.some((item) => item.held && item.day === day)) onDay.push({ what: "observation", source: "estimate" });
+    const counted = next.names.length > 0 ? onDay.filter((item) => next.names.includes(item.what)) : onDay;
+    const source = leastCertainOf(counted.map((item) => item.source));
+    if (source === null) throw new Broken("the settled day has nothing with one single day that could give its source");
+    if (next.source !== source) throw new Broken(`the source is ${next.source}, and the least certain on that day is ${source}`);
+    hit(next.names.length > 0 ? "source: the least certain of what is named on that day" : "source: the least certain of all on that day, when nothing is named");
     const same = next.sameDay;
     if (same !== null) {
       if (same.why === "conflict") {
@@ -616,8 +781,13 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
       }
       (tally.stops[`${stop.code} ${stop.path}`] as Set<number>).add(note.index);
       const start = Math.min(...note.firstPossible) + (note.model.first.kind === "missing" ? 0 : 1);
-      if (serial(first.earliest) !== Math.max(today, start)) throw new Broken("the earliest day of the later observations is wrong");
-      hit("open, exempt: later observations that keel cannot work out");
+      const earliest = Math.max(today, start);
+      if (serial(first.earliest) !== earliest) throw new Broken("the earliest day of the later observations is wrong");
+      // Rules 6 and 7, from the note and its sets: a later observation can still come, and it would come before
+      // every date in play that has one single day. On such a day itself, and after their last day, nothing is open.
+      if (earliest > lastLater(note)) throw new Broken("later observations are open after their last possible day");
+      if (earliest >= earliestSingle(note, today)) throw new Broken("later observations are open, and a date with one single day comes first or on the same day");
+      hit("open, exempt: later observations that keel cannot work out, up to their last possible day and before every date with one single day");
     } else {
       const slot = slotOf(note, first.what, first.index);
       if (first.why === "conflict") {
@@ -633,12 +803,18 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
         if (earliest === null || serial(first.earliest) !== earliest) throw new Broken(`the earliest day is ${first.earliest}, and the sets give ${earliest}`);
         hit("possible days: the earliest day from today on");
       }
-      // A note is exempt while any of its open dates has only one possible day left.
-      const onePossible = note.slots.some((item) => !single(item.given) && item.possible.size === 1 && [...item.possible].every((day) => day >= today));
-      if (onePossible) hit("open, exempt: an open date has one possible day left");
-      else {
+      // A note is exempt while any of its open dates has only one possible day left, and only while that day
+      // comes before every date in play that has one single day: on such a day itself the next date is settled.
+      const before = earliestSingle(note, today);
+      const oneLeft = note.slots.filter((item) => !single(item.given) && item.possible.size === 1 && [...item.possible].every((day) => day >= today));
+      if (oneLeft.some((item) => [...item.possible].every((day) => day < before))) {
+        hit("open, exempt: an open date has one possible day left, before every date with one single day");
+      } else {
         const different = new Set(truths.map((truth) => plainNext(truth, today)));
-        if (different.size < 2) throw new Broken("the next date is open, and every set gives the same one");
+        if (different.size < 2) {
+          if (oneLeft.length > 0) throw new Broken("the next date is open for a date with one possible day left, and a date with one single day comes first or on the same day");
+          throw new Broken("the next date is open, and every set gives the same one");
+        }
         hit("open: two sets give different next dates");
       }
     }
@@ -650,6 +826,7 @@ function checkDay(note: NoteCase, today: number, variant: Variant, tally: Tally)
     }
     hit("NOT CALLED: no set has an observation or a final valuation yet");
   }
+  checkDates(next.kind === "settled" ? serial(next.date) : null);
 }
 
 /** The note with this number, drawn again from its own seed until the loader takes it. */
@@ -690,13 +867,18 @@ function runNotes(from: number, to: number, variant: Variant, tally: Tally): num
   for (let index = from; index < to; index += 1) {
     const note = noteAt(index, variant, tally);
     tally.sets += note.truths.length;
+    let asked = note.asked[0] as number;
     try {
-      for (const today of note.asked) checkDay(note, today, variant, tally);
+      for (const today of note.asked) {
+        asked = today;
+        checkDay(note, today, variant, tally);
+      }
     } catch (error) {
       if (!(error instanceof Broken)) throw error;
       if (variant.keepAll === undefined && variant.dropFirstAllowed === undefined && variant.rule === undefined) {
-        throw new Error(`note ${index} on a day asked: ${error.message}\n${JSON.stringify(editOf(note.model))}`);
+        throw new Error(`note ${index} on ${iso(asked)}: ${error.message}\n${JSON.stringify(editOf(note.model))}`);
       }
+      variant.messages?.push(error.message);
       broken += 1;
     }
   }
@@ -793,5 +975,144 @@ describe("the outcome test fails when it is given something wrong", () => {
     print(`control, a monthly observation today called open: ${broken} of ${CONTROL} notes fail, and the broken rule changed ${changed} answers`);
     expect(changed).toBeGreaterThan(0);
     expect(broken).toBeGreaterThan(0);
+  });
+
+  // The three controls below change the answer only on the day itself of a date with one single day. Each keeps
+  // the rest of the answer in step, so that only the promise named in its last line can catch it.
+  const WIDE = 600;
+  const noneNext = (answer: NextResult & { ok: true }): NoteDay[] => answer.dates.map((item) => (item.state === "next" ? { ...item, state: "ahead" } : item));
+
+  test("control: a broken rule keeps the later observations open on the maturity day, after their last possible day", () => {
+    // The call frequency is unknown, the note gives the final valuation, and today is the maturity day. The
+    // later observations ended the day before the final valuation's latest possible day. The broken rule gives
+    // the true reason and the right earliest day, and nothing in its answer shows that the days have run out.
+    let changed = 0;
+    const messages: string[] = [];
+    const openTooLate = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled" || answer.next.daysAway !== 0 || !answer.next.names.includes("maturity")) return answer;
+      const stop = note.model.list ? null : scheduleStop(note.model);
+      if (stop === null || stop.path !== "call.frequency" || note.model.final.kind === "missing") return answer;
+      changed += 1;
+      return { ...answer, next: { kind: "open", first: { what: "later-observations", earliest: today, reason: stop } }, dates: noneNext(answer) };
+    };
+    const broken = runNotes(0, WIDE, { rule: openTooLate, messages }, emptyTally());
+    print(`control, later observations open on the maturity day after their last possible day: ${broken} of ${WIDE} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
+    expect(broken).toBe(changed);
+    expect(new Set(messages)).toEqual(new Set(["later observations are open after their last possible day"]));
+  });
+
+  test("control: a broken rule keeps the later observations open on the maturity day itself, when the note gives no final valuation", () => {
+    // Without a final valuation the later observations run up to the maturity's latest possible day. On the
+    // maturity day itself that day is settled, and the settled day does not count.
+    let changed = 0;
+    const messages: string[] = [];
+    const openOnTheDay = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled" || answer.next.daysAway !== 0 || !answer.next.names.includes("maturity")) return answer;
+      const stop = note.model.list ? null : scheduleStop(note.model);
+      if (stop === null || note.model.final.kind !== "missing") return answer;
+      changed += 1;
+      return { ...answer, next: { kind: "open", first: { what: "later-observations", earliest: today, reason: stop } }, dates: noneNext(answer) };
+    };
+    const broken = runNotes(0, WIDE, { rule: openOnTheDay, messages }, emptyTally());
+    print(`control, later observations open on the maturity day itself: ${broken} of ${WIDE} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
+    expect(broken).toBe(changed);
+    expect(new Set(messages)).toEqual(new Set(["later observations are open, and a date with one single day comes first or on the same day"]));
+  });
+
+  test("control: a broken rule opens a date in conflict with one candidate that fits, on the settled day itself", () => {
+    // Rule 12 keeps such a date open, and the test excuses it from the two different next dates. The excuse
+    // ends where a date with one single day stands on that day or before it: there every set gives one next date.
+    let changed = 0;
+    const messages: string[] = [];
+    const openOnTheDay = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled" || answer.next.daysAway !== 0) return answer;
+      const now = serial(today);
+      const slot = note.slots.find((item) => item.given.kind === "conflict" && !single(item.given) && item.possible.size === 1 && item.possible.has(now));
+      if (slot === undefined) return answer;
+      changed += 1;
+      const days = distinctDays(slot.given).map((day) => ({ date: iso(day), fits: slot.possible.has(day), passed: day < now }));
+      return { ...answer, next: { kind: "open", first: { what: slot.what, index: slot.index, why: "conflict", days } }, dates: noneNext(answer) };
+    };
+    const broken = runNotes(0, WIDE, { rule: openOnTheDay, messages }, emptyTally());
+    print(`control, a date in conflict with one candidate that fits opened on the settled day: ${broken} of ${WIDE} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
+    expect(broken).toBe(changed);
+    expect(new Set(messages)).toEqual(new Set(["the next date is open for a date with one possible day left, and a date with one single day comes first or on the same day"]));
+  });
+
+  // The three controls below leave the next date as it is, and change one thing that the answer says about it.
+  test("control: a broken rule gives the source of the first thing on the day, when the day is today", () => {
+    // Two things with one single day each stand on today, from two sources. The rule gives the least certain
+    // source among those that are named. The broken rule gives the source of the one that comes first.
+    let changed = 0;
+    const messages: string[] = [];
+    const firstSource = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled" || answer.next.daysAway !== 0) return answer;
+      const date = answer.next.date;
+      const first = answer.dates.find((item) => item.date === date && item.state === "next" && item.source !== null);
+      if (first === undefined || first.source === null || first.source === answer.next.source) return answer;
+      changed += 1;
+      return { ...answer, next: { ...answer.next, source: first.source } };
+    };
+    const broken = runNotes(0, WIDE, { rule: firstSource, messages }, emptyTally());
+    print(`control, the source of the first thing on the day when it is today: ${broken} of ${WIDE} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
+    expect(broken).toBe(changed);
+    expect(messages.filter((message) => !message.startsWith("the source is "))).toEqual([]);
+  });
+
+  test("control: a broken rule takes the maturity's name away on its own day", () => {
+    let changed = 0;
+    const messages: string[] = [];
+    const unnamed = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled" || answer.next.daysAway !== 0 || !answer.next.names.includes("maturity")) return answer;
+      changed += 1;
+      return { ...answer, next: { ...answer.next, names: answer.next.names.filter((name) => name !== "maturity") } };
+    };
+    const broken = runNotes(0, WIDE, { rule: unnamed, messages }, emptyTally());
+    print(`control, the maturity without its name on its own day: ${broken} of ${WIDE} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
+    expect(broken).toBe(changed);
+    expect(new Set(messages)).toEqual(new Set(["maturity happens on that day in every set and is not named"]));
+  });
+
+  test("control: a broken rule names the maturity before what shares its day", () => {
+    let changed = 0;
+    const messages: string[] = [];
+    const turned = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled" || answer.next.names.length !== 2) return answer;
+      changed += 1;
+      return { ...answer, next: { ...answer.next, names: [...answer.next.names].reverse() } };
+    };
+    const broken = runNotes(0, WIDE, { rule: turned, messages }, emptyTally());
+    print(`control, the maturity named before what shares its day: ${broken} of ${WIDE} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
+    expect(broken).toBeGreaterThan(0);
+    expect(messages.filter((message) => !message.startsWith('the names are "maturity '))).toEqual([]);
+  });
+
+  test("control: a broken rule reads a maturity that is today as still ahead", () => {
+    let changed = 0;
+    const messages: string[] = [];
+    const ahead = (note: NoteCase, today: string): NextResult => {
+      const answer = nextDate(note.terms, calendar, today);
+      if (!answer.ok || answer.next.kind !== "settled" || answer.next.daysAway !== 0) return answer;
+      if (!answer.dates.some((item) => item.what === "maturity" && item.state === "next")) return answer;
+      changed += 1;
+      return { ...answer, dates: answer.dates.map((item) => (item.what === "maturity" && item.state === "next" ? { ...item, state: "ahead" } : item)) };
+    };
+    const broken = runNotes(0, WIDE, { rule: ahead, messages }, emptyTally());
+    print(`control, a maturity that is today read as ahead: ${broken} of ${WIDE} notes fail, and the broken rule changed ${changed} answers`);
+    expect(changed).toBeGreaterThan(0);
+    expect(broken).toBe(changed);
+    expect(messages.filter((message) => !/^date \d+ is "/.test(message))).toEqual([]);
   });
 });

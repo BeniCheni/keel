@@ -259,9 +259,29 @@ describe("the order of the sources: the day's tag is the least certain of the so
     expect(leastCertain([less, more])).toBe(less);
     // The final valuation and the maturity on one day, each from one source of the pair, in both arrangements.
     const day = (status: Sourced): Day => ({ day: "2026-12-04", status });
+    // Two days before, the day before and on the day itself.
     for (const [final, maturity] of [[less, more], [more, less]] as const) {
-      const next = answerOf({ listed: ["2026-09-01", "2026-12-01"], final: day(final), maturity: day(maturity) }, "2026-12-02").next;
-      expect(next).toMatchObject({ kind: "settled", date: "2026-12-04", names: ["final-valuation", "maturity"], source: less });
+      for (const [today, daysAway] of [["2026-12-02", 2], ["2026-12-03", 1], ["2026-12-04", 0]] as const) {
+        const next = answerOf({ listed: ["2026-09-01", "2026-12-01"], final: day(final), maturity: day(maturity) }, today).next;
+        expect(next).toMatchObject({ kind: "settled", date: "2026-12-04", daysAway, names: ["final-valuation", "maturity"], source: less });
+      }
+    }
+  });
+
+  test("a final valuation from a primary source and a maturity from the advisor on one day: the advisor's, also tomorrow and today", () => {
+    // 2031-03-03 is also the last observation of keel's schedule. On the final valuation's day it is the final valuation.
+    const edit: NoteEdit = { final: "2031-03-03", maturity: adv("2031-03-03") };
+    for (const [today, daysAway] of [["2031-03-01", 2], ["2031-03-02", 1], ["2031-03-03", 0]] as const) {
+      expect(answerOf(edit, today).next).toEqual({
+        kind: "settled",
+        date: "2031-03-03",
+        daysAway,
+        names: ["final-valuation", "maturity"],
+        source: "advisor",
+        observationMarked: false,
+        dayMarked: false,
+        sameDay: null,
+      });
     }
   });
 
@@ -273,5 +293,73 @@ describe("the order of the sources: the day's tag is the least certain of the so
     const minimal = nextDate(loadMinimal(), calendar, "2031-03-02");
     if (!minimal.ok) throw new Error("the rule gave no answer");
     expect(minimal.next).toMatchObject({ kind: "settled", date: "2031-03-03", source: "estimate" });
+  });
+});
+
+describe("the day itself of a date with one single day: nothing is open on it any more", () => {
+  const settledOn = (date: string, daysAway: number, names: string[], sameDay: unknown = null): unknown => ({
+    kind: "settled",
+    date,
+    daysAway,
+    names,
+    source: "primary",
+    observationMarked: false,
+    dayMarked: false,
+    sameDay,
+  });
+  const laterOpen = (earliest: string): unknown => ({
+    kind: "open",
+    first: { what: "later-observations", reason: { code: "input-unknown", path: "call.frequency" }, earliest },
+  });
+
+  test("later observations that keel cannot work out are over on the final valuation's day, and the maturity day is the maturity's", () => {
+    // The call frequency is unknown. The later observations end on 2030-12-01, the day before the final valuation.
+    const edit: NoteEdit = { frequency: null, final: "2030-12-02" };
+    expect(answerOf(edit, "2030-12-01").next).toEqual(laterOpen("2030-12-01"));
+    expect(answerOf(edit, "2030-12-02").next).toEqual(settledOn("2030-12-02", 0, ["final-valuation"]));
+    expect(answerOf(edit, "2031-03-02").next).toEqual(settledOn("2031-03-03", 1, ["maturity"]));
+    const onTheDay = answerOf(edit, "2031-03-03");
+    expect(onTheDay.next).toEqual(settledOn("2031-03-03", 0, ["maturity"]));
+    expect(onTheDay.dates.map((item) => item.state)).toEqual(["passed", "passed", "next"]);
+    expect(answerOf(edit, "2031-03-04").next).toEqual({ kind: "none" });
+  });
+
+  test("without a final valuation date they run up to the maturity day, and on that day itself the maturity stands", () => {
+    const edit: NoteEdit = { frequency: null };
+    expect(answerOf(edit, "2031-03-02").next).toEqual(laterOpen("2031-03-02"));
+    const onTheDay = answerOf(edit, "2031-03-03");
+    expect(onTheDay.next).toEqual(settledOn("2031-03-03", 0, ["maturity"]));
+    expect(onTheDay.dates.map((item) => item.state)).toEqual(["passed", "open", "next"]);
+    expect(answerOf(edit, "2031-03-04").next).toEqual({ kind: "none" });
+  });
+
+  test("a final valuation that the terms do not give, with one possible day left: that day stays the maturity's", () => {
+    // The last listed observation and the maturity are both on 2031-03-03, so the final valuation can only be that day.
+    const edit: NoteEdit = { listed: ["2026-09-01", "2031-03-03"] };
+    const sameDay = { what: "final-valuation", index: null, why: "missing" };
+    expect(answerOf(edit, "2031-03-02").next).toEqual(settledOn("2031-03-03", 1, ["maturity"], sameDay));
+    const onTheDay = answerOf(edit, "2031-03-03");
+    expect(onTheDay.next).toEqual(settledOn("2031-03-03", 0, ["maturity"], sameDay));
+    expect(onTheDay.dates.map((item) => item.state)).toEqual(["passed", "next", "open", "next"]);
+    expect(answerOf(edit, "2031-03-04").next).toEqual({ kind: "none" });
+  });
+
+  test("a final valuation in conflict with one candidate that fits, on the last listed observation's day: the day is settled", () => {
+    // 2026-08-03 is before the first observation, so only 2026-12-01 fits. The day has no certain name.
+    const edit: NoteEdit = { listed: ["2026-09-01", "2026-12-01"], final: { conflict: [doc("2026-08-03"), adv("2026-12-01")] } };
+    const sameDay = {
+      what: "final-valuation",
+      index: null,
+      why: "conflict",
+      days: [
+        { date: "2026-08-03", fits: false, passed: true },
+        { date: "2026-12-01", fits: true, passed: false },
+      ],
+    };
+    expect(answerOf(edit, "2026-11-30").next).toEqual(settledOn("2026-12-01", 1, [], sameDay));
+    const onTheDay = answerOf(edit, "2026-12-01");
+    expect(onTheDay.next).toEqual(settledOn("2026-12-01", 0, [], sameDay));
+    expect(onTheDay.dates.map((item) => item.state)).toEqual(["passed", "next", "open", "ahead"]);
+    expect(answerOf(edit, "2026-12-02").next).toEqual(settledOn("2031-03-03", 1552, ["maturity"]));
   });
 });

@@ -66,6 +66,20 @@ describe("the dates of the note and their states", () => {
     expect(afterwards.dates.filter((item) => item.state === "next").map(brief)).toEqual(["maturity term day 2031-03-03 primary next"]);
   });
 
+  test("the maturity is next up to its own day and on it, and passed the day after", () => {
+    const maturity = (terms: Terms, today: string): string => brief(answerOf(terms, today).dates.at(-1) as NoteDay);
+    for (const terms of [loadMinimal(), loadNote({ final: "2030-12-02" }), loadNote({ frequency: null, final: "2030-12-02" })]) {
+      expect(maturity(terms, "2031-03-02")).toBe("maturity term day 2031-03-03 primary next");
+      expect(maturity(terms, "2031-03-03")).toBe("maturity term day 2031-03-03 primary next");
+      expect(maturity(terms, "2031-03-04")).toBe("maturity term day 2031-03-03 primary passed");
+    }
+    // While later observations that keel cannot work out are still open, nothing is next. On the maturity day it is.
+    const open = loadNote({ frequency: null });
+    expect(maturity(open, "2031-03-02")).toBe("maturity term day 2031-03-03 primary ahead");
+    expect(maturity(open, "2031-03-03")).toBe("maturity term day 2031-03-03 primary next");
+    expect(maturity(open, "2031-03-04")).toBe("maturity term day 2031-03-03 primary passed");
+  });
+
   test("the cut is the day after the final valuation: an observation on that day stays, one a day later goes", () => {
     // minimal.yaml's schedule has 2027-03-01 and 2027-06-01.
     expect(answerOf(loadNote({ final: "2027-06-01" }), "2026-12-23").leftOut).toBe(15);
