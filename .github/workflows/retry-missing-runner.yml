@@ -1,0 +1,126 @@
+# Asks GitHub to try again, by itself, when a `verify` run is red only because one or more jobs
+# besides `verify` never got a runner (issue #99): up to six tries in all, tries by hand among
+# them, and GitHub may find no runner in any of them. One limit, accepted by R122.3: a try that
+# starts and fails between this job's last look at the run and its request is not counted, so a
+# seventh try is possible then (S00, Decision 9). GitHub takes this workflow from `main` and
+# starts it when an attempt of a `verify` run finishes. Whether it also does so after an attempt
+# that this job asked of it, its pages do not promise (S00, Decision 9). The job starts only at a
+# red attempt below the sixth of a run of this repository, never of a fork, and one `retry` job
+# at a time works on a run. Its one step reads the jobs of that one attempt. It asks when every
+# job but `verify` is completed and either succeeded or never got a runner, at least one never
+# got a runner, and the one job named `verify` failed at its step `Check needed jobs` and at no
+# other: each of its steps is completed and has a name, exactly one is named `Check needed jobs`
+# and that one failed, and every other one succeeded or was skipped. A job never got a runner
+# when it was cancelled with no runner id, no runner name and no steps at least 840 seconds
+# after it was created. Before it asks, it reads the run once more, and asks only if the answer
+# is this run, of `.github/workflows/verify.yml`, still at that attempt, completed and failed.
+# Then it asks once that the failed jobs run again, which keeps the successes. Anything else
+# stops it: it cancels nothing, runs nothing else again and never makes `verify` pass. A read
+# that fails, an answer that cannot be used and a refused request each fail the step. Every end
+# but a missing value prints one line, and the line of a retry only once GitHub took the request.
+# It checks out nothing and uses no action. The token can write to Actions and to nothing else.
+# No text that a contributor wrote becomes part of a command: the script takes its three values
+# from the environment, and the names of jobs and steps reach `jq` as data, which compares them
+# and prints none.
+name: retry-missing-runner
+
+on:
+  workflow_run:
+    workflows: [verify]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: retry
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6 && github.event.workflow_run.head_repository.full_name == github.repository }}
+    concurrency:
+      group: retry-missing-runner-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Retry when a job never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          : "${REPO:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}"
+          say() { echo "retry-missing-runner: attempt $RUN_ATTEMPT of run $RUN_ID: $1"; }
+          fail() { say "fail, $2"; exit "$1"; }
+          answer="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")" || fail "$?" "the job list could not be read"
+          decision="$(jq -rs '
+            def seconds: if type == "string" and (fromdateiso8601 | todateiso8601) == . then fromdateiso8601 else error("not a time") end;
+            def gate:
+              "Check needed jobs" as $step
+              | .status == "completed" and .conclusion == "failure" and (.steps | type) == "array"
+              and all(.steps[]; type == "object" and .status == "completed" and (.name | type) == "string" and .name != "")
+              and [.steps[] | select(.name == $step) | .conclusion] == ["failure"]
+              and all(.steps[] | select(.name != $step); .conclusion == "success" or .conclusion == "skipped");
+            if length != 1 then error("the answer is not one JSON document") else .[0] end
+            | if type != "object" or (.jobs | type) != "array" or (.total_count | type) != "number" or .total_count < 0 or .total_count != (.total_count | floor)
+              then error("the answer holds no job list")
+              elif any(.jobs[]; type != "object" or (.name | type) != "string" or .name == "")
+              then error("the job list holds an entry that is no job with a name")
+              else .
+              end
+            | (.jobs | length) as $count
+            | if $count == 0 then "stop, the job list is empty"
+              elif $count != .total_count then "stop, the job list holds \($count) of \(.total_count) jobs"
+              else
+                [
+                  .jobs[]
+                  | select(.name != "verify")
+                  | if .status != "completed" then "other"
+                    elif .conclusion == "success" then "succeeded"
+                    elif .conclusion == "cancelled"
+                      and (.runner_id == 0 or .runner_id == null)
+                      and (.runner_name == "" or .runner_name == null)
+                      and .steps == []
+                      and (try (((.completed_at | seconds) - (.created_at | seconds)) >= 840) catch false)
+                    then "no runner"
+                    else "other"
+                    end
+                ] as $kinds
+                | ($kinds | map(select(. == "no runner")) | length) as $missed
+                | ($kinds | map(select(. == "other")) | length) as $other
+                | [.jobs[] | select(.name == "verify")] as $gates
+                | if $other > 0 then "stop, \($other) of \($kinds | length) jobs besides verify neither succeeded nor went without a runner"
+                  elif $missed == 0 then "stop, no job besides verify went without a runner"
+                  elif ($gates | length) != 1 then "stop, the list holds \($gates | length) jobs named verify"
+                  elif $gates[0] | gate | not then "stop, verify did not fail at its step Check needed jobs alone"
+                  else "retry, \($missed) of \($kinds | length) jobs besides verify never got a runner and the rest succeeded"
+                  end
+              end
+          ' <<<"$answer")" || fail "$?" "the job list cannot be used"
+          case "$decision" in
+            "retry, "*)
+              run="$(gh api "repos/$REPO/actions/runs/$RUN_ID")" || fail "$?" "the run could not be read"
+              decision="$(jq -rs --arg id "$RUN_ID" --arg attempt "$RUN_ATTEMPT" --arg retry "$decision" '
+                if length != 1 then error("the answer is not one JSON document") else .[0] end
+                | if type != "object" then error("the answer holds no run")
+                  elif (.id | type) != "number" or (.id | tostring) != $id or .path != ".github/workflows/verify.yml"
+                  then error("the answer is not this run of verify")
+                  elif (.run_attempt | type) != "number" or (.status | type) != "string"
+                    or (has("conclusion") | not) or ((.conclusion | type) != "string" and .conclusion != null)
+                  then error("the answer holds no run")
+                  else .
+                  end
+                | if (.run_attempt | tostring) != $attempt then "stop, the run has moved on to attempt \(.run_attempt)"
+                  elif .status != "completed" then "stop, the run is no longer completed"
+                  elif .conclusion != "failure" then "stop, the run no longer ends in failure"
+                  else $retry
+                  end
+              ' <<<"$run")" || fail "$?" "the run cannot be used"
+              ;;
+          esac
+          case "$decision" in
+            "retry, "*) gh api --method POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs" >/dev/null || fail "$?" "the request was refused" ;;
+          esac
+          say "$decision"
