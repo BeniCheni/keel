@@ -64,6 +64,34 @@ the first call observation at the call frequency up to maturity; an estimated da
 **verified**. The final valuation date is a term of its own, with its own **term status**, and
 nothing infers it.
 
+**Next date**:
+The earliest of a **note**'s **observation dates**, its final valuation date and its maturity date
+that is today or later, as the terms give it or keel's schedule estimates it. keel shows it with
+its **term status** when the date is one single day, and says so when it is **not settled** or when
+the dates clash. Today counts as ahead, and no **close** is read to find it.
+
+**Possible day**:
+A day on which one of a **note**'s dates can fall, given the order that the dates keep: the day
+itself for a date with one single day, each candidate that fits for a date in conflict, and every
+day that the order leaves for a date that the terms do not give. When keel cannot work out the
+later **observation dates**, their possible days run from the day after the first observation's
+earliest possible day to the day before the final valuation's latest one. They start with that
+earliest day itself when the terms give no first observation date, and end with the maturity's
+latest possible day when the terms give no final valuation date. It is a word of the rule behind
+the **next date** and never stands on a screen.
+
+**Not settled**:
+Said of the **next date** when a date in conflict, or one that the terms do not give, has a
+**possible day** from today on and before the earliest date that is one single day. When no date is
+one single day, every possible day from today on counts. The later **observation dates** count in
+the same way when keel cannot work out their dates. keel then names what is open and shows no day
+as the next one. There are two exceptions. When the terms give no final valuation date, an
+observation date from keel's schedule still stands as the next date, with ESTIMATE, although a
+final valuation could come before it. And when such an observation is alone on the earliest single
+day, a possible day of a final valuation date in conflict counts although it has passed, because
+that observation exists only if a later candidate is right. It is a word of the rule and never
+stands on a screen.
+
 **Call**:
 The early end of a **note**: on a call observation date, a **worst-of** at or above the call level
 ends it, and it pays its principal plus its **premium**. The terms set the call level, the non-call

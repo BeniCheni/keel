@@ -6,6 +6,7 @@ import KeelCoreHost
 /// The expected rows are read from the same JSON the parity test compares with Node, never from the decoder.
 final class ScreenFromCoreTests: XCTestCase {
     private let copy = sampleCopy()
+    private let today = "2026-12-23"
 
     func testEveryValueTheCoreReturnsReachesTheScreen() throws {
         let root = Repo.root()
@@ -21,9 +22,21 @@ final class ScreenFromCoreTests: XCTestCase {
         ]
         var seen = Set<String>()
         for input in inputs {
-            let core = try object(try session.parityLine(text: input.text, file: input.file))
+            let core = try object(try session.parityLine(text: input.text, file: input.file, today: today))
             let result = try XCTUnwrap(core["result"] as? [String: Any], input.file)
-            switch try ScreenDecode.load(try session.screenJSON(text: input.text, file: input.file)) {
+            let screenJSON = try session.screenJSON(text: input.text, file: input.file, today: today)
+            // The screen gets the same next-date answer as the line that is compared with Node.
+            let screen = try object(screenJSON)
+            if result["ok"] as? Bool == true {
+                let answer = try XCTUnwrap(core["next"] as? NSDictionary, input.file)
+                XCTAssertEqual(answer["today"] as? String, today, input.file)
+                XCTAssertEqual(screen["next"] as? NSDictionary, answer, input.file)
+                seen.insert("next-date answer")
+            } else {
+                XCTAssertNil(screen["next"], input.file)
+                XCTAssertTrue(core["next"] is NSNull, input.file)
+            }
+            switch try ScreenDecode.load(screenJSON) {
             case .invalid(let diagnostics):
                 XCTAssertEqual(result["ok"] as? Bool, false, input.file)
                 let errors = try XCTUnwrap(result["errors"] as? [[String: Any]], input.file)
@@ -55,6 +68,7 @@ final class ScreenFromCoreTests: XCTestCase {
             }
         }
         XCTAssertEqual(seen, [
+            "next-date answer",
             "invalid",
             "summary below its total",
             "generated",

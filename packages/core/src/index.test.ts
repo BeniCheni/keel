@@ -14,5 +14,6 @@ test("public API lists the terms and schedule functions", () => {
     "evaluateAlerts",
     "inWindow",
     "tradingDaysAfter",
+    "nextDate",
   ]);
 });

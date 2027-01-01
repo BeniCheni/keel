@@ -3,25 +3,29 @@ import XCTest
 import KeelCoreHost
 
 final class ParityTests: XCTestCase {
+    /// Two days on which the next date of minimal.yaml differs: 2027-03-01 and 2026-09-01.
+    private let day = "2026-12-23"
+    private let otherDay = "2026-08-31"
+
     func testJavaScriptCoreMatchesTheNodeOracle() throws {
         let root = Repo.root()
         let inputs = try parityInputs(root: root)
-        let nodeEN = try nodeLines(root: root, inputs: inputs, locale: "en_US.UTF-8")
-        let nodeSV = try nodeLines(root: root, inputs: inputs, locale: "sv_SE.UTF-8")
+        let nodeEN = try nodeLines(root: root, inputs: inputs, locale: "en_US.UTF-8", today: day)
+        let nodeSV = try nodeLines(root: root, inputs: inputs, locale: "sv_SE.UTF-8", today: day)
         XCTAssertTrue(nodeEN.locale.hasPrefix("en"), nodeEN.locale)
         XCTAssertTrue(nodeSV.locale.hasPrefix("sv"), nodeSV.locale)
         XCTAssertNotEqual(nodeEN.locale, nodeSV.locale)
         let host = try hostBinary()
         let bundle = root.appendingPathComponent("apps/ios/Keel/Resources/core.js")
-        let jscEN = try hostLines(host: host, bundle: bundle, inputs: inputs, language: "en-US", region: "en_US", reversed: false)
-        let jscSV = try hostLines(host: host, bundle: bundle, inputs: inputs, language: "sv", region: "sv_SE", reversed: false)
+        let jscEN = try hostLines(host: host, bundle: bundle, inputs: inputs, language: "en-US", region: "en_US", reversed: false, today: day)
+        let jscSV = try hostLines(host: host, bundle: bundle, inputs: inputs, language: "sv", region: "sv_SE", reversed: false, today: day)
         XCTAssertTrue(jscEN.locale.hasPrefix("en"), jscEN.locale)
         XCTAssertTrue(jscSV.locale.hasPrefix("sv"), jscSV.locale)
         XCTAssertNotEqual(jscEN.locale, jscSV.locale)
         XCTAssertTrue(parityMatches(oracle: nodeEN.payload, engine: jscEN.payload), firstDifference(nodeEN.payload, jscEN.payload))
         XCTAssertTrue(parityMatches(oracle: nodeEN.payload, engine: jscSV.payload), firstDifference(nodeEN.payload, jscSV.payload))
         XCTAssertTrue(parityMatches(oracle: nodeEN.payload, engine: nodeSV.payload), firstDifference(nodeEN.payload, nodeSV.payload))
-        let reversed = try hostLines(host: host, bundle: bundle, inputs: inputs, language: "en-US", region: "en_US", reversed: true)
+        let reversed = try hostLines(host: host, bundle: bundle, inputs: inputs, language: "en-US", region: "en_US", reversed: true, today: day)
         XCTAssertTrue(reversed.locale.hasPrefix("en"), reversed.locale)
         XCTAssertTrue(parityMatches(oracle: nodeEN.payload, engine: reversed.payload), firstDifference(nodeEN.payload, reversed.payload))
         XCTAssertGreaterThan(nodeEN.payload.count, 40)
@@ -30,6 +34,87 @@ final class ParityTests: XCTestCase {
         planted[index] = planted[index] == 0x61 ? 0x62 : 0x61
         XCTAssertEqual(planted.count, nodeEN.payload.count)
         XCTAssertFalse(parityMatches(oracle: planted, engine: jscEN.payload))
+    }
+
+    /// The line that Node and the phone's JavaScript compare holds the next-date answer, for the
+    /// day both were given. A refused file has the loader's diagnostics and no answer.
+    func testTheComparedLineHoldsTheNextDateAnswerOnTwoDays() throws {
+        let root = Repo.root()
+        let inputs = try parityInputs(root: root)
+        let host = try hostBinary()
+        let bundle = root.appendingPathComponent("apps/ios/Keel/Resources/core.js")
+        var answers: [String: [String: Data]] = [:]
+        for today in [day, otherDay] {
+            let node = try nodeLines(root: root, inputs: inputs, locale: "en_US.UTF-8", today: today)
+            let jsc = try hostLines(host: host, bundle: bundle, inputs: inputs, language: "en-US", region: "en_US", reversed: false, today: today)
+            XCTAssertTrue(parityMatches(oracle: node.payload, engine: jsc.payload), firstDifference(node.payload, jsc.payload))
+            let lines = try jsc.payload.split(separator: 0x0A).map { try object(Data($0)) }
+            XCTAssertEqual(lines.count, inputs.count, today)
+            var accepted: [String] = []
+            var refused = 0
+            for line in lines.prefix(termsFileCount) {
+                let file = try XCTUnwrap(line["file"] as? String)
+                XCTAssertTrue(file.hasPrefix("fixtures/synthetic/terms/"), file)
+                let result = try XCTUnwrap(line["result"] as? [String: Any], file)
+                if result["ok"] as? Bool == true {
+                    let answer = try XCTUnwrap(line["next"] as? [String: Any], "\(file) has no next-date answer")
+                    XCTAssertEqual(answer["ok"] as? Bool, true, file)
+                    XCTAssertEqual(answer["today"] as? String, today, file)
+                    let next = try XCTUnwrap(answer["next"] as? [String: Any], file)
+                    XCTAssertNotNil(answer["call"] as? [String: Any], file)
+                    XCTAssertNotNil(answer["dates"] as? [[String: Any]], file)
+                    answers[file, default: [:]][today] = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
+                    accepted.append(file)
+                } else {
+                    let errors = try XCTUnwrap(result["errors"] as? [[String: Any]], file)
+                    XCTAssertFalse(errors.isEmpty, file)
+                    XCTAssertTrue(line["next"] is NSNull, "\(file) is refused and has a next-date answer")
+                    XCTAssertTrue(line["summary"] is NSNull, file)
+                    XCTAssertTrue(line["schedule"] is NSNull, file)
+                    refused += 1
+                }
+            }
+            XCTAssertEqual(accepted, validTermsFiles.map { "fixtures/synthetic/terms/valid/\($0)" }, today)
+            XCTAssertEqual(refused, 31, today)
+            print("S92-PARITY today=\(today) accepted=\(accepted.count) refused=\(refused) lines=\(lines.count)")
+        }
+        let minimal = try XCTUnwrap(answers["fixtures/synthetic/terms/valid/minimal.yaml"])
+        XCTAssertNotEqual(try XCTUnwrap(minimal[day]), try XCTUnwrap(minimal[otherDay]))
+        XCTAssertEqual(answers.count, 4)
+    }
+
+    /// With another day the phone's line is another line: the two are compared on one day.
+    func testALineForAnotherDayDoesNotMatch() throws {
+        let root = Repo.root()
+        let inputs = try parityInputs(root: root)
+        let bundle = root.appendingPathComponent("apps/ios/Keel/Resources/core.js")
+        let node = try nodeLines(root: root, inputs: inputs, locale: "en_US.UTF-8", today: day)
+        let jsc = try hostLines(host: try hostBinary(), bundle: bundle, inputs: inputs, language: "en-US", region: "en_US", reversed: false, today: otherDay)
+        XCTAssertFalse(parityMatches(oracle: node.payload, engine: jsc.payload))
+        XCTAssertNotEqual(firstDifference(node.payload, jsc.payload), "no difference")
+    }
+
+    func testTheHostRefusesToCompareWithoutADay() throws {
+        let root = Repo.root()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("keel-inputs-\(UUID().uuidString).json")
+        try JSONSerialization.data(withJSONObject: [[String: String]]()).write(to: file)
+        let process = Process()
+        process.executableURL = try hostBinary()
+        process.arguments = ["parity", "--bundle", root.appendingPathComponent("apps/ios/Keel/Resources/core.js").path, "--inputs", file.path]
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 2)
+        let oracle = Process()
+        oracle.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        oracle.arguments = ["node", "apps/ios/bundle/oracle.mjs", root.path, file.path]
+        oracle.currentDirectoryURL = root
+        oracle.standardOutput = Pipe()
+        oracle.standardError = Pipe()
+        try oracle.run()
+        oracle.waitUntilExit()
+        XCTAssertEqual(oracle.terminationStatus, 2)
     }
 
     func testParityComparesBytesNotCanonicallyEquivalentText() {
@@ -46,7 +131,7 @@ final class ParityTests: XCTestCase {
         let minimal = String(decoding: try ByteRead.data(from: root.appendingPathComponent("fixtures/synthetic/terms/valid/minimal.yaml")), as: UTF8.self)
         let tie = try TieInput.text(from: minimal)
         let inputs = [["file": TieInput.file, "text": tie]]
-        let node = try nodeLines(root: root, inputs: inputs, locale: "en_US.UTF-8")
+        let node = try nodeLines(root: root, inputs: inputs, locale: "en_US.UTF-8", today: day)
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("keel-localecompare-\(UUID().uuidString).js")
         let build = Process()
         build.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -64,7 +149,7 @@ final class ParityTests: XCTestCase {
         XCTAssertEqual(build.terminationStatus, 0)
         let built = String(decoding: try ByteRead.data(from: scratch), as: UTF8.self)
         XCTAssertTrue(built.contains("localeCompare"))
-        let host = try hostLines(host: try hostBinary(), bundle: scratch, inputs: inputs, language: "en-US", region: "en_US", reversed: true)
+        let host = try hostLines(host: try hostBinary(), bundle: scratch, inputs: inputs, language: "en-US", region: "en_US", reversed: true, today: day)
         XCTAssertNotEqual(host.payload, node.payload)
         XCTAssertTrue(String(decoding: host.payload, as: UTF8.self).contains(TieInput.file))
     }
@@ -86,7 +171,15 @@ final class ParityTests: XCTestCase {
         }
         return "no difference"
     }
+
+    private func object(_ json: Data) throws -> [String: Any] {
+        try XCTUnwrap(try JSONSerialization.jsonObject(with: json) as? [String: Any])
+    }
 }
+
+/// The terms files under fixtures/synthetic/terms: the 33 of S91 and the two of S92.
+private let termsFileCount = 35
+private let validTermsFiles = ["example-autocall.yaml", "minimal.yaml", "next-far.yaml", "next-two-dates.yaml"]
 
 private struct EngineLines {
     var locale: String
@@ -102,7 +195,10 @@ private func parityInputs(root: URL) throws -> [[String: String]] {
         if url.pathExtension == "yaml" || url.pathExtension == "yml" { files.append(url) }
     }
     files.sort { $0.path < $1.path }
-    XCTAssertEqual(files.count, 33)
+    XCTAssertEqual(files.count, termsFileCount)
+    let names = files.map { $0.path.replacingOccurrences(of: terms.path + "/", with: "") }
+    XCTAssertEqual(names.filter { $0.hasPrefix("valid/") }, validTermsFiles.map { "valid/\($0)" })
+    XCTAssertEqual(names.filter { $0.hasPrefix("invalid/") }.count, 31)
     for url in files {
         let text = String(decoding: try ByteRead.data(from: url), as: UTF8.self)
         let file = url.path.replacingOccurrences(of: root.path + "/", with: "")
@@ -158,12 +254,12 @@ func dated(_ minimal: String, first: String, maturity: String) -> String {
         .replacingOccurrences(of: "value: \"quarterly\"", with: "value: \"monthly\"")
 }
 
-private func nodeLines(root: URL, inputs: [[String: String]], locale: String) throws -> EngineLines {
+private func nodeLines(root: URL, inputs: [[String: String]], locale: String, today: String) throws -> EngineLines {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("keel-inputs-\(UUID().uuidString).json")
     try JSONSerialization.data(withJSONObject: inputs).write(to: file)
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["node", "apps/ios/bundle/oracle.mjs", root.path, file.path]
+    process.arguments = ["node", "apps/ios/bundle/oracle.mjs", root.path, file.path, today]
     process.currentDirectoryURL = root
     var env = ProcessInfo.processInfo.environment
     env["LC_ALL"] = locale
@@ -172,12 +268,12 @@ private func nodeLines(root: URL, inputs: [[String: String]], locale: String) th
     return try collected(process)
 }
 
-private func hostLines(host: URL, bundle: URL, inputs: [[String: String]], language: String, region: String, reversed: Bool) throws -> EngineLines {
+private func hostLines(host: URL, bundle: URL, inputs: [[String: String]], language: String, region: String, reversed: Bool, today: String) throws -> EngineLines {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("keel-inputs-\(UUID().uuidString).json")
     try JSONSerialization.data(withJSONObject: inputs).write(to: file)
     let process = Process()
     process.executableURL = host
-    var arguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", region, "parity", "--bundle", bundle.path, "--inputs", file.path]
+    var arguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", region, "parity", "--bundle", bundle.path, "--inputs", file.path, "--today", today]
     if reversed { arguments.append("--reversed") }
     process.arguments = arguments
     return try collected(process)
@@ -206,7 +302,7 @@ private func collected(_ process: Process) throws -> EngineLines {
     return EngineLines(locale: locale, payload: Data(stdout[stdout.index(after: newline)...]))
 }
 
-private func hostBinary() throws -> URL {
+func hostBinary() throws -> URL {
     let build = Repo.root().appendingPathComponent("apps/ios/KeelCoreHost/.build")
     guard let enumerator = FileManager.default.enumerator(at: build, includingPropertiesForKeys: [.isExecutableKey]) else {
         throw TestError.missing

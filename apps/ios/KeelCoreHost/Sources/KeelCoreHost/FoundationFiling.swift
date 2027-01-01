@@ -23,8 +23,11 @@ public final class FoundationFiling: SnapshotFiling {
         // Foundation caches resource values on a URL after it has been queried.
         let fresh = URL(fileURLWithPath: url.path)
         let values = try fresh.resourceValues(forKeys: [.fileProtectionKey, .isExcludedFromBackupKey])
-        let protection = values.fileProtection == .complete ? "complete" : (values.fileProtection?.rawValue ?? "missing")
-        return FileSeal(protection: protection, excludedFromBackup: values.isExcludedFromBackup ?? false)
+        return try FileSeal.read(
+            protection: values.fileProtection?.rawValue,
+            complete: URLFileProtection.complete.rawValue,
+            excluded: values.isExcludedFromBackup
+        )
     }
 
     public func replace(temporary: URL, active: URL, step: StorageStep) throws {

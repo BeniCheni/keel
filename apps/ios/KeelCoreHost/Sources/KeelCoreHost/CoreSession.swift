@@ -51,22 +51,23 @@ public final class CoreSession {
         try evalString("keelLocale()")
     }
 
-    public func parityLine(text: String, file: String) throws -> String {
-        try call("keelParityLine", text, file)
+    /// `today` is the New York day as year, month and day. The core reads no clock.
+    public func parityLine(text: String, file: String, today: String) throws -> String {
+        try call("keelParityLine", [text, file, today])
     }
 
     public func timeLine(text: String, file: String) throws -> String {
-        try call("keelTimeLine", text, file)
+        try call("keelTimeLine", [text, file])
     }
 
-    public func screenJSON(text: String, file: String) throws -> String {
-        try call("keelScreen", text, file)
+    public func screenJSON(text: String, file: String, today: String) throws -> String {
+        try call("keelScreen", [text, file, today])
     }
 
-    private func call(_ name: String, _ text: String, _ file: String) throws -> String {
+    private func call(_ name: String, _ arguments: [String]) throws -> String {
         context.exception = nil
         let function = context.objectForKeyedSubscript(name)
-        let value = function?.call(withArguments: [text, file])
+        let value = function?.call(withArguments: arguments)
         if context.exception != nil {
             context.exception = nil
             throw CoreError.exception
@@ -137,16 +138,18 @@ public final class CoreSession {
       if (result && result.ok) line.summary = KeelCore.verificationSummary(result.terms);
       return JSON.stringify(line);
     }
-    function keelParityLine(text, file) {
+    function keelParityLine(text, file, today) {
       const result = KeelCore.loadTerms(text, file);
-      const line = { file: file, result: result, summary: null, schedule: null };
+      const line = { file: file, result: result, summary: null, schedule: null, next: null };
       if (result && result.ok) {
+        const calendar = KeelCore.nyseRulesCalendar();
         line.summary = KeelCore.verificationSummary(result.terms);
-        line.schedule = KeelCore.observationSchedule(result.terms, KeelCore.nyseRulesCalendar());
+        line.schedule = KeelCore.observationSchedule(result.terms, calendar);
+        line.next = KeelCore.nextDate(result.terms, calendar, today);
       }
       return JSON.stringify(line);
     }
-    function keelScreen(text, file) {
+    function keelScreen(text, file, today) {
       let result;
       try {
         result = KeelCore.loadTerms(text, file);
@@ -159,10 +162,12 @@ public final class CoreSession {
         }) : [];
         return JSON.stringify({ ok: false, errors: errors });
       }
+      const calendar = KeelCore.nyseRulesCalendar();
       return JSON.stringify({
         ok: true,
         summary: KeelCore.verificationSummary(result.terms),
-        schedule: KeelCore.observationSchedule(result.terms, KeelCore.nyseRulesCalendar())
+        schedule: KeelCore.observationSchedule(result.terms, calendar),
+        next: KeelCore.nextDate(result.terms, calendar, today)
       });
     }
     function keelLocale() {
