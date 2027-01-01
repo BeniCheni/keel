@@ -63,13 +63,17 @@ function allowedByReadBack(item, review, pass, config) {
   return !all.slice(0, all.indexOf(named)).some((event) => (event.record.findings ?? []).some(({ id }) => id === item.finding));
 }
 
-/** The two checks that run before anyone reads new commits, at the moment before one record. */
-async function preflight(review, event, context) {
+/**
+ * The two checks that run before anyone reads new commits, at the moment before one record. `ran` counts the
+ * preflights: one more here, once both checks have answered, so that one that was not run is not counted.
+ */
+async function preflight(review, event, context, ran = { count: 0 }) {
   const point = review.at(event.before);
   const validator = validateRework(review, event.before, context);
   const check = await runCheck(context.config, point);
   const fails = check.items.filter((item) => item.severity === "fail");
   const allowed = fails.filter((item) => allowedByReadBack(item, review, event.pass, context.config));
+  ran.count += 1;
   return { validator, check, allowed, stopping: fails.filter((item) => !allowed.includes(item)) };
 }
 
@@ -155,15 +159,17 @@ export async function judgeReadBack(item, context) {
   const label = `read-back ${item.id}: ${item.title}`;
   const wrong = [];
   const allowedAt = [];
-  let preflights = 0;
+  // The preflights that were run. `preflight` counts each one itself, and the review's records say how many are owed.
+  const ran = { count: 0 };
+  const takesOne = (event) => PREFLIGHT.includes(event.pass) || (event.pass === "1" && event.reread);
+  // The records that went all the way: validated, posted and read back. Counted here, where each is, and not taken from the review.
+  let replayed = 0;
   let threw = false;
   try {
     for (const event of records(review)) {
       const what = `Pass ${event.pass} (comment ${event.comment.id})`;
-      const fresh = event.pass === "1" && event.reread;
-      if (PREFLIGHT.includes(event.pass) || fresh) {
-        preflights += 1;
-        const before = await preflight(review, event, context);
+      if (takesOne(event)) {
+        const before = await preflight(review, event, context, ran);
         if (!before.validator.ok) wrong.push(`before ${what} the validator refuses for ${reasonIds(before.validator).join(", ")}`);
         if (before.stopping.length) wrong.push(`before ${what} check prints ${list(unique(before.stopping.map(({ rule }) => rule)), "FAIL")}`);
         if (before.allowed.length) allowedAt.push(`before ${what}`);
@@ -175,6 +181,7 @@ export async function judgeReadBack(item, context) {
       const naming = fails.filter((entry) => entry.comment === event.url);
       if (naming.length) wrong.push(`right after ${what}, ${list(unique(naming.map(({ rule }) => rule)), "FAIL")} names it`);
       if (event.pass === "2.5" && fails.length) wrong.push(`right after ${what} check prints ${list(unique(fails.map(({ rule }) => rule)), "FAIL")}`);
+      replayed += 1;
     }
     if (Boolean(item.allowed) !== allowedAt.length > 0) {
       wrong.push(item.allowed ? "no preflight meets the FAIL that Read-back allows" : `the FAIL that Read-back allows turns up ${allowedAt.join(" and ")}`);
@@ -185,7 +192,10 @@ export async function judgeReadBack(item, context) {
     wrong.push(`error: ${error.message}`);
   }
   const count = records(review).length;
-  const expected = `${count} records, each accepted by the validator and named by no FAIL once posted; no FAIL after a Pass 2.5 record; ${preflights} preflights, ${
+  if (replayed !== count) wrong.push(`${replayed} of the review's ${count} records were validated and read back`);
+  const owed = records(review).filter(takesOne).length;
+  if (ran.count !== owed) wrong.push(`${ran.count} of the ${owed} preflights that the review's records take were run`);
+  const expected = `${replayed} records, each accepted by the validator and named by no FAIL once posted; no FAIL after a Pass 2.5 record; ${ran.count} preflights, ${
     item.allowed ? `with the one FAIL that Read-back allows ${allowedAt.join(" and ")}` : "none with a FAIL"
   }`;
   return [{ ok: wrong.length === 0, label, expected, got: wrong.join("; "), output: "", ...(threw ? { threw } : {}) }];

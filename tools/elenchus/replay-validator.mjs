@@ -16,14 +16,16 @@
  * three. `chain-commits` reads three lists for one record, and is held at every place of each
  * where the record owes one, two, three or four commits: each owed commit left out alone, a
  * commit that is not owed listed at each place, and the record's first commit listed again at
- * each later place. Each of the three links between four records and each of three earlier
+ * each later place. One record owes none and lists `main`'s own, alone. Each of the three links between four records and each of three earlier
  * comments is held alone, and among the findings or fields of one record the bad one is first,
  * in the middle and last.
  * And a rule about one field does not depend on the value of another: every comment that needs no
  * Git is judged again with one other field moved to another good value (GOOD_VALUES), and has to
  * be judged as it was. The comments on made-up commits are not judged again that way: for them
  * the model and the effort have cases of their own, each side wrong alone with the other field
- * reported and not, as every pass has.
+ * reported and not, as every pass has. The Pass 1.7 record under check also has the other vendor's
+ * value on one side alone, with one of the builder's own on the other: a model on either build, and
+ * on a Codex build the effort that only Claude lists.
  *
  * A result is held to more than its reasons: its `ok`, which is all the command reads before it
  * prints `ok`, is true where it names no reason and nowhere else, for every comment.
@@ -680,6 +682,16 @@ export function validatorCases(config, repo) {
     chain("the Pass 1.7 record under check with another PR's number", g, ["pr"], { two: (record) => { record.pr += 1; } });
     chain("the Pass 1.7 record under check with a runtime .elenchus.json does not list", g, ["chain-runtime", "runtime"], { two: set("runtime", "Claude Desktop") });
     chain("the Pass 1.7 record under check with the builder's runtime in lower case", g, ["chain-runtime", "runtime"], { two: (record) => { record.runtime = record.runtime.toLowerCase(); } });
+    // The other vendor's value on one side alone. The cases above that give the record under check the other vendor's model
+    // give it on both sides, and the ones with one side wrong alone use a value that no vendor lists. So a rule that, on
+    // Pass 1.7, looked one side up among both vendors' lists would pass them all. Only Claude lists the effort medium,
+    // so only a Codex build has an effort that is the other vendor's alone.
+    chain("the Pass 1.7 record under check with the other vendor's model requested, observed as one of the builder's", g, ["model"], { two: set("model.requested", seatOf(other).model) });
+    chain("the Pass 1.7 record under check with the other vendor's model observed, requested as one of the builder's", g, ["model"], { two: set("model.observed", seatOf(other).model) });
+    if (build === "codex") {
+      chain("the Pass 1.7 record under check with an effort listed only for the other vendor requested, observed as one of the builder's", g, ["effort"], { two: set("effort.requested", "medium") });
+      chain("the Pass 1.7 record under check with an effort listed only for the other vendor observed, requested as one of the builder's", g, ["effort"], { two: set("effort.observed", "medium") });
+    }
     chain("the Pass 1.7 comment under check with a second json block before its record's", g, ["one-block"], { comments: [bent(g.one), `\`\`\`json\n{}\n\`\`\`\n\n${bent(g.two)}`] });
     chain("the Pass 1.7 record under check written as a schema 1.1 record", g, ["schema"], { two: (record) => { record.schema_version = "1.1"; } });
 
@@ -828,6 +840,10 @@ export function validatorCases(config, repo) {
       for (let at = 0; at <= count; at += 1) chain(`one record of ${count}, main's own commit listed at place ${at + 1}`, g, ["chain-commits"], withOne(g.review.main, at));
       for (let at = 1; at <= count; at += 1) chain(`one record of ${count}, its first commit listed again at place ${at + 1}`, g, ["chain-commits"], withOne(g.f1, at));
     }
+    // And a record that owes none: its two SHAs are one commit, and it lists main's own. Every case above owes a commit
+    // or lists two, so a rule that passed over a commit that is not owed, where the record owes none or lists one
+    // alone, would pass them all.
+    chain("one record that owes no commit and lists main's own", g, ["chain-commits"], { comments: [span(g.one, g.first, g.first, g.review.main)], head: g.first });
     // The same for four commits, by the place of the commit among those Git prints, and main's own commit first, in the middle and last.
     const owed = [["f3", "first"], ["f2", "second"], ["merge", "third"], ["f1", "last"]];
     for (const [name, place] of owed) {
@@ -1155,12 +1171,14 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
     lines.push(judge(item));
     if (untilFirst && !lines.at(-1).ok && !lines.at(-1).threw) return lines;
   }
-  // Each comment that needs no Git, judged again with one other field moved to another good value.
+  // Each comment that needs no Git, judged again with one other field moved to another good value. They are counted as
+  // each is judged: the line prints that count, and it differs where the count is not the number of comments to judge.
   const crossed = cases.filter(only).flatMap((item) => item.cross?.() ?? []);
   for (const { name } of cases.filter(only).some((item) => item.cross) ? GOOD_VALUES : []) {
     const moved = crossed.filter(({ value }) => value === name);
     const wrong = [];
     let thrown = 0;
+    let judged = 0;
     for (const { label, expect, run } of moved) {
       const wanted = unique(expect);
       let got;
@@ -1173,18 +1191,23 @@ export function judgeValidator(cases, using, validator = shipped, only = () => t
         thrown += 1;
         wrong.push(`${label}: error: ${error.message}`);
         continue;
+      } finally {
+        // Once for each comment, whether its run returned or threw.
+        judged += 1;
       }
       if (!same(got, wanted)) wrong.push(`${label}: ${got.length ? `refused for ${got.join(", ")}` : "accepted"}, not ${wanted.length ? `refused for ${wanted.join(", ")}` : "accepted"}`);
       for (const text of said) wrong.push(`${label}: ${text}`);
     }
+    if (judged !== moved.length) wrong.push(`${judged} of the ${moved.length} comments that take this value were judged`);
     lines.push({
       ok: moved.length > 0 && wrong.length === 0,
       label: `validator: the comments that need no Git, each judged again with ${name}, where that moves a field its own case leaves alone`,
-      expected: `${moved.length} comments, each accepted or refused for the same reasons as before, with ok true only where it names no reason`,
+      expected: `${judged} comments, each accepted or refused for the same reasons as before, with ok true only where it names no reason`,
       got: moved.length ? `${wrong.length} differ` : "no comment takes this value",
       output: wrong.join("\n"),
       // Marked only where every comment that differs does so because the run threw.
       ...(thrown > 0 && thrown === wrong.length ? { threw: true } : {}),
+      judgedAgain: judged,
     });
   }
   for (const { what, argv, taken } of argumentCases(cases)) {
@@ -1251,7 +1274,6 @@ export function sequences(config, repo, build, using = CONDITIONS) {
   }
   const result = { nodes: nodes.length, shapes: shapes.length, tried: 0, passed: 0, leftOut: [] };
   const attempt = (sequence) => {
-    result.tried += 1;
     const verdict = validate(
       {
         text: sequence.at(-1).text,
@@ -1264,6 +1286,8 @@ export function sequences(config, repo, build, using = CONDITIONS) {
       },
       { config, git: repo.git, conditions: using },
     );
+    // Counted here, once the validator has answered: a sequence that it was not asked about is not one that was tried.
+    result.tried += 1;
     if (!verdict.ok) return;
     result.passed += 1;
     const standing = sequence.filter((entry, index) => !sequence.slice(index + 1).some((later) => later.from === entry.from && later.to === entry.to));

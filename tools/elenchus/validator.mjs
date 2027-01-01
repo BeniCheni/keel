@@ -22,10 +22,11 @@
  * That is what it guarantees, and no more. The other names of the caller's environment reach that
  * Git, and it trusts what they lead to without a check: `PATH`, which says which `git` runs, and
  * `HOME` and `XDG_CONFIG_HOME`, which say where the seat's own Git settings are. So it trusts
- * that `git`; those settings, and the system-wide ones unless `GIT_CONFIG_NOSYSTEM` is set, but
- * for the few that every call here sets itself (GIT_OPTIONS); `origin/main` as last fetched; and
- * the clone's own objects as Git reads them. A program named `git` that stands before the real
- * one on `PATH` answers in its place, and a setting that Git cannot read makes every call fail.
+ * that `git`; those settings, and the system-wide ones unless `GIT_CONFIG_NOSYSTEM` is set to a
+ * true value, such as `1`, but for the few that every call here sets itself (GIT_OPTIONS);
+ * `origin/main` as last fetched; and the clone's own objects as Git reads them. A program named
+ * `git` that stands before the real one on `PATH` answers in its place, and a setting that Git
+ * cannot read makes every call fail.
  */
 import { spawnSync } from "node:child_process";
 import { devNull } from "node:os";

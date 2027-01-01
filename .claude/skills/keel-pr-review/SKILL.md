@@ -99,7 +99,7 @@ List out-of-scope findings in the comment with a one-line reason and a rough siz
    - Fast-track changes review depth only, never who merges or which gate clauses apply.
    - Otherwise escalate with questions answerable in one word, plus the handoff block.
 
-Handoff block (one fenced block, paste-ready): the merge command with the pinned SHA and squash message. Every `Co-authored-by:` trailer is spelled out in full as literal text (name and address): every commit author, resolved in the reviewed clone from `git log --format='%an <%ae>' origin/main..<head>`, plus every vendor that gave a review pass or a records cold read on the PR, taken from the review comments and briefs and written with that vendor's commit identity from `AGENTS.md` hard rule 10. Never fill a trailer by shell substitution at merge time: the merging clone may not have the commit, which is how PR #3's squash got an empty Cursor trailer. Then: for a release, the annotated tag and push commands; `git pull`; and the three green checks (`pnpm install --frozen-lockfile`, `pnpm verify`, demo mode starts with zero outbound requests).
+Handoff block (one fenced block, paste-ready): the merge command with the pinned SHA and squash message. Every `Co-authored-by:` trailer is spelled out in full as literal text (name and address): every commit author, resolved in the reviewed clone from `git log --format='%an <%ae>' origin/main..<head>`, plus every vendor that gave a review pass or a records cold read on the PR, taken from the review comments and briefs and written with that vendor's commit identity from `AGENTS.md` hard rule 10. Never fill a trailer by shell substitution at merge time: the merging clone may not have the commit, which is how PR #3's squash got an empty Cursor trailer. Then: for a release, the annotated tag and push commands; `git pull`; and the three green checks (`pnpm install --frozen-lockfile`, `pnpm verify`, demo mode starts with zero outbound requests). On a PR that posts the full set of records (section 7), the block opens by saying to paste it after Pass 3's record is up.
 
 ### Records
 
@@ -114,10 +114,10 @@ elenchus checks keel's seat records against `.elenchus.json`. `tools/elenchus/` 
 | 0 | PM | Once the Pass 0 brief is written. A short comment that carries only the record, in fixed words: `findings` is empty, the verdict is `brief delivered`, and no optional field but `posted_by` and `reread` is given. Nothing from the brief goes in it, because every later seat can read it |
 | 1 | Reviewer | At the end of its review comment, after its own read. Gives `coverage` |
 | 1.5 | PM | Once the Pass 1.5 brief is written. As Pass 0 |
-| 1.7 | Builder; on a spec PR, the PM, who wrote it | When the round's last fix commit is green and before any cold read of it starts. Its `input_sha` is where the last Pass 1.7 record ended, or Pass 1's head in the first round. `commits` lists every commit since then that is not on `main`, the merge commit included if `main` was merged in. If the brief routes no rework, the list is empty |
+| 1.7 | Builder; on a spec PR, the PM, who wrote it | When the round's last fix commit is green and before any cold read of it starts. Its `input_sha` is where the last Pass 1.7 record ended, or Pass 1's head in the first round. `commits` lists every commit since then that is not on `main`, the merge commit included if `main` was merged in. If the brief routes no rework, the list is empty. The verdict is `rework recorded` |
 | 2 | Adjudicator | At the end of its review comment. `commits` is empty. The commits it read go in the comment |
 | 2.5 | Synthesis | At the end of its comment. Gives `coverage`; `commits` is empty |
-| 3 | PM, for Beni | After Beni rules and before he merges. The comment quotes his words with their date. `findings` gives each id the severity and status he ruled |
+| 3 | PM, for Beni | After Beni rules and before he merges. The comment quotes his words with their date. `findings` gives each id the severity and status he ruled. The verdict is `ruled` |
 
 **What goes in a record.**
 
@@ -179,4 +179,4 @@ These apply to whichever seat holds Pass 2: Codex on a Claude-built PR, or the s
 
 ## 10. Retro
 
-Put two lines just before the seat record in every comment: what this method caught, and what it missed or wasted. Mark each lesson in them *check* or *standard*. A mechanical lesson becomes a check: a test, a lint rule or a workflow step. A judgement lesson becomes a standard: written text. When in doubt, it becomes a check. The mark says what the lesson becomes when it is taken up; it does not take it up. Changes to this skill ride in the same PR only if Beni rules them in; otherwise list them under Deliberately not done, and the PM appends them to the ideas note.
+Put two lines just before the seat record in every comment that carries one, but those of Passes 0 and 1.5: what this method caught, and what it missed or wasted. A comment without a record needs none. Mark each lesson in them *check* or *standard*. A mechanical lesson becomes a check: a test, a lint rule or a workflow step. A judgement lesson becomes a standard: written text. When in doubt, it becomes a check. The mark says what the lesson becomes when it is taken up; it does not take it up. Changes to this skill ride in the same PR only if Beni rules them in; otherwise list them under Deliberately not done, and the PM appends them to the ideas note.

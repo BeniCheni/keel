@@ -6,7 +6,8 @@
  * script of builtins that prints the answers the made-up GitHub gave and fails on anything else.
  *
  * `validate.mjs`, given each validator comment as a file, has to exit 0 or 1 and name the reasons
- * the in-process run named. The command asks the repository of the clone it sits in and takes no
+ * the in-process run named. Where it refuses, every line it prints has to be a refusal, and a run
+ * that exits 1 and writes to its error stream is one that died. The command asks the repository of the clone it sits in and takes no
  * other, so the one that is run is a copy, byte for byte, in the temporary clone
  * (made-up-repo.mjs), whose `.git` names the made-up repository. Every run starts in another
  * folder, a clone of the second repository, and under an environment with nothing of the
@@ -26,6 +27,10 @@
  * has to exit 2 with one line, as for arguments it cannot use: exit 1 is for a refused record,
  * and no record was checked. The same copy with keel's own configuration has to accept a good
  * comment, so that the exit 2 is the configuration's doing and not the copy's.
+ *
+ * Each of the four counts its comparisons where it makes them, by what the comparison holds, into
+ * the `counts` it is given (`tallied`). The plain run prints those counts in the four lines, so a
+ * comparison that is no longer made, or made for fewer runs, changes its line.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -39,6 +44,11 @@ import { CONDITIONS } from "./validator.mjs";
 const source = join(repoRoot, "tools", "elenchus");
 const guard = () => (process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {});
 const sorted = (values) => [...new Set(values)].sort();
+/** Counts a comparison where it is made: one more under `what` in `counts`, and whether it held. */
+export const tallied = (counts) => (what, held) => {
+  counts[what] = (counts[what] ?? 0) + 1;
+  return held;
+};
 
 const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
@@ -63,7 +73,8 @@ function standIn(dir, seen) {
 }
 
 /** Returns what differs between the command and the in-process run for one case, as text lines. */
-export async function crossCheck(item, { config, repo }, index) {
+export async function crossCheck(item, { config, repo }, index, counts = {}) {
+  const held = tallied(counts);
   const point = item.review.at();
   const wrong = [];
   for (const [command, run] of [["check", runCheck], ["status", runStatus]]) {
@@ -77,8 +88,8 @@ export async function crossCheck(item, { config, repo }, index) {
       encoding: "utf8",
     });
     if (ran.error) wrong.push(`${command}: ${ran.error.message}`);
-    else if (ran.status !== inProcess.exit) wrong.push(`${command} exits ${ran.status}, not ${inProcess.exit}: ${ran.stderr.trim()}`);
-    else if (ran.stdout !== inProcess.text) wrong.push(`${command} prints something else:\n${ran.stdout}`);
+    else if (!held(`${command}: its exit code`, ran.status === inProcess.exit)) wrong.push(`${command} exits ${ran.status}, not ${inProcess.exit}: ${ran.stderr.trim()}`);
+    else if (!held(`${command}: what it prints`, ran.stdout === inProcess.text)) wrong.push(`${command} prints something else:\n${ran.stdout}`);
   }
   return wrong;
 }
@@ -105,13 +116,18 @@ export function toolCopy(root, { configuration = readFileSync(join(repoRoot, ".e
  * Returns what differs between `validate.mjs` run as a command and the in-process run, as text
  * lines (`wrong`), and how many of those lines are there because the command died (`died`): it
  * did not start, a signal ended it, it left with a code that is none of its three, or it left
- * with 1, named no reason and wrote to its error stream, which is how Node ends a script that
- * throws. With `changed`,
- * `{ root, validator }`, the copy that is run is one in a clone of its own with that text for
+ * with 1 and wrote anything at all to its error stream, white space included, which is how Node
+ * ends a script that throws, whatever it printed before that. Where the command refuses a record,
+ * every line it prints has to be a refusal. With `changed`, `{ root, validator }`, the copy that is
+ * run is one in a clone of its own with that text for
  * `validator.mjs`, on the cases that need no second copy and only up to the first that differs,
- * and the misuses of the arguments are left out.
+ * and the misuses of the arguments are left out. Each comparison is counted in `counts`, under the
+ * kind of run it is made for: a comment, one judged again and accepted, one judged again and
+ * refused, and a misuse. The error stream is asked about, and counted, only for the runs that
+ * exit 1.
  */
-export function crossCheckValidator(cases, repo, changed = null) {
+export function crossCheckValidator(cases, repo, changed = null, counts = {}) {
+  const held = tallied(counts);
   const wrong = [];
   let died = 0;
   const dir = join(repo.root, "comments");
@@ -131,15 +147,27 @@ export function crossCheckValidator(cases, repo, changed = null) {
     writeFileSync(path, text);
     return path;
   };
-  /** What a run of the command says other than the reasons named in process, as text lines: its exit code, the reasons it prints, and its `ok` line. */
-  const told = (label, ran, named, input) => {
-    const refused = sorted(ran.stdout?.split("\n").filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))) ?? []);
+  /**
+   * What a run of the command says other than the reasons named in process, as text lines: its exit code, the reasons it
+   * prints, its `ok` line, and where it refuses, every line it prints, each of which is a refusal.
+   */
+  const told = (label, ran, named, input, of = "a comment") => {
+    const printed = ran.stdout?.split("\n") ?? [];
+    const refused = sorted(printed.filter((line) => line.startsWith("refused ")).map((line) => line.slice("refused ".length, line.indexOf(":"))));
     const exit = named.length ? 1 : 0;
-    if (ran.error || ![0, 1, 2].includes(ran.status) || (ran.status === 1 && refused.length === 0 && ran.stderr.trim() !== "")) died += 1;
+    // The command writes to its error stream only where it exits 2. A run that exits 1 and wrote anything there, white space
+    // included, is a script that threw, whatever it printed first: it died, and it is a difference even where the reasons it
+    // got to print are the right ones.
+    const threw = ran.status === 1 && ran.stderr !== "";
+    if (ran.error || ![0, 1, 2].includes(ran.status) || threw) died += 1;
     if (ran.error) return [`${label}: ${ran.error.message}`];
-    if (ran.status !== exit) return [`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`];
-    if (refused.join(" ") !== named.join(" ")) return [`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`];
-    if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) return [`${label}: prints something else:\n${ran.stdout}`];
+    if (ran.status === 1 && !held(`${of}: an error stream with nothing on it where it exits 1`, !threw)) return [`${label}: exits 1 and writes to its error stream, as a script that throws does: ${ran.stderr.trim().split("\n")[0] || "white space alone"}`];
+    if (!held(`${of}: its exit code`, ran.status === exit)) return [`${label}: exits ${ran.status}, not ${exit}: ${ran.stderr.trim()}`];
+    if (!held(`${of}: the reasons it names`, refused.join(" ") === named.join(" "))) return [`${label}: names ${refused.join(", ") || "no reason"}, not ${named.join(", ") || "none"}`];
+    // An `ok` line before the refusals or after them would tell a seat that reads one line that the record passed.
+    const beside = printed.filter((line, index) => !line.startsWith("refused ") && !(line === "" && index === printed.length - 1));
+    if (exit === 1 && !held(`${of}: no line but refusals where it refuses`, beside.length === 0)) return [`${label}: exits 1 and prints ${beside.length} lines that are no refusal, the first of them: ${beside[0] || "an empty line"}`];
+    if (exit === 0 && !held(`${of}: its ok line and no other where it accepts`, ran.stdout === `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`)) return [`${label}: prints something else:\n${ran.stdout}`];
     return [];
   };
   for (const [index, { label, input, prepare, run, after, inProcess, at }] of cases.entries()) {
@@ -156,7 +184,12 @@ export function crossCheckValidator(cases, repo, changed = null) {
     const named = sorted(run(CONDITIONS).reasons.map(({ id }) => id));
     prepare();
     wrong.push(...told(label, command(argv, at), named, input));
-    for (const text of after ? after() : []) wrong.push(`${label}: ${text}`);
+    // What the case itself looks at once the command has run, such as a file that its run must not leave.
+    if (after) {
+      const left = after();
+      held("a comment: what its case looks at after the run", left.length === 0);
+      for (const text of left) wrong.push(`${label}: ${text}`);
+    }
     if (changed && wrong.length) break;
   }
   // The last case leaves its stray thing behind. Nothing after this loop should meet it.
@@ -173,7 +206,7 @@ export function crossCheckValidator(cases, repo, changed = null) {
       }
       const { label, input, run } = one;
       const named = sorted(run(CONDITIONS).reasons.map(({ id }) => id));
-      wrong.push(...told(label, command([save(`crossed-${index}-${what}`, input.text), String(input.pr), input.pass, input.head]), named, input));
+      wrong.push(...told(label, command([save(`crossed-${index}-${what}`, input.text), String(input.pr), input.pass, input.head]), named, input, `one judged again and ${what}`));
     }
   }
   // Each misuse of the arguments, beside files that are there to read, so that the arguments alone stop the command.
@@ -181,14 +214,18 @@ export function crossCheckValidator(cases, repo, changed = null) {
   for (const { what, argv } of argumentCases(cases).filter(({ taken }) => !taken)) {
     const ran = command(argv(file, earlier));
     if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
-    else if (ran.status !== 2 || !ran.stderr.includes("usage: ")) wrong.push(`${what}: exits ${ran.status}, not 2 with the usage line`);
-    else if (ran.stdout !== "") wrong.push(`${what}: exits 2 but prints ${ran.stdout.trim()}`);
+    else if (!held("a misuse: exit 2 with the usage line", ran.status === 2 && ran.stderr.includes("usage: "))) wrong.push(`${what}: exits ${ran.status}, not 2 with the usage line`);
+    else if (!held("a misuse: nothing printed", ran.stdout === "")) wrong.push(`${what}: exits 2 but prints ${ran.stdout.trim()}`);
   }
   return { wrong, died };
 }
 
-/** Returns what `validate.mjs` gets wrong when it is named through a symlinked folder, as text lines. */
-export function crossCheckLinked(cases, repo) {
+/**
+ * Returns what `validate.mjs` gets wrong when it is named through a symlinked folder, as text lines. Its refusal is held
+ * to the rules of the run above: nothing at all on its error stream, and no line but refusals, each for the one reason.
+ */
+export function crossCheckLinked(cases, repo, counts = {}) {
+  const held = tallied(counts);
   const wrong = [];
   const dir = join(repo.root, "comments");
   mkdirSync(dir, { recursive: true });
@@ -204,16 +241,19 @@ export function crossCheckLinked(cases, repo) {
       env: { ...repo.env, ...guard() },
       encoding: "utf8",
     });
-    const printed = exit === 1 ? ran.stdout?.startsWith("refused one-block: ") : ran.stdout === `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`;
+    const lines = (ran.stdout ?? "").split("\n").filter((line, index, all) => !(line === "" && index === all.length - 1));
+    const printed = exit === 1 ? lines.length > 0 && lines.every((line) => line.startsWith("refused one-block: ")) : ran.stdout === `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`;
     if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
-    else if (ran.status !== exit) wrong.push(`${what}: exits ${ran.status}, not ${exit}, and prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
-    else if (!printed) wrong.push(`${what}: exits ${exit} but prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
+    else if (ran.status === 1 && !held(`${what}: an error stream with nothing on it where it exits 1`, ran.stderr === "")) wrong.push(`${what}: exits 1 and writes to its error stream, as a script that throws does: ${ran.stderr.trim().split("\n")[0] || "white space alone"}`);
+    else if (!held(`${what}: its exit code`, ran.status === exit)) wrong.push(`${what}: exits ${ran.status}, not ${exit}, and prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
+    else if (!held(`${what}: what it prints`, Boolean(printed))) wrong.push(`${what}: exits ${exit} but prints ${ran.stdout ? ran.stdout.trim() : "nothing"}`);
   }
   return wrong;
 }
 
 /** Returns what `validate.mjs` gets wrong when `.elenchus.json` cannot be used, as text lines. */
-export function crossCheckConfig(cases, repo) {
+export function crossCheckConfig(cases, repo, counts = {}) {
+  const held = tallied(counts);
   const wrong = [];
   const dir = join(repo.root, "comments");
   mkdirSync(dir, { recursive: true });
@@ -235,10 +275,10 @@ export function crossCheckConfig(cases, repo) {
     });
     const said = (ran.stderr ?? "").trim().split("\n");
     if (ran.error) wrong.push(`${what}: ${ran.error.message}`);
-    else if (ran.status !== exit) wrong.push(`${what}: exits ${ran.status}, not ${exit}: ${said[0]}`);
-    else if (exit === 0 && ran.stdout !== `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`) wrong.push(`${what}: prints something else:\n${ran.stdout}`);
-    else if (exit === 2 && ran.stdout !== "") wrong.push(`${what}: exits 2 but prints ${ran.stdout.trim()}`);
-    else if (exit === 2 && (said.length !== 1 || !said[0].startsWith("cannot use .elenchus.json, so nothing was checked: "))) {
+    else if (!held(`${what}: its exit code`, ran.status === exit)) wrong.push(`${what}: exits ${ran.status}, not ${exit}: ${said[0]}`);
+    else if (exit === 0 && !held(`${what}: its ok line and no other`, ran.stdout === `ok: Pass ${input.pass} record of PR ${input.pr} at ${input.head}\n`)) wrong.push(`${what}: prints something else:\n${ran.stdout}`);
+    else if (exit === 2 && !held(`${what}: nothing printed`, ran.stdout === "")) wrong.push(`${what}: exits 2 but prints ${ran.stdout.trim()}`);
+    else if (exit === 2 && !held(`${what}: one line that says nothing was checked`, said.length === 1 && said[0].startsWith("cannot use .elenchus.json, so nothing was checked: "))) {
       wrong.push(`${what}: exits 2 with ${said.length} lines, the first of them: ${said[0]}`);
     }
   }

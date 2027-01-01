@@ -556,11 +556,14 @@ export function deliveredEdits(cases) {
   return edits;
 }
 
+// The lists that `observedLine` reads. `observedEdits` and `unlistedName` do not read this: each writes the two out
+// itself, so that a list cut here leaves edits of it that the line no longer notices.
 const LISTS = ["models", "efforts"];
 
 /**
  * The line that holds each model and each effort that a configuration lists to one report: a seat
- * that asks for it may report that value, and no other. `check` sets what a record reports
+ * that asks for it may report that value, and no other. It says how many values it read, list by
+ * list, so that a list it stops reading changes what it prints. `check` sets what a record reports
  * against what the configuration accepts for the value it asked for, so a second value there lets
  * a seat that ran on something else pass. Where that second value is another listed one, the
  * pair's own case shows it. Where no list holds it, such as a model that the seats have moved off,
@@ -569,9 +572,11 @@ const LISTS = ["models", "efforts"];
  */
 export function observedLine(config) {
   const found = [];
+  const read = [];
   let listed = 0;
   for (const [vendor, lists] of Object.entries(config.vendors ?? {})) {
     for (const field of LISTS) {
+      read.push(`${Object.keys(lists[field] ?? {}).length} of ${vendor}'s ${field}`);
       for (const [requested, accepted] of Object.entries(lists[field] ?? {})) {
         listed += 1;
         if (!Array.isArray(accepted)) found.push(`${requested}, of ${vendor}'s ${field}: what a seat may report for it is not a list`);
@@ -583,7 +588,7 @@ export function observedLine(config) {
   return {
     ok: found.length === 0,
     label: "configuration: what a seat may report for each model and each effort that it may ask for",
-    expected: "that value itself, and no other",
+    expected: `that value itself, and no other, for each of ${listed} listed values (${read.join(", ")})`,
     got: `${found.length} differ`,
     output: found.join("\n"),
   };
@@ -595,12 +600,16 @@ export function observedLine(config) {
  * listed value in its place, and nothing at all. The first and the third are made only where the
  * list holds another value. Each has to be a difference on `observedLine`, and none leaves the
  * configuration as it was. Each edit is { kind, name, config }, a copy: the configuration given
- * is not changed.
+ * is not changed. The lists are written out here and not read from `LISTS`, which the line reads.
+ * The second value that no list holds is built for the configuration given (`unlistedName`), and
+ * before each such edit is made it is looked up again in every list of that configuration: if one
+ * holds it, this throws, since the edit would no longer be what its name says.
  */
 export function observedEdits(config) {
   const edits = [];
+  const unlisted = unlistedName(config);
   for (const [vendor, lists] of Object.entries(config.vendors ?? {})) {
-    for (const field of LISTS) {
+    for (const field of ["models", "efforts"]) {
       const values = Object.keys(lists[field] ?? {});
       for (const [index, requested] of values.entries()) {
         const edit = (kind, said, accepted) => {
@@ -610,7 +619,8 @@ export function observedEdits(config) {
         };
         const next = values[(index + 1) % values.length];
         for (const other of values.filter((value) => value !== requested)) edit("a second value that the same list holds", `reported as ${other} too`, [requested, other]);
-        edit("a second value that no list holds", "reported as a made-up value too", [requested, "a-made-up-value"]);
+        if (listsHolding(config, unlisted).length) throw new Error(`the value ${unlisted}, built as one that no list holds, is held by ${listsHolding(config, unlisted).join(" and ")}`);
+        edit("a second value that no list holds", "reported as a made-up value too", [requested, unlisted]);
         // A list of one value has no other: the value after it is the value itself, and putting it in its place would change nothing.
         if (next !== requested) edit("another listed value in its place", `reported as ${next} alone`, [next]);
         edit("nothing in its place", "reported as nothing", []);
@@ -618,6 +628,30 @@ export function observedEdits(config) {
     }
   }
   return edits;
+}
+
+/** The lists of a configuration that hold a value, as one a seat may ask for or as one it may report: "claude's models" and the like. */
+export function listsHolding(config, value) {
+  const holding = [];
+  for (const [vendor, lists] of Object.entries(config.vendors ?? {})) {
+    for (const field of ["models", "efforts"]) {
+      const entries = Object.entries(lists[field] ?? {});
+      if (entries.some(([requested, accepted]) => requested === value || (Array.isArray(accepted) && accepted.includes(value)))) holding.push(`${vendor}'s ${field}`);
+    }
+  }
+  return holding;
+}
+
+/**
+ * A name that no list of the configuration holds: `a-made-up-value`, or that name with `-more`
+ * added until none of the values written in the configuration's lists is it. It does not ask
+ * `listsHolding`, so that the look-up before each edit is a second reading and not the same one.
+ */
+export function unlistedName(config) {
+  const written = new Set(Object.values(config.vendors ?? {}).flatMap((lists) => ["models", "efforts"].flatMap((field) => Object.entries(lists[field] ?? {}).flatMap(([requested, accepted]) => [requested, ...(Array.isArray(accepted) ? accepted : [])]))));
+  let name = "a-made-up-value";
+  while (written.has(name)) name += "-more";
+  return name;
 }
 
 // What keel's rules ask of every record, written here and not read from the cases or from `.elenchus.json`.
