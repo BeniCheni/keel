@@ -7,7 +7,7 @@ import { cellName, expectedCells, expectedJobs, macosJob } from "../../ci/matrix
 import { NESTED_RUN_TIMEOUT_MS, commitAll, git, repoRoot, run, tempGit, write } from "./helpers.mjs";
 
 function needs(payload) {
-  return run(process.execPath, ["tools/ci/needs-check.mjs", JSON.stringify(payload)]);
+  return checker([JSON.stringify(payload)]);
 }
 
 // The names GitHub reports for the jobs that `verify` needs. They are written out here, not
@@ -56,9 +56,10 @@ test("needs-check accepts only all-success and still checks later jobs", () => {
 // so a checker that reads only one of the two, or only some results, fails here. `abandoned` is
 // a result GitHub has given `macos` in this repository, when no runner took the job. `timed_out`
 // is a result that no run here has given a needed job, and undefined is a job with no `result`
-// at all: the two stand for whatever else a job may report, and neither is a success. The made-up
-// results are on no list of GitHub's, so a checker that refuses only listed results fails here.
-const NEEDED_RESULTS = ["failure", "cancelled", "skipped", "abandoned", "timed_out", "", null, undefined, ...MADE_UP_SUCCESS];
+// at all: the two stand for whatever else a job may report, and neither is a success. The number
+// 0 is what a command that ended well exits with, and it is no result either. The made-up results
+// are on no list of GitHub's, so a checker that refuses only listed results fails here.
+const NEEDED_RESULTS = ["failure", "cancelled", "skipped", "abandoned", "timed_out", "", null, undefined, 0, ...MADE_UP_SUCCESS];
 
 // Runs the checker on an argument, on NEEDS, or on neither. It never hands on a NEEDS that this
 // test itself may be running under.
@@ -69,13 +70,14 @@ function checker(args, inNeeds) {
   return run(process.execPath, ["tools/ci/needs-check.mjs", ...args], { env });
 }
 
-// The two ways the checker takes its input, each with the form that its JSON has there. `verify`
+// The ways the checker is given its input, each with the form that its JSON has there. `verify`
 // uses the second, the JSON in NEEDS and no argument: that is the last step of verify.yml, which
 // the last test of this file holds. There the JSON has the form of GitHub's `toJSON(needs)`:
 // several lines, two spaces of indent, and on each job its `result` first and then its `outputs`,
 // which are empty, since no job here sets one. The argument is JSON on one line, with no
-// `outputs`. Every case below runs both ways, so a checker that judges rightly on only one way,
-// or on only one form, fails here.
+// `outputs`, and the third way is that same line in NEEDS. Every case that goes through this list
+// runs all three ways, so a checker that judges rightly on only one way in, or on only one form,
+// fails here.
 const NEEDS_WAYS = {
   "as the argument": {
     form: (given) => JSON.stringify(given),
@@ -83,6 +85,10 @@ const NEEDS_WAYS = {
   },
   "in NEEDS": {
     form: (given) => JSON.stringify(Object.fromEntries(Object.entries(given).map(([name, job]) => [name, { ...job, outputs: {} }])), null, 2),
+    check: (text) => checker([], text),
+  },
+  "in NEEDS, on one line": {
+    form: (given) => JSON.stringify(given),
     check: (text) => checker([], text),
   },
 };
@@ -102,15 +108,33 @@ const FROM_GITHUB = `{
 
 test("needs-check is given GitHub's own form in NEEDS, and one line as the argument", () => {
   const given = { cells: { result: "success" }, macos: { result: "abandoned" } };
-  expect(Object.keys(NEEDS_WAYS)).toEqual(["as the argument", "in NEEDS"]);
+  expect(Object.keys(NEEDS_WAYS)).toEqual(["as the argument", "in NEEDS", "in NEEDS, on one line"]);
   expect(NEEDS_WAYS["in NEEDS"].form(given)).toBe(FROM_GITHUB);
   expect(NEEDS_WAYS["as the argument"].form(given)).toBe('{"cells":{"result":"success"},"macos":{"result":"abandoned"}}');
+  expect(NEEDS_WAYS["in NEEDS, on one line"].form(given)).toBe('{"cells":{"result":"success"},"macos":{"result":"abandoned"}}');
   expect(checker([], FROM_GITHUB)).toEqual({ status: 1, stdout: "", stderr: "needs-check: macos result is abandoned\n" });
-  // A job with no `result` is named all the same. As the argument it holds nothing, and in NEEDS
-  // it holds its `outputs` alone.
+  // A job with no `result` is named all the same. On one line it holds nothing, and in GitHub's
+  // form it holds its `outputs` alone.
   const none = { cells: { result: "success" }, macos: { result: undefined } };
   expect(NEEDS_WAYS["as the argument"].form(none)).toBe('{"cells":{"result":"success"},"macos":{}}');
   expect(JSON.parse(NEEDS_WAYS["in NEEDS"].form(none)).macos).toEqual({ outputs: {} });
+  expect(NEEDS_WAYS["in NEEDS, on one line"].form(none)).toBe('{"cells":{"result":"success"},"macos":{}}');
+}, NESTED_RUN_TIMEOUT_MS);
+
+// A line of JSON can end in CRLF as well, and that changes nothing in what it says.
+test("needs-check judges GitHub's form with CRLF line breaks as it does with LF", () => {
+  const said = { status: 1, stdout: "", stderr: "needs-check: macos result is abandoned\n" };
+  expect(checker([], FROM_GITHUB.replaceAll("\n", "\r\n"))).toEqual(said);
+}, NESTED_RUN_TIMEOUT_MS);
+
+// A job's outputs can have any name, `result` among them, and say nothing of how the job ended.
+test("needs-check judges a job by its own result, whatever its outputs hold", () => {
+  const given = (result, output) => ({ cells: { result: "success", outputs: {} }, macos: { result, outputs: { result: output } } });
+  const inputs = { "as the argument": (needed) => checker([JSON.stringify(needed)]), "in NEEDS": (needed) => checker([], JSON.stringify(needed, null, 2)) };
+  for (const [way, check] of Object.entries(inputs)) {
+    expect(check(given("failure", "success")), way).toEqual({ status: 1, stdout: "", stderr: "needs-check: macos result is failure\n" });
+    expect(check(given("success", "failure")), way).toEqual({ status: 0, stdout: "", stderr: "" });
+  }
 }, NESTED_RUN_TIMEOUT_MS);
 
 test("needs-check accepts cells and macos only when both succeeded, in either order", () => {
@@ -147,14 +171,34 @@ test("needs-check judges every one of three jobs", () => {
   }
 }, NESTED_RUN_TIMEOUT_MS);
 
+// A checker that stops after three jobs fails here.
+test("needs-check judges a fourth job after three that succeeded", () => {
+  const ok = { result: "success" };
+  for (const [way, { form, check }] of Object.entries(NEEDS_WAYS)) {
+    const text = form({ cells: ok, macos: ok, other: ok, fourth: { result: "failure" } });
+    expect(check(text), way).toEqual({ status: 1, stdout: "", stderr: "needs-check: fourth result is failure\n" });
+  }
+}, NESTED_RUN_TIMEOUT_MS);
+
 // Nothing at all, text that is not JSON, and JSON that is not an object of jobs. Of the last, an
 // array of jobs that succeeded, a number, `true` and an empty string hold no job that failed, so
-// only the check of the input's own kind refuses them.
+// only the check of the input's own kind refuses them. An array that holds a failed job is refused
+// for its kind too, and not for that job.
 test("needs-check rejects invalid input", () => {
   const refused = {
     "missing needs JSON": [""],
     "invalid JSON": ["not-json", "success", FROM_GITHUB.slice(0, -1)],
-    "needs must be an object": ["[]", '[\n  {\n    "result": "success",\n    "outputs": {}\n  }\n]', "null", "true", "1", '""', '"success"'],
+    "needs must be an object": [
+      "[]",
+      '[\n  {\n    "result": "success",\n    "outputs": {}\n  }\n]',
+      '[\n  {\n    "result": "failure",\n    "outputs": {}\n  }\n]',
+      '[{"result":"failure"}]',
+      "null",
+      "true",
+      "1",
+      '""',
+      '"success"',
+    ],
   };
   for (const [way, { check }] of Object.entries(NEEDS_WAYS)) {
     for (const [why, texts] of Object.entries(refused)) {
@@ -172,23 +216,37 @@ test("matrix.mjs names the two Ubuntu cells and the macos job", () => {
   expect(expectedJobs()).toEqual(NEEDED_JOBS);
 });
 
-// Every result but the one a run must show: GitHub's other conclusions, none yet, and the made-up
-// ones. Those are on no list of GitHub's, so a tool that refuses only listed conclusions, or that
-// looks for the word inside a conclusion, fails below.
+// Conclusions that are not the one a run must show. `success`, `failure` and the seven from
+// `cancelled` to `startup_failure` are some of those that GitHub's pages name: its GraphQL
+// reference lists them under CheckConclusionState (docs.github.com/en/graphql/reference/checks).
+// `abandoned` is not there: it is a result GitHub has given a needed job in NEEDS, as said above.
+// The empty string and null are no conclusion yet. The made-up ones are on no list of GitHub's, so
+// a tool that refuses only listed conclusions, or that looks for the word inside a conclusion,
+// fails below.
 const MADE_UP = [...MADE_UP_SUCCESS, ...MADE_UP_FAILURE];
-const NOT_SUCCESS = ["failure", "cancelled", "skipped", "timed_out", "neutral", "", null, ...MADE_UP];
-const NOT_FAILURE = ["success", "cancelled", "skipped", "timed_out", "neutral", "", null, ...MADE_UP];
+const NOT_SUCCESS = ["failure", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure", "abandoned", "", null, ...MADE_UP];
+const NOT_FAILURE = ["success", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure", "abandoned", "", null, ...MADE_UP];
 const without = (list, name) => list.filter((job) => job.name !== name);
 const twice = (list, name) => [...list, ...list.filter((job) => job.name === name)];
 const thrice = (list, name) => [...twice(list, name), ...list.filter((job) => job.name === name)];
 // The same run with one job's conclusion left out: its record holds a name and nothing else.
 // The helper `jobs` cannot make one, since it gives `verify` a conclusion when it is handed none.
 const bare = (list, name) => list.map((job) => (job.name === name ? { name } : job));
+// The same run with `verify` first in the list. `jobs` puts it last.
+const verifyFirst = (list) => [...list.filter((job) => job.name === "verify"), ...list.filter((job) => job.name !== "verify")];
+// Each name with one character inside it changed or added, for a tool that looks only at a name's
+// two ends, or that passes over its hyphens.
+const INSIDE = {
+  [UBUNTU_24]: "cell (ubuntu_latest, node 24)",
+  [UBUNTU_26]: "cell (ubuntu_latest, node 26)",
+  macos: "mac-os",
+  verify: "ver-ify",
+};
 // The same run with one job under another name, and names that are nearly a job's own: in
-// capitals, with more after it, with more before it, cut short at its end and at its start, and
-// with a space before it or after it.
+// capitals, with more after it, with more before it, cut short at its end and at its start, with
+// a space before it or after it, and the one above.
 const renamed = (list, name, other) => list.map((job) => (job.name === name ? { ...job, name: other } : job));
-const nearNames = (name) => [name.toUpperCase(), `${name}-old`, `old-${name}`, name.slice(0, -1), name.slice(1), ` ${name}`, `${name} `];
+const nearNames = (name) => [name.toUpperCase(), `${name}-old`, `old-${name}`, name.slice(0, -1), name.slice(1), ` ${name}`, `${name} `, INSIDE[name]];
 
 test("evidence accepts a green run and a run with a single red job", () => {
   expect(bare(jobs(), "verify").map((job) => Object.keys(job))).toEqual([...NEEDED_JOBS.map(() => ["name", "conclusion"]), ["name"]]);
@@ -251,6 +309,33 @@ test("evidence rejects a run where a needed job is missing or has any result but
   }
 });
 
+// The errors of two faults in one run stand beside each other, so a tool that stops at the first,
+// or that counts a job no more once another is missing, fails here.
+test("evidence gives every error of a run with two faults", () => {
+  for (const [one, two] of [[UBUNTU_24, UBUNTU_26], [UBUNTU_24, "macos"], [UBUNTU_26, "macos"]]) {
+    expect(assessSuccess(jobs({ [one]: "failure", [two]: "cancelled" }))).toEqual([`${one} is failure`, `${two} is cancelled`]);
+  }
+  for (const gone of NEEDED_JOBS) {
+    for (const name of NEEDED_JOBS.filter((item) => item !== gone)) {
+      const red = twice(without(jobs({ [name]: "failure" }, "failure"), gone), name);
+      expect(assessFailure(red)).toEqual(["missing job", `${name} count 2`, "failed job count 2"]);
+    }
+  }
+});
+
+// Where `verify` stands in the list says nothing of the run.
+test("evidence judges a run with verify first as it does with verify last", () => {
+  const green = verifyFirst(jobs());
+  expect(green.map((job) => job.name)).toEqual(["verify", ...NEEDED_JOBS]);
+  expect(assessSuccess(green)).toEqual([]);
+  expect(assessFailure(green)).toEqual(["failed job count 0", "verify did not fail"]);
+  for (const name of NEEDED_JOBS) {
+    const red = verifyFirst(jobs({ [name]: "failure" }, "failure"));
+    expect(assessFailure(red)).toEqual([]);
+    expect(assessSuccess(red)).toEqual([`${name} is failure`, "verify is failure"]);
+  }
+});
+
 test("evidence refuses a run with no jobs", () => {
   expect(assessSuccess([])).toEqual([`missing ${UBUNTU_24}`, `missing ${UBUNTU_26}`, "missing macos", "verify count 0"]);
   expect(assessFailure([])).toEqual(["missing job", "failed job count 0", "verify did not fail"]);
@@ -259,8 +344,36 @@ test("evidence refuses a run with no jobs", () => {
 // A job counts by its own name alone. A run with a near-match name in the place of a job's is a
 // run without that job, whatever the job under that name did.
 test("evidence does not take a near-match name for the name of a job it looks for", () => {
-  expect(nearNames("macos")).toEqual(["MACOS", "macos-old", "old-macos", "maco", "acos", " macos", "macos "]);
+  expect(nearNames(UBUNTU_24)).toEqual([
+    "CELL (UBUNTU-LATEST, NODE 24)",
+    "cell (ubuntu-latest, node 24)-old",
+    "old-cell (ubuntu-latest, node 24)",
+    "cell (ubuntu-latest, node 24",
+    "ell (ubuntu-latest, node 24)",
+    " cell (ubuntu-latest, node 24)",
+    "cell (ubuntu-latest, node 24) ",
+    "cell (ubuntu_latest, node 24)",
+  ]);
+  expect(nearNames(UBUNTU_26)).toEqual([
+    "CELL (UBUNTU-LATEST, NODE 26)",
+    "cell (ubuntu-latest, node 26)-old",
+    "old-cell (ubuntu-latest, node 26)",
+    "cell (ubuntu-latest, node 26",
+    "ell (ubuntu-latest, node 26)",
+    " cell (ubuntu-latest, node 26)",
+    "cell (ubuntu-latest, node 26) ",
+    "cell (ubuntu_latest, node 26)",
+  ]);
+  expect(nearNames("macos")).toEqual(["MACOS", "macos-old", "old-macos", "maco", "acos", " macos", "macos ", "mac-os"]);
+  expect(nearNames("verify")).toEqual(["VERIFY", "verify-old", "old-verify", "verif", "erify", " verify", "verify ", "ver-ify"]);
   expect(renamed(jobs(), "macos", "MACOS").map((job) => job.name)).toEqual([UBUNTU_24, UBUNTU_26, "MACOS", "verify"]);
+  // The renamed job keeps its conclusion, and the others keep theirs.
+  expect(renamed(jobs({ macos: "failure" }), "macos", "MACOS")).toEqual([
+    { name: UBUNTU_24, conclusion: "success" },
+    { name: UBUNTU_26, conclusion: "success" },
+    { name: "MACOS", conclusion: "failure" },
+    { name: "verify", conclusion: "success" },
+  ]);
   const red = (name) => jobs({ [name]: "failure" }, "failure");
   for (const name of NEEDED_JOBS) {
     for (const near of nearNames(name)) {
