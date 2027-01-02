@@ -57,9 +57,10 @@ test("needs-check accepts only all-success and still checks later jobs", () => {
 // a result GitHub has given `macos` in this repository, when no runner took the job. `timed_out`
 // is a result that no run here has given a needed job, and undefined is a job with no `result`
 // at all: the two stand for whatever else a job may report, and neither is a success. The number
-// 0 is what a command that ended well exits with, and it is no result either. The made-up results
-// are on no list of GitHub's, so a checker that refuses only listed results fails here.
-const NEEDED_RESULTS = ["failure", "cancelled", "skipped", "abandoned", "timed_out", "", null, undefined, 0, ...MADE_UP_SUCCESS];
+// 0 is what a command that ended well exits with, and `true` is what a flag for success holds:
+// neither is a result. The made-up results are on no list of GitHub's, so a checker that refuses
+// only listed results fails here.
+const NEEDED_RESULTS = ["failure", "cancelled", "skipped", "abandoned", "timed_out", "", null, undefined, 0, true, ...MADE_UP_SUCCESS];
 
 // Runs the checker on an argument, on NEEDS, or on neither. It never hands on a NEEDS that this
 // test itself may be running under.
@@ -77,20 +78,29 @@ function checker(args, inNeeds) {
 // which are empty, since no job here sets one. The argument is JSON on one line, with no
 // `outputs`, and the third way is that same line in NEEDS. Every case that goes through this list
 // runs all three ways, so a checker that judges rightly on only one way in, or on only one form,
-// fails here.
+// fails here. `source` says where a way puts its text, in the arguments or in NEEDS, and `check`
+// runs the checker on just that.
+const needsWay = (form, source) => ({
+  form,
+  source,
+  check: (text) => {
+    const { args, inNeeds } = source(text);
+    return checker(args, inNeeds);
+  },
+});
 const NEEDS_WAYS = {
-  "as the argument": {
-    form: (given) => JSON.stringify(given),
-    check: (text) => checker([text]),
-  },
-  "in NEEDS": {
-    form: (given) => JSON.stringify(Object.fromEntries(Object.entries(given).map(([name, job]) => [name, { ...job, outputs: {} }])), null, 2),
-    check: (text) => checker([], text),
-  },
-  "in NEEDS, on one line": {
-    form: (given) => JSON.stringify(given),
-    check: (text) => checker([], text),
-  },
+  "as the argument": needsWay(
+    (given) => JSON.stringify(given),
+    (text) => ({ args: [text] }),
+  ),
+  "in NEEDS": needsWay(
+    (given) => JSON.stringify(Object.fromEntries(Object.entries(given).map(([name, job]) => [name, { ...job, outputs: {} }])), null, 2),
+    (text) => ({ args: [], inNeeds: text }),
+  ),
+  "in NEEDS, on one line": needsWay(
+    (given) => JSON.stringify(given),
+    (text) => ({ args: [], inNeeds: text }),
+  ),
 };
 
 // What GitHub gave the `verify` job of run 53181669528, attempt 1, in NEEDS. It is written out
@@ -109,6 +119,11 @@ const FROM_GITHUB = `{
 test("needs-check is given GitHub's own form in NEEDS, and one line as the argument", () => {
   const given = { cells: { result: "success" }, macos: { result: "abandoned" } };
   expect(Object.keys(NEEDS_WAYS)).toEqual(["as the argument", "in NEEDS", "in NEEDS, on one line"]);
+  expect(Object.values(NEEDS_WAYS).map(({ source }) => source("text"))).toStrictEqual([
+    { args: ["text"] },
+    { args: [], inNeeds: "text" },
+    { args: [], inNeeds: "text" },
+  ]);
   expect(NEEDS_WAYS["in NEEDS"].form(given)).toBe(FROM_GITHUB);
   expect(NEEDS_WAYS["as the argument"].form(given)).toBe('{"cells":{"result":"success"},"macos":{"result":"abandoned"}}');
   expect(NEEDS_WAYS["in NEEDS, on one line"].form(given)).toBe('{"cells":{"result":"success"},"macos":{"result":"abandoned"}}');
@@ -130,10 +145,38 @@ test("needs-check judges GitHub's form with CRLF line breaks as it does with LF"
 // A job's outputs can have any name, `result` among them, and say nothing of how the job ended.
 test("needs-check judges a job by its own result, whatever its outputs hold", () => {
   const given = (result, output) => ({ cells: { result: "success", outputs: {} }, macos: { result, outputs: { result: output } } });
-  const inputs = { "as the argument": (needed) => checker([JSON.stringify(needed)]), "in NEEDS": (needed) => checker([], JSON.stringify(needed, null, 2)) };
-  for (const [way, check] of Object.entries(inputs)) {
-    expect(check(given("failure", "success")), way).toEqual({ status: 1, stdout: "", stderr: "needs-check: macos result is failure\n" });
-    expect(check(given("success", "failure")), way).toEqual({ status: 0, stdout: "", stderr: "" });
+  const forms = { "as the argument": (needed) => JSON.stringify(needed), "in NEEDS": (needed) => JSON.stringify(needed, null, 2) };
+  for (const [way, form] of Object.entries(forms)) {
+    const { check } = NEEDS_WAYS[way];
+    expect(check(form(given("failure", "success"))), way).toEqual({ status: 1, stdout: "", stderr: "needs-check: macos result is failure\n" });
+    expect(check(form(given("success", "failure"))), way).toEqual({ status: 0, stdout: "", stderr: "" });
+  }
+}, NESTED_RUN_TIMEOUT_MS);
+
+const GREEN = '{"cells":{"result":"success"},"macos":{"result":"success"}}';
+const RED = '{"cells":{"result":"success"},"macos":{"result":"failure"}}';
+const SAID_OF_GREEN = { status: 0, stdout: "", stderr: "" };
+const SAID_OF_RED = { status: 1, stdout: "", stderr: "needs-check: macos result is failure\n" };
+
+// The checker reads NEEDS only when it has no argument.
+test("needs-check judges the argument when NEEDS is set as well", () => {
+  expect(checker([RED], GREEN)).toEqual(SAID_OF_RED);
+  expect(checker([GREEN], RED)).toEqual(SAID_OF_GREEN);
+}, NESTED_RUN_TIMEOUT_MS);
+
+// The tests may run under a NEEDS of their own, red or green. It reaches no case here.
+test("needs-check is never given a NEEDS that these tests run under", () => {
+  const before = process.env.NEEDS;
+  try {
+    for (const [around, own, said] of [[RED, GREEN, SAID_OF_GREEN], [GREEN, RED, SAID_OF_RED]]) {
+      process.env.NEEDS = around;
+      expect(checker([])).toEqual({ status: 1, stdout: "", stderr: "needs-check: missing needs JSON\n" });
+      expect(checker([own])).toEqual(said);
+      expect(checker([], own)).toEqual(said);
+    }
+  } finally {
+    if (before === undefined) delete process.env.NEEDS;
+    else process.env.NEEDS = before;
   }
 }, NESTED_RUN_TIMEOUT_MS);
 
@@ -180,14 +223,15 @@ test("needs-check judges a fourth job after three that succeeded", () => {
   }
 }, NESTED_RUN_TIMEOUT_MS);
 
-// Nothing at all, text that is not JSON, and JSON that is not an object of jobs. Of the last, an
-// array of jobs that succeeded, a number, `true` and an empty string hold no job that failed, so
+// Nothing at all, text that is not JSON, and JSON that is not an object of jobs. Of the second, one
+// is a green input with a line of other text after it, which a checker that reads up to the last
+// brace would let through. Of the last, an array of jobs that succeeded, a number, `true` and an empty string hold no job that failed, so
 // only the check of the input's own kind refuses them. An array that holds a failed job is refused
 // for its kind too, and not for that job.
 test("needs-check rejects invalid input", () => {
   const refused = {
     "missing needs JSON": [""],
-    "invalid JSON": ["not-json", "success", FROM_GITHUB.slice(0, -1)],
+    "invalid JSON": ["not-json", "success", FROM_GITHUB.slice(0, -1), `${FROM_GITHUB.replace("abandoned", "success")}\nother text`],
     "needs must be an object": [
       "[]",
       '[\n  {\n    "result": "success",\n    "outputs": {}\n  }\n]',
@@ -232,8 +276,10 @@ const thrice = (list, name) => [...twice(list, name), ...list.filter((job) => jo
 // The same run with one job's conclusion left out: its record holds a name and nothing else.
 // The helper `jobs` cannot make one, since it gives `verify` a conclusion when it is handed none.
 const bare = (list, name) => list.map((job) => (job.name === name ? { name } : job));
-// The same run with `verify` first in the list. `jobs` puts it last.
-const verifyFirst = (list) => [...list.filter((job) => job.name === "verify"), ...list.filter((job) => job.name !== "verify")];
+// The same run in every order of its jobs. `jobs` gives them in one order, with `verify` last.
+const everyOrder = (list) => (list.length === 0 ? [[]] : list.flatMap((job, at) => everyOrder(list.toSpliced(at, 1)).map((rest) => [job, ...rest])));
+// Each two of the needed jobs, in the order in which the errors name them.
+const PAIRS = [[UBUNTU_24, UBUNTU_26], [UBUNTU_24, "macos"], [UBUNTU_26, "macos"]];
 // Each name with one character inside it changed or added, for a tool that looks only at a name's
 // two ends, or that passes over its hyphens.
 const INSIDE = {
@@ -310,29 +356,72 @@ test("evidence rejects a run where a needed job is missing or has any result but
 });
 
 // The errors of two faults in one run stand beside each other, so a tool that stops at the first,
-// or that counts a job no more once another is missing, fails here.
+// or that counts a job no more once another is missing, fails here. They come in the order of the
+// needed jobs, whatever the order of the run's list.
 test("evidence gives every error of a run with two faults", () => {
-  for (const [one, two] of [[UBUNTU_24, UBUNTU_26], [UBUNTU_24, "macos"], [UBUNTU_26, "macos"]]) {
+  for (const [one, two] of PAIRS) {
     expect(assessSuccess(jobs({ [one]: "failure", [two]: "cancelled" }))).toEqual([`${one} is failure`, `${two} is cancelled`]);
+    // Both are there twice, and the later one's jobs stand first in the list.
+    const only = (name) => jobs().filter((job) => job.name === name);
+    const doubled = [...only(two), ...only(two), ...only(one), ...only(one), ...without(without(jobs(), one), two)];
+    expect(assessSuccess(doubled)).toEqual([`${one} count 2`, `${two} count 2`]);
+    expect(assessFailure(doubled)).toEqual([`${one} count 2`, `${two} count 2`, "failed job count 0", "verify did not fail"]);
   }
   for (const gone of NEEDED_JOBS) {
     for (const name of NEEDED_JOBS.filter((item) => item !== gone)) {
       const red = twice(without(jobs({ [name]: "failure" }, "failure"), gone), name);
       expect(assessFailure(red)).toEqual(["missing job", `${name} count 2`, "failed job count 2"]);
+      // One is missing, one that succeeded is there twice, and the third failed.
+      const third = NEEDED_JOBS.find((item) => item !== gone && item !== name);
+      const said = { [gone]: `missing ${gone}`, [name]: `${name} count 2`, [third]: `${third} is failure` };
+      for (const order of everyOrder(twice(without(jobs({ [third]: "failure" }, "failure"), gone), name))) {
+        expect(assessSuccess(order)).toEqual([...NEEDED_JOBS.map((item) => said[item]), "verify is failure"]);
+        expect(assessFailure(order)).toEqual(["missing job", `${name} count 2`]);
+      }
     }
   }
 });
 
-// Where `verify` stands in the list says nothing of the run.
-test("evidence judges a run with verify first as it does with verify last", () => {
-  const green = verifyFirst(jobs());
-  expect(green.map((job) => job.name)).toEqual(["verify", ...NEEDED_JOBS]);
-  expect(assessSuccess(green)).toEqual([]);
-  expect(assessFailure(green)).toEqual(["failed job count 0", "verify did not fail"]);
+// Where a job stands in the list says nothing of the run, so each run is judged alike in all 24
+// orders of its four jobs, and its errors come in the order of the needed jobs.
+test("evidence judges a run alike in every order of its jobs", () => {
+  const orders = everyOrder(jobs()).map((list) => list.map((job) => job.name));
+  expect(new Set(orders.map((names) => names.join("\n"))).size).toBe(24);
+  for (const names of orders) expect(names.toSorted()).toEqual([UBUNTU_24, UBUNTU_26, "macos", "verify"]);
+  const judge = (list, ofSuccess, ofFailure) => {
+    for (const order of everyOrder(list)) {
+      expect(assessSuccess(order), JSON.stringify(order)).toEqual(ofSuccess);
+      expect(assessFailure(order), JSON.stringify(order)).toEqual(ofFailure);
+    }
+  };
+  judge(jobs(), [], ["failed job count 0", "verify did not fail"]);
   for (const name of NEEDED_JOBS) {
-    const red = verifyFirst(jobs({ [name]: "failure" }, "failure"));
-    expect(assessFailure(red)).toEqual([]);
-    expect(assessSuccess(red)).toEqual([`${name} is failure`, "verify is failure"]);
+    judge(jobs({ [name]: "failure" }, "failure"), [`${name} is failure`, "verify is failure"], []);
+  }
+  const notSuccess = "another job was not success";
+  for (const [one, two] of PAIRS) {
+    const both = (first, second) => jobs({ [one]: first, [two]: second }, "failure");
+    judge(both("failure", "failure"), [`${one} is failure`, `${two} is failure`, "verify is failure"], ["failed job count 2"]);
+    judge(both("cancelled", "cancelled"), [`${one} is cancelled`, `${two} is cancelled`, "verify is failure"], ["failed job count 0", notSuccess]);
+    judge(both("failure", "cancelled"), [`${one} is failure`, `${two} is cancelled`, "verify is failure"], [notSuccess]);
+    judge(both("cancelled", "failure"), [`${one} is cancelled`, `${two} is failure`, "verify is failure"], [notSuccess]);
+  }
+});
+
+// `verify` is in a run once. When one of two succeeded and the other failed, a tool that looks for
+// the one it wants would find it.
+test("evidence refuses a run that shows verify twice, succeeded and failed", () => {
+  const needed = (conclusions) => without(jobs(conclusions), "verify");
+  const greenVerify = { name: "verify", conclusion: "success" };
+  const redVerify = { name: "verify", conclusion: "failure" };
+  for (const two of [[greenVerify, redVerify], [redVerify, greenVerify]]) {
+    expect(assessSuccess([...needed(), ...two])).toEqual(["verify count 2"]);
+    expect(assessFailure([...needed(), ...two])).toEqual(["failed job count 0", "verify did not fail"]);
+    for (const name of NEEDED_JOBS) {
+      const red = needed({ [name]: "failure" });
+      expect(assessSuccess([...red, ...two])).toEqual([`${name} is failure`, "verify count 2"]);
+      expect(assessFailure([...red, ...two])).toEqual(["verify did not fail"]);
+    }
   }
 });
 
@@ -374,6 +463,18 @@ test("evidence does not take a near-match name for the name of a job it looks fo
     { name: "MACOS", conclusion: "failure" },
     { name: "verify", conclusion: "success" },
   ]);
+  // So it is for each name and each of its near matches, in a run where no two jobs ended alike.
+  const ended = [
+    { name: UBUNTU_24, conclusion: "success" },
+    { name: UBUNTU_26, conclusion: "failure" },
+    { name: "macos", conclusion: "cancelled" },
+    { name: "verify", conclusion: "skipped" },
+  ];
+  for (const [at, { name, conclusion }] of ended.entries()) {
+    for (const near of nearNames(name)) {
+      expect(renamed(ended, name, near), near).toStrictEqual(ended.with(at, { name: near, conclusion }));
+    }
+  }
   const red = (name) => jobs({ [name]: "failure" }, "failure");
   for (const name of NEEDED_JOBS) {
     for (const near of nearNames(name)) {
